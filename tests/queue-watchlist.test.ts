@@ -28,7 +28,7 @@ function makeTestConfig(): AppConfig {
     checkTagsIfNoRelease: false,
     analyzerChain: ['mock'],
     strataBaseUrl: 'http://127.0.0.1:8889/v1',
-    strataModel: 'qwen4-35b-a3b-gsq-rco-q3_k_xl',
+    strataModel: 'test-local-model',
     strataMaxConcurrency: 1,
     strataMaxTokens: 16384,
     strataConnectTimeoutMs: 3000,

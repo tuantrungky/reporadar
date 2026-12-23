@@ -4,7 +4,6 @@ import {
   ArrowUp,
   BookOpen,
   Calendar,
-  Clock,
   ExternalLink,
   Moon,
   Newspaper,
@@ -146,7 +145,18 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [drawerCard, setDrawerCard] = useState<PublicDigestRepoCard | null>(null);
+  const [openedViaDeepLink, setOpenedViaDeepLink] = useState(false);
   const initialRepoOpenedRef = useRef(false);
+
+  const handleOpenCard = useCallback((card: PublicDigestRepoCard) => {
+    setOpenedViaDeepLink(false);
+    setDrawerCard(card);
+  }, []);
+
+  const handleCloseDrawer = useCallback(() => {
+    setDrawerCard(null);
+    setOpenedViaDeepLink(false);
+  }, []);
 
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [artifactType, setArtifactType] = useState('');
@@ -172,8 +182,6 @@ export function App() {
     }
     return () => cancelAnimationFrame(raf);
   }, [theme]);
-
-  const handleCloseDrawer = useCallback(() => setDrawerCard(null), []);
 
   const loadEdition = useCallback(async (dateParam: string) => {
     setLoading(true);
@@ -220,6 +228,7 @@ export function App() {
         ) ?? allCards.find((c) => c.full_name.toLowerCase() === repoParam.toLowerCase());
       if (target) {
         initialRepoOpenedRef.current = true;
+        setOpenedViaDeepLink(true);
         setDrawerCard(target);
       }
     } catch {
@@ -275,28 +284,62 @@ export function App() {
         className={`radar-transition-surface flex flex-col justify-between rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 hover:border-[var(--border-strong)] ${span}`}
       >
         <div className="space-y-3">
-          {card.is_hero_image && (
-            <RepoThumbnail
-              variant="hero"
-              aspectClass={isLead ? 'aspect-[16/9]' : 'aspect-[16/10]'}
-              primaryUrl={card.preview_image_url}
-              fallbackAvatarUrl={card.owner_avatar_url}
-              fullName={card.full_name}
-              priority={priority}
-            />
-          )}
-
-          <div className="flex items-start gap-3">
-            {!card.is_hero_image && (
+          {card.is_hero_image &&
+            (card.article ? (
+              <button
+                type="button"
+                onClick={() => handleOpenCard(card)}
+                aria-label={`Đọc bài phân tích ${card.full_name}`}
+                className="block w-full text-left"
+              >
+                <RepoThumbnail
+                  variant="hero"
+                  aspectClass={isLead ? 'aspect-[16/9]' : 'aspect-[16/10]'}
+                  primaryUrl={card.preview_image_url}
+                  fallbackAvatarUrl={card.owner_avatar_url}
+                  fullName={card.full_name}
+                  priority={priority}
+                />
+              </button>
+            ) : (
               <RepoThumbnail
-                variant="compact"
-                sizeClass={isLead ? 'h-16 w-16' : 'h-11 w-11'}
+                variant="hero"
+                aspectClass={isLead ? 'aspect-[16/9]' : 'aspect-[16/10]'}
                 primaryUrl={card.preview_image_url}
                 fallbackAvatarUrl={card.owner_avatar_url}
                 fullName={card.full_name}
                 priority={priority}
               />
-            )}
+            ))}
+
+          <div className="flex items-start gap-3">
+            {!card.is_hero_image &&
+              (card.article ? (
+                <button
+                  type="button"
+                  onClick={() => handleOpenCard(card)}
+                  aria-label={`Đọc bài phân tích ${card.full_name}`}
+                  className="shrink-0"
+                >
+                  <RepoThumbnail
+                    variant="compact"
+                    sizeClass={isLead ? 'h-16 w-16' : 'h-11 w-11'}
+                    primaryUrl={card.preview_image_url}
+                    fallbackAvatarUrl={card.owner_avatar_url}
+                    fullName={card.full_name}
+                    priority={priority}
+                  />
+                </button>
+              ) : (
+                <RepoThumbnail
+                  variant="compact"
+                  sizeClass={isLead ? 'h-16 w-16' : 'h-11 w-11'}
+                  primaryUrl={card.preview_image_url}
+                  fallbackAvatarUrl={card.owner_avatar_url}
+                  fullName={card.full_name}
+                  priority={priority}
+                />
+              ))}
 
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -311,9 +354,21 @@ export function App() {
                 <span className="text-[11px] text-[var(--text-muted)]">{card.artifact_type}</span>
               </div>
 
-              <h3 className={`mt-1 truncate font-semibold text-[var(--text-primary)] ${isLead ? 'text-[18px]' : 'text-[14px]'}`}>
-                {card.full_name}
-              </h3>
+              {card.article ? (
+                <button
+                  type="button"
+                  onClick={() => handleOpenCard(card)}
+                  className="mt-1 block w-full min-w-0 text-left hover:text-[var(--accent-text)]"
+                >
+                  <h3 className={`truncate font-semibold text-inherit ${isLead ? 'text-[18px]' : 'text-[14px]'}`}>
+                    {card.full_name}
+                  </h3>
+                </button>
+              ) : (
+                <h3 className={`mt-1 truncate font-semibold text-[var(--text-primary)] ${isLead ? 'text-[18px]' : 'text-[14px]'}`}>
+                  {card.full_name}
+                </h3>
+              )}
 
               <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[var(--text-muted)]">
                 <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
@@ -373,7 +428,7 @@ export function App() {
           {card.article && (
             <button
               type="button"
-              onClick={() => setDrawerCard(card)}
+              onClick={() => handleOpenCard(card)}
               className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-2.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]"
             >
               <BookOpen size={14} strokeWidth={1.5} />
@@ -456,51 +511,28 @@ export function App() {
           </div>
         ) : (
           <>
-            {/* Editorial Masthead */}
-            <header className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3 text-[12px] text-[var(--text-secondary)]">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                    <Calendar size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-                    {formatEditorialDate(snapshot.edition_date)}
-                  </span>
-                  <span className="num-tabular inline-flex items-center gap-1.5 text-[var(--text-muted)]">
-                    <Clock size={14} strokeWidth={1.5} />
-                    Cập nhật: {snapshot.schedule_times.join(' · ')}
-                  </span>
-                  <span className="text-[var(--text-muted)]">Nguồn: {snapshot.source_summary}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-4 border-b border-[var(--border-strong)] pb-4 md:flex-row md:items-end md:justify-between">
-                <div>
-                  <h1 className="text-[24px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
+            {/* Compact Editorial Masthead */}
+            <header className="space-y-3 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-3.5 sm:px-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2.5">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <h1 className="text-[18px] sm:text-[20px] font-semibold leading-tight tracking-[-0.015em] text-[var(--text-primary)]">
                     Báo sáng Công nghệ
                   </h1>
-                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-                    Bản tin công khai tổng hợp repository AI thịnh hành và bài đánh giá tiếng Việt từ GoodAIList Daily Radar.
-                  </p>
+                  <span
+                    title={`Lịch cập nhật: ${snapshot.schedule_times.join(', ')} · Nguồn: ${snapshot.source_summary}`}
+                    className="inline-flex items-center gap-1 text-[12px] text-[var(--text-secondary)]"
+                  >
+                    <Calendar size={13} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                    <span>{formatEditorialDate(snapshot.edition_date)}</span>
+                  </span>
                 </div>
 
-                <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                  <div className="px-3 py-2">
-                    <div className="text-[11px] text-[var(--text-muted)]">Watchlist</div>
-                    <div className="num-tabular mt-0.5 text-[16px] font-semibold text-[var(--text-primary)]">
-                      {snapshot.stats.watchlist_count}
-                    </div>
-                  </div>
-                  <div className="px-3 py-2">
-                    <div className="text-[11px] text-[var(--text-muted)]">Top 10 đã đọc AI</div>
-                    <div className="num-tabular mt-0.5 text-[16px] font-semibold text-[var(--accent-text)]">
-                      {snapshot.stats.top10_analyzed_count}/10
-                    </div>
-                  </div>
-                  <div className="px-3 py-2">
-                    <div className="text-[11px] text-[var(--text-muted)]">Fit &gt; 80</div>
-                    <div className="num-tabular mt-0.5 text-[16px] font-semibold text-[var(--sem-positive)]">
-                      {snapshot.stats.fit_high_count}
-                    </div>
-                  </div>
+                <div className="num-tabular inline-flex flex-wrap items-center gap-2 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12px] text-[var(--text-secondary)]">
+                  <span>Watchlist {snapshot.stats.watchlist_count}</span>
+                  <span className="text-[var(--text-muted)]">|</span>
+                  <span className="text-[var(--accent-text)]">Top 10 {snapshot.stats.top10_analyzed_count}/10</span>
+                  <span className="text-[var(--text-muted)]">|</span>
+                  <span className="text-[var(--sem-positive)]">Fit&gt;80 {snapshot.stats.fit_high_count}</span>
                 </div>
               </div>
 
@@ -660,7 +692,8 @@ export function App() {
       <ArticleDrawer
         card={drawerCard}
         editionDate={snapshot?.edition_date}
-        onClose={() => setDrawerCard(null)}
+        isDeepLink={openedViaDeepLink}
+        onClose={handleCloseDrawer}
       />
     </div>
   );

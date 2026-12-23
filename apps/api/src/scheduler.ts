@@ -3,42 +3,24 @@ import type Database from 'better-sqlite3';
 import cron, { type ScheduledTask } from 'node-cron';
 import { GitHubClient } from '../../../worker/github/client.js';
 import { sendDigestNotification } from '../../../worker/notify.js';
-import {
-  executeLiveAnalysisForRepo,
-  type SyncPipelineConfig,
-} from '../../../worker/pipeline/sync.js';
 import type { AnalysisEngine, AnalysisMode } from '../../../worker/schemas.js';
 import type { AppConfig } from './config.js';
 import { refreshDigestImages } from './digest-images.js';
 import { refreshDirectoryFromLive, trackDirectoryRepo } from './directory.js';
 import { runMockSync } from './mock-bridge.js';
+import { enqueueAnalysisJob } from './queue.js';
 import {
   buildPublicDigestSnapshot,
   publishSnapshotToVercel,
 } from '../../../worker/publish/exporter.js';
-import { getEffectiveConfig, formatCronScheduleTimes, parseCronExpressions } from './settings.js';
+import {
+  formatCronScheduleTimes,
+  getEffectiveConfig,
+  parseCronExpressions,
+  toSyncPipelineConfig,
+} from './settings.js';
 
-export function toSyncPipelineConfig(config: AppConfig): SyncPipelineConfig {
-  return {
-    chain: config.analyzerChain,
-    bridgeMode: config.bridgeMode,
-    strataBaseUrl: config.strataBaseUrl,
-    strataModel: config.strataModel,
-    strataMaxConcurrency: config.strataMaxConcurrency,
-    strataMaxTokens: config.strataMaxTokens,
-    strataConnectTimeoutMs: config.strataConnectTimeoutMs,
-    strataReadTimeoutMs: config.strataReadTimeoutMs,
-    agentBridgeUrl: config.agentBridgeUrl,
-    agentBridgeToken: config.agentBridgeToken,
-    githubToken: config.githubToken,
-    goodailistMaxPages: config.goodailistMaxPages,
-    goodailistIncludeNewOnly: config.goodailistIncludeNewOnly,
-    goodailistMinRepos: config.goodailistMinRepos,
-    checkTagsIfNoRelease: config.checkTagsIfNoRelease,
-    enableHermesNotify: config.enableHermesNotify,
-    webhookUrl: config.webhookUrl,
-  };
-}
+export { toSyncPipelineConfig };
 
 let syncInFlight = false;
 let activeTasks: ScheduledTask[] = [];
@@ -254,15 +236,15 @@ async function runPrioritySyncRun(
       }
     }
 
-    // Execute up to MAX_ANALYSES_PER_RUN sequential pre-analyses
+    // Enqueue up to MAX_ANALYSES_PER_RUN sequential pre-analyses into the single FIFO SQLite queue
     const cap = Math.max(1, Math.min(30, effective.maxAnalysesPerRun));
     const toAnalyze = candidates.slice(0, cap);
     if (candidates.length > cap) {
       notes.push(`capped=${cap}/${candidates.length}`);
     }
 
-    const pipelineCfg = toSyncPipelineConfig(effective);
     const preferredEngine = (effective.analyzerChain[0] as AnalysisEngine | undefined) ?? 'strata';
+    let queuedCount = 0;
 
     for (const item of toAnalyze) {
       try {
@@ -271,25 +253,29 @@ async function runPrioritySyncRun(
           const tracked = await trackDirectoryRepo(db, effective, item.fullName, { analyze: false });
           targetRepoId = tracked.repo_id;
         }
-        const res = await executeLiveAnalysisForRepo(
-          db,
-          pipelineCfg,
-          targetRepoId,
-          preferredEngine,
-          item.mode,
-        );
-        quotaRemaining = res.quotaRemaining ?? quotaRemaining;
+        const qRes = enqueueAnalysisJob(db, effective, targetRepoId, {
+          engine: preferredEngine,
+          mode: item.mode,
+        });
+        queuedCount += 1;
         if (item.kind === 'new_release') {
           newReleaseCount += 1;
-          highlights.push({ fullName: item.fullName, score: res.score, status: 'Release mới' });
+          highlights.push({ fullName: item.fullName, score: 0, status: 'Release mới (đã xếp hàng)' });
         } else {
           newCount += 1;
-          highlights.push({ fullName: item.fullName, score: res.score, status: 'Mới' });
+          highlights.push({
+            fullName: item.fullName,
+            score: 0,
+            status: qRes.already_queued ? 'Đang chờ phân tích' : 'Mới (đã xếp hàng)',
+          });
         }
       } catch (err) {
         errorCount += 1;
         notes.push(`${item.fullName}: ${err instanceof Error ? err.message : 'error'}`);
       }
+    }
+    if (queuedCount > 0) {
+      notes.push(`queued=${queuedCount}`);
     }
 
     if (effective.enableHermesNotify && effective.webhookUrl && (newCount > 0 || newReleaseCount > 0)) {
@@ -298,14 +284,21 @@ async function runPrioritySyncRun(
         scannedCount,
         newCount,
         newReleaseCount,
-        highlights: highlights.sort((a, b) => b.score - a.score),
+        highlights,
       });
       if (!notifyRes.ok && notifyRes.error) {
         notes.push(`notify: ${notifyRes.error}`);
       }
     }
 
-    if (effective.vercelAutoPublish && effective.vercelPublishUrl && effective.vercelPublishToken) {
+    // If no AI jobs were queued (e.g. all unchanged), publish refreshed rankings immediately;
+    // otherwise queue.ts will auto-publish once all queued jobs drain cleanly.
+    if (
+      queuedCount === 0 &&
+      effective.vercelAutoPublish &&
+      effective.vercelPublishUrl &&
+      effective.vercelPublishToken
+    ) {
       try {
         const snapshot = buildPublicDigestSnapshot(db, {
           tz: effective.tz,

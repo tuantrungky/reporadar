@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AppConfig } from '../apps/api/src/config.js';
+import { normalizeTimezone, type AppConfig } from '../apps/api/src/config.js';
 import { openDatabase } from '../apps/api/src/db.js';
 import { queryDirectory, shouldUseLiveAnalysis, trackDirectoryRepo } from '../apps/api/src/directory.js';
 import { seedDatabaseIfEmpty } from '../apps/api/src/seed.js';
@@ -134,10 +134,16 @@ describe('Settings & Secret Masking', () => {
 
     const good = UpdateSettingsSchema.safeParse({
       SYNC_CRON: '30 5 * * *; 1 12 * * *; 1 15 * * *',
+      TZ: 'asia/ho_chi_minh',
       MAX_ANALYSES_PER_RUN: 12,
       STRATA_MAX_TOKENS: 32768,
     });
     expect(good.success).toBe(true);
+    if (good.success) {
+      expect(good.data.TZ).toBe('Asia/Ho_Chi_Minh');
+    }
+    expect(normalizeTimezone('asia/ho_chi_minh')).toBe('Asia/Ho_Chi_Minh');
+    expect(normalizeTimezone('Invalid/Zone', 'Asia/Ho_Chi_Minh')).toBe('Asia/Ho_Chi_Minh');
 
     const db = openDatabase(':memory:');
     const base = makeBaseConfig();

@@ -59,6 +59,47 @@ function parseIntSafe(val: string | undefined, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+const CANONICAL_TZ_ALIASES: Record<string, string> = {
+  'asia/ho_chi_minh': 'Asia/Ho_Chi_Minh',
+  'asia/saigon': 'Asia/Saigon',
+  'utc': 'UTC',
+  'etc/utc': 'Etc/UTC',
+};
+
+let cachedTzMap: Map<string, string> | null = null;
+function getSupportedTzLookup(): Map<string, string> {
+  if (cachedTzMap) return cachedTzMap;
+  const map = new Map<string, string>();
+  try {
+    const intlAny = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
+    const list = intlAny.supportedValuesOf?.('timeZone') ?? [];
+    for (const tz of list) {
+      map.set(tz.toLowerCase(), tz);
+    }
+  } catch {
+    // ignore if unsupported
+  }
+  cachedTzMap = map;
+  return map;
+}
+
+export function normalizeTimezone(
+  raw: string | undefined | null,
+  fallback = 'Asia/Ho_Chi_Minh',
+): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return fallback;
+  const lower = trimmed.toLowerCase();
+  const candidate =
+    CANONICAL_TZ_ALIASES[lower] ?? getSupportedTzLookup().get(lower) ?? trimmed;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate });
+    return candidate;
+  } catch {
+    return fallback;
+  }
+}
+
 export function loadConfig(): AppConfig {
   const rawDbPath = process.env.DATABASE_PATH || './data/radar.db';
   const databasePath = path.isAbsolute(rawDbPath)
@@ -71,7 +112,7 @@ export function loadConfig(): AppConfig {
     authMode: parseAuthMode(process.env.AUTH_MODE),
     authUser: process.env.AUTH_USER || 'admin',
     authPass: process.env.AUTH_PASS || '',
-    tz: process.env.TZ || 'Asia/Ho_Chi_Minh',
+    tz: normalizeTimezone(process.env.TZ, 'Asia/Ho_Chi_Minh'),
     syncCron: process.env.SYNC_CRON || '30 5 * * *; 1 12 * * *; 1 15 * * *',
     maxAnalysesPerRun: parseIntSafe(process.env.MAX_ANALYSES_PER_RUN, 10),
     databasePath,

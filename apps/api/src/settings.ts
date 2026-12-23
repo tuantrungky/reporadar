@@ -1,7 +1,30 @@
 import type Database from 'better-sqlite3';
 import cron from 'node-cron';
 import { z } from 'zod';
-import type { AppConfig, BridgeMode } from './config.js';
+import type { SyncPipelineConfig } from '../../../worker/pipeline/sync.js';
+import { normalizeTimezone, type AppConfig, type BridgeMode } from './config.js';
+
+export function toSyncPipelineConfig(config: AppConfig): SyncPipelineConfig {
+  return {
+    chain: config.analyzerChain,
+    bridgeMode: config.bridgeMode,
+    strataBaseUrl: config.strataBaseUrl,
+    strataModel: config.strataModel,
+    strataMaxConcurrency: config.strataMaxConcurrency,
+    strataMaxTokens: config.strataMaxTokens,
+    strataConnectTimeoutMs: config.strataConnectTimeoutMs,
+    strataReadTimeoutMs: config.strataReadTimeoutMs,
+    agentBridgeUrl: config.agentBridgeUrl,
+    agentBridgeToken: config.agentBridgeToken,
+    githubToken: config.githubToken,
+    goodailistMaxPages: config.goodailistMaxPages,
+    goodailistIncludeNewOnly: config.goodailistIncludeNewOnly,
+    goodailistMinRepos: config.goodailistMinRepos,
+    checkTagsIfNoRelease: config.checkTagsIfNoRelease,
+    enableHermesNotify: config.enableHermesNotify,
+    webhookUrl: config.webhookUrl,
+  };
+}
 
 export function parseCronExpressions(raw: string): string[] {
   return raw
@@ -90,7 +113,13 @@ export const UpdateSettingsSchema = z.object({
       },
     )
     .optional(),
-  TZ: z.string().min(1).max(80).optional(),
+  TZ: z
+    .string()
+    .min(1)
+    .max(80)
+    .transform((v) => normalizeTimezone(v, ''))
+    .refine((v) => v.length > 0, { message: 'Múi giờ (TZ) không hợp lệ.' })
+    .optional(),
   MAX_ANALYSES_PER_RUN: z.number().int().min(1).max(30).optional(),
   ANALYZER_CHAIN: z
     .array(z.enum(['strata', 'opencode', 'agy', 'hermes', 'mock']))
@@ -198,7 +227,7 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     goodailistMinRepos: getInt('GOODAILIST_MIN_REPOS', base.goodailistMinRepos),
     checkTagsIfNoRelease: getBool('CHECK_TAGS_IF_NO_RELEASE', base.checkTagsIfNoRelease),
     syncCron: getStr('SYNC_CRON', base.syncCron),
-    tz: getStr('TZ', base.tz),
+    tz: normalizeTimezone(getStr('TZ', base.tz), base.tz),
     maxAnalysesPerRun: getInt('MAX_ANALYSES_PER_RUN', base.maxAnalysesPerRun),
     analyzerChain,
     strataBaseUrl: getStr('STRATA_BASE_URL', base.strataBaseUrl),

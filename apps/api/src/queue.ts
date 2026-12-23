@@ -2,6 +2,10 @@ import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { executeLiveAnalysisForRepo } from '../../../worker/pipeline/sync.js';
 import {
+  buildPublicDigestSnapshot,
+  publishSnapshotToVercel,
+} from '../../../worker/publish/exporter.js';
+import {
   RepoAnalysisStructuredSchema,
   type AnalysisEngine,
   type AnalysisMode,
@@ -9,8 +13,11 @@ import {
   type RiskFlag,
 } from '../../../worker/schemas.js';
 import type { AppConfig } from './config.js';
-import { toSyncPipelineConfig } from './scheduler.js';
-import { getEffectiveConfig } from './settings.js';
+import {
+  formatCronScheduleTimes,
+  getEffectiveConfig,
+  toSyncPipelineConfig,
+} from './settings.js';
 
 export interface AnalysisJobRow {
   id: string;
@@ -207,6 +214,7 @@ async function runQueueLoop(db: Database.Database, baseConfig: AppConfig): Promi
   const state = getQueueState(db);
   if (state.processing) return;
   state.processing = true;
+  let processedCount = 0;
 
   try {
     while (true) {
@@ -240,6 +248,7 @@ async function runQueueLoop(db: Database.Database, baseConfig: AppConfig): Promi
         } else {
           await runMockAnalysisJob(db, nextJob);
         }
+        processedCount += 1;
       } catch (err) {
         try {
           db.prepare(
@@ -252,6 +261,40 @@ async function runQueueLoop(db: Database.Database, baseConfig: AppConfig): Promi
         } catch {
           // ignore if DB closed
         }
+      }
+    }
+
+    // Auto-publish updated digest once a real queued batch drains cleanly
+    if (processedCount > 0 && !state.executor) {
+      try {
+        const remaining = (
+          db
+            .prepare(`SELECT COUNT(*) AS cnt FROM analysis_jobs WHERE status IN ('queued', 'running')`)
+            .get() as { cnt: number }
+        ).cnt;
+        if (remaining === 0) {
+          const effective = getEffectiveConfig(db, baseConfig);
+          if (effective.vercelAutoPublish && effective.vercelPublishUrl && effective.vercelPublishToken) {
+            const snapshot = buildPublicDigestSnapshot(db, {
+              tz: effective.tz,
+              scheduleTimes: formatCronScheduleTimes(effective.syncCron),
+              extraSecrets: [
+                effective.githubToken,
+                effective.agentBridgeToken,
+                effective.webhookUrl,
+                effective.authPass,
+                effective.vercelPublishToken,
+              ],
+            });
+            await publishSnapshotToVercel(
+              snapshot,
+              effective.vercelPublishUrl,
+              effective.vercelPublishToken,
+            );
+          }
+        }
+      } catch {
+        // Never crash worker loop on optional auto-publish error
       }
     }
   } finally {
