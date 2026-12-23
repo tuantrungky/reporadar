@@ -9,6 +9,7 @@ import { loadConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createApiRouter } from './routes.js';
+import { recoverStaleQueueJobs } from './queue.js';
 import { startSyncScheduler } from './scheduler.js';
 import { seedDatabaseIfEmpty } from './seed.js';
 
@@ -18,6 +19,7 @@ export function createApp() {
   const config = loadConfig();
   const db = openDatabase(config.databasePath);
   seedDatabaseIfEmpty(db);
+  recoverStaleQueueJobs(db, config);
 
   const app = new Hono();
 

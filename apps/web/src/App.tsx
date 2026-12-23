@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  fetchActiveQueue,
   fetchHealth,
   fetchJob,
   fetchRepoDetail,
@@ -18,6 +19,7 @@ import { SettingsView } from './components/SettingsView';
 import { SystemLogs } from './components/SystemLogs';
 import { TopBar, type ViewMode } from './components/TopBar';
 import type {
+  ActiveQueueSnapshot,
   AnalysisJob,
   HealthResponse,
   RepoDetailResponse,
@@ -73,12 +75,16 @@ export function App() {
   const [detailLoading, setDetailLoading] = useState(false);
 
   const [activeJob, setActiveJob] = useState<AnalysisJob | null>(null);
+  const [activeQueue, setActiveQueue] = useState<ActiveQueueSnapshot | null>(null);
+  const [queueRefreshTick, setQueueRefreshTick] = useState(0);
+  const [queueToast, setQueueToast] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const pollTimerRef = useRef<number | null>(null);
+  const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -152,6 +158,66 @@ export function App() {
     void loadSystemData();
   }, [loadSystemData]);
 
+  const refreshActiveQueue = useCallback(async () => {
+    try {
+      const snap = await fetchActiveQueue();
+      setActiveQueue(snap);
+
+      const nextActiveIds = new Set<string>();
+      if (snap.running_job) nextActiveIds.add(snap.running_job.id);
+      for (const q of snap.queued_jobs) nextActiveIds.add(q.id);
+
+      const finishedNow = Array.from(prevActiveJobIdsRef.current).filter(
+        (id) => !nextActiveIds.has(id),
+      );
+      prevActiveJobIdsRef.current = nextActiveIds;
+
+      if (finishedNow.length > 0) {
+        const lastDone = snap.recently_completed.find((j) => finishedNow.includes(j.id));
+        if (lastDone) {
+          if (lastDone.status === 'done') {
+            const scoreSuffix =
+              lastDone.relevance_score != null ? ` (${lastDone.relevance_score}/100)` : '';
+            setQueueToast({
+              kind: 'ok',
+              text: `Đã phân tích xong ${lastDone.repo_full_name}${scoreSuffix}`,
+            });
+          } else {
+            setQueueToast({
+              kind: 'error',
+              text: `Phân tích ${lastDone.repo_full_name} thất bại: ${lastDone.error ?? 'lỗi'}`,
+            });
+          }
+        }
+        setQueueRefreshTick((t) => t + 1);
+        await loadRepos();
+        if (selectedId) {
+          await loadDetail(selectedId);
+        }
+      }
+    } catch {
+      // ignore transient queue polling error
+    }
+  }, [loadDetail, loadRepos, selectedId]);
+
+  useEffect(() => {
+    void refreshActiveQueue();
+  }, [refreshActiveQueue]);
+
+  useEffect(() => {
+    if (!activeQueue || activeQueue.active_count === 0) return;
+    const id = window.setInterval(() => {
+      void refreshActiveQueue();
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [activeQueue, refreshActiveQueue]);
+
+  useEffect(() => {
+    if (!queueToast) return;
+    const t = window.setTimeout(() => setQueueToast(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [queueToast]);
+
   useEffect(() => {
     return () => {
       if (pollTimerRef.current !== null) {
@@ -163,7 +229,10 @@ export function App() {
   const handleUpdateStatus = useCallback(
     async (repoId: string, status: UserStatus) => {
       try {
-        await updateRepoStatus(repoId, status);
+        const res = await updateRepoStatus(repoId, status);
+        if (res.queued_job) {
+          void refreshActiveQueue();
+        }
         await loadRepos();
         if (selectedId === repoId) {
           await loadDetail(repoId);
@@ -172,7 +241,7 @@ export function App() {
         setErrorMsg(err instanceof Error ? err.message : 'Không cập nhật được trạng thái.');
       }
     },
-    [loadDetail, loadRepos, selectedId],
+    [loadDetail, loadRepos, refreshActiveQueue, selectedId],
   );
 
   const handleTriggerDeepAnalyze = useCallback(
@@ -180,6 +249,7 @@ export function App() {
       try {
         const { job } = await triggerRepoAnalyze(repoId, { mode: 'deep' });
         setActiveJob(job);
+        void refreshActiveQueue();
 
         if (pollTimerRef.current !== null) {
           window.clearInterval(pollTimerRef.current);
@@ -194,7 +264,7 @@ export function App() {
                 window.clearInterval(pollTimerRef.current);
                 pollTimerRef.current = null;
               }
-              await Promise.all([loadDetail(repoId), loadRepos()]);
+              await Promise.all([loadDetail(repoId), loadRepos(), refreshActiveQueue()]);
             }
           } catch {
             if (pollTimerRef.current !== null) {
@@ -202,12 +272,12 @@ export function App() {
               pollTimerRef.current = null;
             }
           }
-        }, 350);
+        }, 1000);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Không khởi tạo được job phân tích.');
       }
     },
-    [loadDetail, loadRepos],
+    [loadDetail, loadRepos, refreshActiveQueue],
   );
 
   const handleTriggerSync = useCallback(async () => {
@@ -275,7 +345,28 @@ export function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         bridgeMode={health?.bridge_mode ?? 'mock'}
+        activeQueue={activeQueue}
       />
+
+      {queueToast && (
+        <div
+          role="status"
+          className={`flex items-center justify-between border-b px-4 py-2 text-[13px] ${
+            queueToast.kind === 'error'
+              ? 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+              : 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+          }`}
+        >
+          <span>{queueToast.text}</span>
+          <button
+            type="button"
+            onClick={() => setQueueToast(null)}
+            className="text-[12px] underline"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div
@@ -345,6 +436,11 @@ export function App() {
             onDataChanged={() => {
               void loadRepos();
             }}
+            activeQueue={activeQueue}
+            refreshTick={queueRefreshTick}
+            onQueueActivity={() => {
+              void refreshActiveQueue();
+            }}
           />
         </main>
       )}
@@ -360,6 +456,11 @@ export function App() {
             }}
             onRadarDataChanged={() => {
               void loadRepos();
+            }}
+            activeQueue={activeQueue}
+            refreshTick={queueRefreshTick}
+            onQueueActivity={() => {
+              void refreshActiveQueue();
             }}
           />
         </main>

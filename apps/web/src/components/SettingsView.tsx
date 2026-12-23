@@ -119,7 +119,7 @@ function SecretField({
           placeholder={
             secret.isSet ? `Nhập giá trị mới để thay (${secret.masked ?? '••••'})` : 'Nhập secret mới'
           }
-          className="h-8 flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-50"
+          className="h-10 sm:h-8 flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-50"
         />
         {secret.isSet && (
           <button
@@ -423,7 +423,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setMaxPages(Number(e.target.value));
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
 
@@ -441,7 +441,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setMinRepos(Number(e.target.value));
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
 
@@ -459,7 +459,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setMaxAnalysesPerRun(Number(e.target.value));
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
 
@@ -476,7 +476,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 markDirty();
               }}
               placeholder="30 5 * * *; 1 12 * * *; 1 15 * * *"
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
         </div>
@@ -494,7 +494,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setTz(e.target.value);
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
 
@@ -638,7 +638,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setStrataUrl(e.target.value);
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
 
@@ -654,7 +654,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setStrataModel(e.target.value);
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
         </div>
@@ -674,7 +674,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setStrataConcurrency(Number(e.target.value));
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
 
@@ -693,7 +693,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setStrataMaxTokens(Number(e.target.value));
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
 
@@ -711,7 +711,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setStrataConnectMs(Number(e.target.value));
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
 
@@ -729,7 +729,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setStrataReadMs(Number(e.target.value));
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
         </div>
@@ -789,7 +789,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setBridgeMode(e.target.value === 'http' ? 'http' : 'mock');
                 markDirty();
               }}
-              className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             >
               <option value="mock">mock (Windows dev)</option>
               <option value="http">http (Linux systemd bridge)</option>
@@ -808,7 +808,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setBridgeUrl(e.target.value);
                 markDirty();
               }}
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
         </div>
@@ -909,7 +909,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 markDirty();
               }}
               placeholder="https://bao-sang-radar.vercel.app/api/publish"
-              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] placeholder:text-[var(--text-muted)]"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] placeholder:text-[var(--text-muted)]"
             />
           </div>
 

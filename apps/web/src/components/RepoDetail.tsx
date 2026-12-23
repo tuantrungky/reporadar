@@ -160,8 +160,8 @@ export function RepoDetail({
   const cmdCount = (winCmd ? 1 : 0) + (linuxCmd ? 1 : 0);
 
   return (
-    <div className="flex h-full w-full min-w-0 flex-col bg-[var(--bg-surface)]">
-      <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+    <div className="flex h-full w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-[var(--bg-surface)]">
+      <div ref={scrollRef} className="min-w-0 max-w-full flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-7">
         <div className="mx-auto w-full min-w-0 max-w-[76ch] space-y-4">
           {/* Historical Analysis Guard */}
           {isViewingOldAnalysis && activeAnalysis && (
@@ -458,9 +458,9 @@ export function RepoDetail({
                   </button>
                 </div>
               ) : (
-                <div className={`grid grid-cols-1 gap-3 ${cmdCount > 1 ? 'sm:grid-cols-2' : ''}`}>
+                <div className={`grid min-w-0 max-w-full grid-cols-1 gap-3 ${cmdCount > 1 ? 'sm:grid-cols-2' : ''}`}>
                   {winCmd && (
-                    <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3">
+                    <div className="min-w-0 max-w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[var(--text-secondary)]">
                           <Terminal size={14} strokeWidth={1.5} />
@@ -468,14 +468,14 @@ export function RepoDetail({
                         </span>
                         <CopyButton text={winCmd} label="Copy" compact />
                       </div>
-                      <pre className="num-tabular whitespace-pre-wrap break-words rounded-[4px] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] text-[var(--text-primary)]">
+                      <pre className="num-tabular min-w-0 max-w-full whitespace-pre-wrap break-all rounded-[4px] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] text-[var(--text-primary)] sm:overflow-x-auto sm:whitespace-pre sm:break-normal">
                         <code>{winCmd}</code>
                       </pre>
                     </div>
                   )}
 
                   {linuxCmd && (
-                    <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3">
+                    <div className="min-w-0 max-w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[var(--text-secondary)]">
                           <Terminal size={14} strokeWidth={1.5} />
@@ -483,7 +483,7 @@ export function RepoDetail({
                         </span>
                         <CopyButton text={linuxCmd} label="Copy" compact />
                       </div>
-                      <pre className="num-tabular whitespace-pre-wrap break-words rounded-[4px] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] text-[var(--text-primary)]">
+                      <pre className="num-tabular min-w-0 max-w-full whitespace-pre-wrap break-all rounded-[4px] bg-[var(--bg-canvas)] px-2.5 py-2 text-[12px] text-[var(--text-primary)] sm:overflow-x-auto sm:whitespace-pre sm:break-normal">
                         <code>{linuxCmd}</code>
                       </pre>
                     </div>
@@ -586,7 +586,7 @@ export function RepoDetail({
           )}
 
           {/* Full 7-Section Sanitized Report */}
-          <article aria-label="Báo cáo phân tích 7 mục">
+          <article aria-label="Báo cáo phân tích 7 mục" className="min-w-0 max-w-full overflow-x-hidden">
             {activeAnalysis ? (
               <div
                 className="radar-prose"

@@ -9,7 +9,6 @@ import {
 } from '../../../worker/schemas.js';
 import { checkBridgeHealth } from '../../../worker/analyzers/bridge.js';
 import { StrataAnalyzer } from '../../../worker/analyzers/strata.js';
-import { runLiveAnalysisJob } from '../../../worker/pipeline/sync.js';
 import {
   buildPublicDigestSnapshot,
   publishSnapshotToVercel,
@@ -20,16 +19,15 @@ import {
   ensureDirectoryCachePopulated,
   queryDirectory,
   refreshDirectoryFromLive,
-  shouldUseLiveAnalysis,
   trackDirectoryRepo,
 } from './directory.js';
 import { getDigestPayload } from './digest.js';
 import { refreshDigestImages } from './digest-images.js';
-import { enqueueMockAnalysisJob, getHealthSnapshot } from './mock-bridge.js';
+import { getHealthSnapshot } from './mock-bridge.js';
+import { enqueueAnalysisJob, getActiveQueueSnapshot } from './queue.js';
 import {
   executeSyncRun,
   startSyncScheduler,
-  toSyncPipelineConfig,
 } from './scheduler.js';
 import {
   formatCronScheduleTimes,
@@ -322,15 +320,40 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
       return c.json({ error: 'Invalid status payload', details: parsed.error.flatten() }, 400);
     }
 
-    const result = db
-      .prepare('UPDATE repos SET user_status = ? WHERE id = ?')
-      .run(parsed.data.status, id);
+    const existing = db
+      .prepare(
+        `SELECT r.id, r.release_status, (SELECT COUNT(*) FROM repo_analyses ra WHERE ra.repo_id = r.id) AS analysis_count
+         FROM repos r WHERE r.id = ?`,
+      )
+      .get(id) as { id: string; release_status: string; analysis_count: number } | undefined;
 
-    if (result.changes === 0) {
+    if (!existing) {
       return c.json({ error: 'Repository not found' }, 404);
     }
 
-    return c.json({ id, user_status: parsed.data.status });
+    db.prepare('UPDATE repos SET user_status = ? WHERE id = ?').run(parsed.data.status, id);
+
+    let queuedJob: unknown = null;
+    let queuePosition: number | null = null;
+    if (
+      parsed.data.status === 'watchlist' &&
+      (existing.analysis_count === 0 || existing.release_status === 'new_release')
+    ) {
+      const qRes = enqueueAnalysisJob(db, config, id, {
+        mode: existing.release_status === 'new_release' ? 'delta' : 'full',
+      });
+      queuedJob = qRes.job;
+      queuePosition = qRes.position;
+    }
+
+    return c.json({
+      ok: true,
+      id,
+      status: parsed.data.status,
+      user_status: parsed.data.status,
+      queued_job: queuedJob,
+      queue_position: queuePosition,
+    });
   });
 
   api.post('/repos/:id/analyze', async (c) => {
@@ -356,13 +379,19 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
       | undefined) ?? 'strata';
     const engine = parsed.data.engine ?? defaultEngine;
     const mode = parsed.data.mode ?? 'deep';
-    const job = shouldUseLiveAnalysis(effective, engine)
-      ? await runLiveAnalysisJob(db, toSyncPipelineConfig(effective), id, engine, mode)
-      : enqueueMockAnalysisJob(db, id, engine, mode);
-    return c.json({ job }, 202);
+    const qRes = enqueueAnalysisJob(db, config, id, { engine, mode });
+    return c.json(
+      { job: qRes.job, position: qRes.position, already_queued: qRes.already_queued },
+      202,
+    );
   });
 
   api.get('/jobs', (c) => {
+    const active = c.req.query('active') === 'true';
+    if (active) {
+      return c.json(getActiveQueueSnapshot(db));
+    }
+
     const repoId = c.req.query('repo_id');
     const jobId = c.req.query('id');
 
@@ -533,7 +562,16 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
         analyze: parsed.data.analyze,
         userStatus: parsed.data.user_status,
       });
-      return c.json(res, 201);
+      return c.json(
+        {
+          repo_id: res.repo_id,
+          job_id: res.job_id,
+          queue_position: res.queue_position,
+          already_existed: res.already_existed,
+          already_queued: res.already_queued,
+        },
+        201,
+      );
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : 'Track failed' }, 404);
     }

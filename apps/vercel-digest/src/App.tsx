@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { ArticleDrawer } from './components/ArticleDrawer';
+import { ReaderPreferences } from './components/ReaderPreferences';
 import { RepoThumbnail } from './components/RepoThumbnail';
 import { renderSafeInlineMarkdown } from './sanitize';
 import type {
@@ -132,11 +133,20 @@ export function App() {
   });
 
   const [editions, setEditions] = useState<PublicDigestEditionSummary[]>([]);
-  const [selectedDate, setSelectedDate] = useState<string>('latest');
+  const [selectedDate, setSelectedDate] = useState<string>(() => {
+    try {
+      const d = new URLSearchParams(window.location.search).get('date');
+      if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+    } catch {
+      // ignore
+    }
+    return 'latest';
+  });
   const [snapshot, setSnapshot] = useState<PublicDigestSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [drawerCard, setDrawerCard] = useState<PublicDigestRepoCard | null>(null);
+  const initialRepoOpenedRef = useRef(false);
 
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [artifactType, setArtifactType] = useState('');
@@ -193,6 +203,29 @@ export function App() {
   useEffect(() => {
     void loadEdition(selectedDate);
   }, [loadEdition, selectedDate]);
+
+  useEffect(() => {
+    if (!snapshot || initialRepoOpenedRef.current) return;
+    try {
+      const repoParam = new URLSearchParams(window.location.search).get('repo')?.trim();
+      if (!repoParam) return;
+      const allCards = [
+        ...snapshot.watchlist_items,
+        ...snapshot.top10_goodailist,
+        ...snapshot.featured_analyzed,
+      ];
+      const target =
+        allCards.find(
+          (c) => c.full_name.toLowerCase() === repoParam.toLowerCase() && Boolean(c.article),
+        ) ?? allCards.find((c) => c.full_name.toLowerCase() === repoParam.toLowerCase());
+      if (target) {
+        initialRepoOpenedRef.current = true;
+        setDrawerCard(target);
+      }
+    } catch {
+      // ignore
+    }
+  }, [snapshot]);
 
   const matchesFilters = useCallback(
     (card: PublicDigestRepoCard) => {
@@ -377,14 +410,14 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-2">
-          <label htmlFor="edition-select" className="text-[12px] text-[var(--text-muted)]">
+          <label htmlFor="edition-select" className="hidden text-[12px] text-[var(--text-muted)] sm:inline">
             Số báo:
           </label>
           <select
             id="edition-select"
             value={selectedDate}
             onChange={(e) => setSelectedDate(e.target.value)}
-            className="num-tabular h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-primary)]"
+            className="num-tabular h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
           >
             <option value="latest">Mới nhất</option>
             {editions.map((ed) => (
@@ -394,11 +427,13 @@ export function App() {
             ))}
           </select>
 
+          <ReaderPreferences />
+
           <button
             type="button"
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
             aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="radar-transition-surface inline-flex h-10 sm:h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             {theme === 'dark' ? <Sun size={15} strokeWidth={1.5} /> : <Moon size={15} strokeWidth={1.5} />}
             <span className="hidden sm:inline">{theme === 'dark' ? 'Sáng' : 'Tối'}</span>
@@ -469,7 +504,7 @@ export function App() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
                 {SOURCE_PILLS.map((pill) => {
                   const active = sourceFilter === pill.key;
                   return (
@@ -477,7 +512,7 @@ export function App() {
                       key={pill.key}
                       type="button"
                       onClick={() => setSourceFilter(pill.key)}
-                      className={`radar-transition-surface h-8 rounded-[6px] border px-2.5 text-[12px] font-medium ${
+                      className={`radar-transition-surface h-10 sm:h-8 shrink-0 whitespace-nowrap rounded-[6px] border px-2.5 text-[12px] font-medium ${
                         active
                           ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                           : 'border-transparent bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
@@ -502,7 +537,7 @@ export function App() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Tìm repo, tóm tắt"
                     aria-label="Tìm trong Báo sáng"
-                    className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                   />
                   {searchQuery && (
                     <button
@@ -520,7 +555,7 @@ export function App() {
                   value={artifactType}
                   onChange={(e) => setArtifactType(e.target.value)}
                   aria-label="Lọc Artifact Type"
-                  className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+                  className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
                 >
                   <option value="">Artifact Type: Tất cả</option>
                   {snapshot.facets.artifact_types.map((t) => (
@@ -539,7 +574,7 @@ export function App() {
                       setSortOrder(next === 'rank' ? 'asc' : 'desc');
                     }}
                     aria-label="Sắp xếp theo"
-                    className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+                    className="h-10 sm:h-8 flex-1 sm:flex-none rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
                   >
                     <option value="editorial">Thứ tự biên tập</option>
                     <option value="rank">Thứ hạng #</option>
@@ -554,7 +589,7 @@ export function App() {
                       type="button"
                       onClick={() => setSortOrder((o) => (o === 'desc' ? 'asc' : 'desc'))}
                       aria-label="Đổi chiều sắp xếp"
-                      className="radar-transition-surface inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                      className="radar-transition-surface inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                     >
                       {sortOrder === 'desc' ? (
                         <ArrowDown size={15} strokeWidth={1.5} />
@@ -622,7 +657,11 @@ export function App() {
         )}
       </main>
 
-      <ArticleDrawer card={drawerCard} onClose={handleCloseDrawer} />
+      <ArticleDrawer
+        card={drawerCard}
+        editionDate={snapshot?.edition_date}
+        onClose={() => setDrawerCard(null)}
+      />
     </div>
   );
 }

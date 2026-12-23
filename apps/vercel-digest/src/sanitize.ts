@@ -47,13 +47,14 @@ export function renderSafeMarkdown(markdown: string): string {
     gfm: true,
     breaks: false,
   });
-  return DOMPurify.sanitize(rawHtml, {
+  const clean = DOMPurify.sanitize(rawHtml, {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'svg', 'math'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'style'],
     ALLOW_DATA_ATTR: false,
   });
+  return clean.replace(/<table\b[^>]*>[\s\S]*?<\/table>/gi, (m) => `<div class="table-scroll">${m}</div>`);
 }
 
 export function renderSafeInlineMarkdown(markdown: string): string {

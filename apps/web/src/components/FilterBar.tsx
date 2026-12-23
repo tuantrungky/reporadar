@@ -49,7 +49,7 @@ export function FilterBar({
       aria-label="Bộ lọc danh sách"
       className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5"
     >
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
         {TABS.map((tab) => {
           const active = activeTab === tab.key;
           return (
@@ -57,7 +57,7 @@ export function FilterBar({
               key={tab.key}
               type="button"
               onClick={() => onSelectTab(tab.key)}
-              className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium whitespace-nowrap ${
+              className={`radar-transition-surface inline-flex h-10 sm:h-8 shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium whitespace-nowrap ${
                 active
                   ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--text-primary)]'
                   : 'border-transparent bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -91,7 +91,7 @@ export function FilterBar({
             onChange={(e) => onChangeSearchQuery(e.target.value)}
             placeholder="Tìm repo, tóm tắt, nhóm"
             aria-label="Tìm kiếm repo"
-            className="radar-transition-surface h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-8 pr-7 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)]"
+            className="radar-transition-surface h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-8 pr-7 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)]"
           />
           {searchQuery && (
             <button
@@ -109,7 +109,7 @@ export function FilterBar({
           value={artifactType}
           onChange={(e) => onChangeArtifactType(e.target.value)}
           aria-label="Lọc theo Artifact Type"
-          className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+          className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
         >
           <option value="">Artifact Type: Tất cả</option>
           {filterOptions.artifact_types.map((t) => (
@@ -123,7 +123,7 @@ export function FilterBar({
           value={layer}
           onChange={(e) => onChangeLayer(e.target.value)}
           aria-label="Lọc theo Layer"
-          className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+          className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
         >
           <option value="">Layer: Tất cả</option>
           {filterOptions.layers.map((l) => (
@@ -137,7 +137,7 @@ export function FilterBar({
           value={syncDate}
           onChange={(e) => onChangeSyncDate(e.target.value)}
           aria-label="Chọn ngày sync"
-          className="num-tabular h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+          className="num-tabular h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
         >
           <option value="">Ngày sync: Mới nhất</option>
           {filterOptions.dates.map((d) => (

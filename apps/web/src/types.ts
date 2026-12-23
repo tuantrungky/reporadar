@@ -147,6 +147,18 @@ export interface AnalysisJob {
   updated_at: string;
 }
 
+export interface QueueJobWithRepo extends AnalysisJob {
+  repo_full_name: string;
+  relevance_score?: number | null;
+}
+
+export interface ActiveQueueSnapshot {
+  active_count: number;
+  running_job: QueueJobWithRepo | null;
+  queued_jobs: QueueJobWithRepo[];
+  recently_completed: QueueJobWithRepo[];
+}
+
 export interface RepoDetailResponse {
   repo: Omit<
     RepoSummary,

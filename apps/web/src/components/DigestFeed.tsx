@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import {
   fetchDigest,
-  fetchJob,
   publishDigestToVercel,
   refreshDigestImages,
   trackDirectoryRepo,
@@ -31,6 +30,7 @@ import {
 import { useFlipAnimation } from '../hooks/useFlipAnimation';
 import { renderSafeInlineMarkdown } from '../sanitize';
 import type {
+  ActiveQueueSnapshot,
   DigestFeaturedItem,
   DigestResponse,
   DigestTop10Item,
@@ -43,6 +43,9 @@ interface DigestFeedProps {
   onOpenInSplit: (repoId: string) => void;
   onUpdateStatus: (repoId: string, status: UserStatus) => Promise<void> | void;
   onDataChanged?: () => void;
+  activeQueue?: ActiveQueueSnapshot | null;
+  refreshTick?: number;
+  onQueueActivity?: () => void;
 }
 
 type SourceFilter = 'all' | 'watchlist' | 'top10' | 'fit80' | 'analyzed' | 'unanalyzed';
@@ -190,7 +193,14 @@ function sortComparator<
   };
 }
 
-export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: DigestFeedProps) {
+export function DigestFeed({
+  onOpenInSplit,
+  onUpdateStatus,
+  onDataChanged,
+  activeQueue,
+  refreshTick = 0,
+  onQueueActivity,
+}: DigestFeedProps) {
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshingImages, setRefreshingImages] = useState(false);
@@ -223,7 +233,14 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
 
   useEffect(() => {
     void loadDigest();
-  }, [loadDigest]);
+  }, [loadDigest, refreshTick]);
+
+  const activeRepoSet = useMemo(() => {
+    const set = new Set<string>();
+    if (activeQueue?.running_job) set.add(activeQueue.running_job.repo_full_name);
+    for (const q of activeQueue?.queued_jobs ?? []) set.add(q.repo_full_name);
+    return set;
+  }, [activeQueue]);
 
   const handleRefreshImages = async () => {
     setRefreshingImages(true);
@@ -333,11 +350,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
     try {
       const res = await trackDirectoryRepo({ full_name: fullName, analyze: true });
       if (res.job_id) {
-        for (let i = 0; i < 60; i++) {
-          await new Promise((r) => setTimeout(r, 500));
-          const jobRes = await fetchJob(res.job_id);
-          if (jobRes.job.status === 'done' || jobRes.job.status === 'failed') break;
-        }
+        onQueueActivity?.();
       }
       await loadDigest();
       onDataChanged?.();
@@ -356,14 +369,15 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
     setPendingRepos((prev) => ({ ...prev, [item.full_name]: true }));
     try {
       if (!item.repo_id) {
-        await trackDirectoryRepo({
+        const res = await trackDirectoryRepo({
           full_name: item.full_name,
-          analyze: false,
           user_status: 'watchlist',
         });
+        if (res.job_id) onQueueActivity?.();
       } else {
         const next: UserStatus = item.user_status === 'watchlist' ? 'read' : 'watchlist';
-        await updateRepoStatus(item.repo_id, next);
+        const res = await updateRepoStatus(item.repo_id, next);
+        if (res.queued_job) onQueueActivity?.();
       }
       await loadDigest();
       onDataChanged?.();
@@ -511,7 +525,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
         )}
 
         {/* Source filter pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
           {SOURCE_PILLS.map((pill) => {
             const active = sourceFilter === pill.key;
             return (
@@ -519,7 +533,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
                 key={pill.key}
                 type="button"
                 onClick={() => setSourceFilter(pill.key)}
-                className={`radar-transition-surface h-8 rounded-[6px] border px-2.5 text-[12px] font-medium whitespace-nowrap ${
+                className={`radar-transition-surface h-10 sm:h-8 shrink-0 rounded-[6px] border px-2.5 text-[12px] font-medium whitespace-nowrap ${
                   active
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-transparent bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -545,7 +559,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm repo, tóm tắt"
               aria-label="Tìm trong Báo sáng"
-              className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
             {searchQuery && (
               <button
@@ -563,7 +577,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
             value={artifactType}
             onChange={(e) => setArtifactType(e.target.value)}
             aria-label="Lọc Artifact Type"
-            className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+            className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
           >
             <option value="">Artifact Type: Tất cả</option>
             {(digest?.facets.artifact_types ?? []).map((t) => (
@@ -577,7 +591,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
             value={layer}
             onChange={(e) => setLayer(e.target.value)}
             aria-label="Lọc Layer"
-            className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+            className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
           >
             <option value="">Layer: Tất cả</option>
             {(digest?.facets.layers ?? []).map((l) => (
@@ -587,7 +601,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
             ))}
           </select>
 
-          <label className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-secondary)]">
+          <label className="inline-flex h-10 sm:h-8 cursor-pointer items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-secondary)]">
             <input
               type="checkbox"
               checked={unreadOnly}
@@ -606,7 +620,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
                 setSortOrder(next === 'rank' ? 'asc' : 'desc');
               }}
               aria-label="Sắp xếp theo"
-              className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+              className="h-10 sm:h-8 flex-1 sm:flex-none rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
             >
               <option value="editorial">Thứ tự biên tập</option>
               <option value="rank">Thứ hạng #</option>
@@ -626,7 +640,7 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
                     ? 'Đang giảm dần, bấm để tăng dần'
                     : 'Đang tăng dần, bấm để giảm dần'
                 }
-                className="radar-transition-surface inline-flex h-8 w-8 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="radar-transition-surface inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 {sortOrder === 'desc' ? (
                   <ArrowDown size={15} strokeWidth={1.5} />
@@ -669,7 +683,8 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
               {filteredWatchlist.map((item, idx) => {
                 const span = balancedGridSpan(idx, filteredWatchlist.length, false);
                 const badge = releaseBadge(item.release_status, item.latest_release_tag);
-                const isPending = Boolean(pendingRepos[item.full_name]);
+                const isPending =
+                  Boolean(pendingRepos[item.full_name]) || activeRepoSet.has(item.full_name);
 
                 return (
                   <article
@@ -860,7 +875,8 @@ export function DigestFeed({ onOpenInSplit, onUpdateStatus, onDataChanged }: Dig
                 const span = top10EditorialSpan(idx, filteredTop10.length);
                 const isLead = idx === 0 && filteredTop10.length >= 2;
                 const isSecondaryLead = (idx === 1 || idx === 2) && filteredTop10.length >= 3;
-                const isPending = Boolean(pendingRepos[item.full_name]);
+                const isPending =
+                  Boolean(pendingRepos[item.full_name]) || activeRepoSet.has(item.full_name);
                 const isWatchlist = item.user_status === 'watchlist';
                 const badge = releaseBadge(
                   item.release_status,

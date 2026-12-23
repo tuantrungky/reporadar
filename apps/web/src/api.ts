@@ -1,4 +1,5 @@
 import type {
+  ActiveQueueSnapshot,
   AnalysisJob,
   DigestResponse,
   DirectoryResponse,
@@ -51,7 +52,14 @@ export function fetchRepoDetail(id: string): Promise<RepoDetailResponse> {
 export function updateRepoStatus(
   id: string,
   status: UserStatus,
-): Promise<{ id: string; user_status: UserStatus }> {
+): Promise<{
+  ok: boolean;
+  id: string;
+  status: UserStatus;
+  user_status: UserStatus;
+  queued_job?: AnalysisJob | null;
+  queue_position?: number | null;
+}> {
   return requestJson(`/api/repos/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',
     body: JSON.stringify({ status }),
@@ -61,7 +69,7 @@ export function updateRepoStatus(
 export function triggerRepoAnalyze(
   id: string,
   payload: { engine?: string; mode?: 'full' | 'delta' | 'deep' } = {},
-): Promise<{ job: AnalysisJob }> {
+): Promise<{ job: AnalysisJob; position?: number; already_queued?: boolean }> {
   return requestJson(`/api/repos/${encodeURIComponent(id)}/analyze`, {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -70,6 +78,10 @@ export function triggerRepoAnalyze(
 
 export function fetchJob(jobId: string): Promise<{ job: AnalysisJob }> {
   return requestJson(`/api/jobs?id=${encodeURIComponent(jobId)}`);
+}
+
+export function fetchActiveQueue(): Promise<ActiveQueueSnapshot> {
+  return requestJson<ActiveQueueSnapshot>('/api/jobs?active=true');
 }
 
 export function fetchHealth(): Promise<HealthResponse> {
@@ -132,7 +144,13 @@ export function trackDirectoryRepo(payload: {
   full_name: string;
   analyze?: boolean;
   user_status?: 'unread' | 'watchlist';
-}): Promise<{ repo_id: string; job_id: string | null; already_existed: boolean }> {
+}): Promise<{
+  repo_id: string;
+  job_id: string | null;
+  queue_position?: number | null;
+  already_existed: boolean;
+  already_queued?: boolean;
+}> {
   return requestJson('/api/directory/track', {
     method: 'POST',
     body: JSON.stringify(payload),

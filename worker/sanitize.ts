@@ -59,7 +59,7 @@ export function sanitizeHtml(dirtyHtml: string): string {
 }
 
 /**
- * Renders untrusted Markdown into strictly sanitized HTML.
+ * Renders untrusted Markdown into strictly sanitized HTML, wrapping tables for horizontal scroll.
  */
 export function renderSafeMarkdown(markdown: string): string {
   const rawHtml = marked.parse(markdown, {
@@ -67,7 +67,8 @@ export function renderSafeMarkdown(markdown: string): string {
     gfm: true,
     breaks: false,
   });
-  return sanitizeHtml(rawHtml);
+  const clean = sanitizeHtml(rawHtml);
+  return clean.replace(/<table\b[^>]*>[\s\S]*?<\/table>/gi, (m) => `<div class="table-scroll">${m}</div>`);
 }
 
 /**

@@ -11,12 +11,10 @@ import {
   parseGoodAIListApiJson,
   type GoodAIListApiRawRepo,
 } from '../../../worker/crawler/parser.js';
-import { runLiveAnalysisJob } from '../../../worker/pipeline/sync.js';
-import { GoodAIListRowSchema, type GoodAIListRow } from '../../../worker/schemas.js';
+import { GoodAIListRowSchema, type AnalysisEngine, type GoodAIListRow } from '../../../worker/schemas.js';
 import type { AppConfig } from './config.js';
 import { refreshDigestImages } from './digest-images.js';
-import { enqueueMockAnalysisJob } from './mock-bridge.js';
-import { toSyncPipelineConfig } from './scheduler.js';
+import { enqueueAnalysisJob } from './queue.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function resolveDefaultFixturePath(): string {
@@ -569,7 +567,13 @@ export async function trackDirectoryRepo(
   config: AppConfig,
   fullName: string,
   options: { analyze?: boolean; userStatus?: 'unread' | 'watchlist' } = {},
-): Promise<{ repo_id: string; job_id: string | null; already_existed: boolean }> {
+): Promise<{
+  repo_id: string;
+  job_id: string | null;
+  queue_position: number | null;
+  already_existed: boolean;
+  already_queued: boolean;
+}> {
   ensureDirectoryCachePopulated(db);
 
   const cached = db
@@ -646,20 +650,37 @@ export async function trackDirectoryRepo(
     db.prepare('UPDATE repos SET user_status = ? WHERE id = ?').run(options.userStatus, repoId);
   }
 
+  const analysisCount = (
+    db.prepare('SELECT COUNT(*) AS cnt FROM repo_analyses WHERE repo_id = ?').get(repoId) as {
+      cnt: number;
+    }
+  ).cnt;
+
+  const shouldAutoAnalyze =
+    options.analyze === true ||
+    (options.userStatus === 'watchlist' && options.analyze !== false && analysisCount === 0);
+
   let jobId: string | null = null;
-  if (options.analyze !== false) {
-    const preferredEngine = config.analyzerChain[0] as 'strata' | 'opencode' | 'agy' | 'hermes' | 'mock' | undefined;
-    const job = (
-      shouldUseLiveAnalysis(config, preferredEngine)
-        ? await runLiveAnalysisJob(db, toSyncPipelineConfig(config), repoId, preferredEngine, 'full')
-        : enqueueMockAnalysisJob(db, repoId, preferredEngine ?? 'hermes', 'full')
-    ) as { id?: string } | undefined;
-    jobId = job?.id ?? null;
+  let queuePosition: number | null = null;
+  let alreadyQueued = false;
+
+  if (shouldAutoAnalyze) {
+    const preferredEngine =
+      (config.analyzerChain[0] as AnalysisEngine | undefined) ?? 'strata';
+    const qRes = enqueueAnalysisJob(db, config, repoId, {
+      engine: preferredEngine,
+      mode: 'full',
+    });
+    jobId = qRes.job.id;
+    queuePosition = qRes.position;
+    alreadyQueued = qRes.already_queued;
   }
 
   return {
     repo_id: repoId,
     job_id: jobId,
+    queue_position: queuePosition,
     already_existed: alreadyExisted,
+    already_queued: alreadyQueued,
   };
 }

@@ -17,17 +17,19 @@ import {
 } from 'lucide-react';
 import {
   fetchDirectory,
-  fetchJob,
   refreshDirectory,
   trackDirectoryRepo,
   updateRepoStatus,
 } from '../api';
-import type { DirectoryItem, DirectoryResponse } from '../types';
+import type { ActiveQueueSnapshot, DirectoryItem, DirectoryResponse } from '../types';
 import { formatDateTime } from '../utils/format';
 
 interface DirectoryViewProps {
   onOpenRepoInSplit: (repoId: string) => void;
   onRadarDataChanged: () => void;
+  activeQueue?: ActiveQueueSnapshot | null;
+  refreshTick?: number;
+  onQueueActivity?: () => void;
 }
 
 type SortKey =
@@ -85,6 +87,9 @@ function fitTone(score: number | null) {
 export function DirectoryView({
   onOpenRepoInSplit,
   onRadarDataChanged,
+  activeQueue,
+  refreshTick = 0,
+  onQueueActivity,
 }: DirectoryViewProps) {
   const [data, setData] = useState<DirectoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -145,7 +150,7 @@ export function DirectoryView({
 
   useEffect(() => {
     void loadDirectory();
-  }, [loadDirectory]);
+  }, [loadDirectory, refreshTick]);
 
   const handleSort = (col: SortKey) => {
     if (sortBy === col) {
@@ -198,24 +203,11 @@ export function DirectoryView({
     setBanner(null);
     try {
       const res = await trackDirectoryRepo({ full_name: item.full_name, analyze: true });
-      onRadarDataChanged();
-
       if (res.job_id) {
-        const poll = async () => {
-          for (let attempt = 0; attempt < 40; attempt++) {
-            await new Promise((r) => setTimeout(r, 400));
-            const jobRes = await fetchJob(res.job_id!);
-            if (jobRes.job.status === 'done' || jobRes.job.status === 'failed') {
-              break;
-            }
-          }
-          await loadDirectory();
-          onRadarDataChanged();
-        };
-        await poll();
-      } else {
-        await loadDirectory();
+        onQueueActivity?.();
       }
+      onRadarDataChanged();
+      await loadDirectory();
     } catch (err) {
       setBanner({
         kind: 'error',
@@ -230,14 +222,15 @@ export function DirectoryView({
     setPendingRepos((prev) => ({ ...prev, [item.full_name]: true }));
     try {
       if (!item.in_radar || !item.repo_id) {
-        await trackDirectoryRepo({
+        const res = await trackDirectoryRepo({
           full_name: item.full_name,
-          analyze: false,
           user_status: 'watchlist',
         });
+        if (res.job_id) onQueueActivity?.();
       } else {
         const nextStatus = item.user_status === 'watchlist' ? 'read' : 'watchlist';
-        await updateRepoStatus(item.repo_id, nextStatus);
+        const res = await updateRepoStatus(item.repo_id, nextStatus);
+        if (res.queued_job) onQueueActivity?.();
       }
       await loadDirectory();
       onRadarDataChanged();
@@ -331,7 +324,7 @@ export function DirectoryView({
             }}
             placeholder="Tìm repo, mô tả, nhóm"
             aria-label="Tìm kiếm trong Kho GoodAIList"
-            className="radar-transition-surface h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)]"
+            className="radar-transition-surface h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)]"
           />
           {search && (
             <button
@@ -355,7 +348,7 @@ export function DirectoryView({
             setPage(1);
           }}
           aria-label="Lọc Artifact Type"
-          className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+          className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
         >
           <option value="">Artifact Type: Tất cả</option>
           {(data?.facets.artifactTypes ?? []).map((t) => (
@@ -372,7 +365,7 @@ export function DirectoryView({
             setPage(1);
           }}
           aria-label="Lọc Layer"
-          className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+          className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
         >
           <option value="">Layer: Tất cả</option>
           {(data?.facets.layers ?? []).map((l) => (
@@ -389,7 +382,7 @@ export function DirectoryView({
             setPage(1);
           }}
           aria-label="Lọc Category"
-          className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+          className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
         >
           <option value="">Category: Tất cả</option>
           {(data?.facets.categories ?? []).map((c) => (
@@ -406,7 +399,7 @@ export function DirectoryView({
             setPage(1);
           }}
           aria-label="Lọc Quốc gia"
-          className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+          className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
         >
           <option value="">Quốc gia: Tất cả</option>
           {(data?.facets.countries ?? []).map((c) => (
@@ -423,7 +416,7 @@ export function DirectoryView({
             setPage(1);
           }}
           aria-label="Lọc theo trạng thái Radar"
-          className="h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[13px] text-[var(--text-secondary)]"
+          className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-secondary)]"
         >
           <option value="all">Radar: Tất cả</option>
           <option value="tracked">Đã có trong Radar</option>
@@ -525,7 +518,10 @@ export function DirectoryView({
             </thead>
             <tbody>
               {data.items.map((item) => {
-                const isPending = Boolean(pendingRepos[item.full_name]);
+                const isQueuedOrRunning =
+                  activeQueue?.running_job?.repo_full_name === item.full_name ||
+                  Boolean(activeQueue?.queued_jobs.some((q) => q.repo_full_name === item.full_name));
+                const isPending = Boolean(pendingRepos[item.full_name]) || isQueuedOrRunning;
                 const isWatchlist = item.user_status === 'watchlist';
 
                 return (
