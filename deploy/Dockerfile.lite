@@ -1,0 +1,48 @@
+# Lightweight image for Synology NAS / low-RAM servers (~250 MB vs ~2.2 GB Playwright image).
+# Uses GoodAIList public JSON API + GitHub Trending/Search fallback (no headless Chromium needed).
+FROM node:22-bookworm-slim AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY package.json package-lock.json tsconfig.base.json tsconfig.worker.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+
+RUN npm ci
+
+COPY apps ./apps
+COPY worker ./worker
+COPY tests/fixtures ./tests/fixtures
+
+RUN npm run build && npm prune --omit=dev
+
+FROM node:22-bookworm-slim AS runtime
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV DATABASE_PATH=/data/radar.db
+ENV WEB_BIND_IP=0.0.0.0
+ENV WEB_PORT=8088
+
+COPY --from=builder /app/package.json ./
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
+COPY --from=builder /app/apps/api/dist ./apps/api/dist
+COPY --from=builder /app/apps/web/dist ./apps/web/dist
+COPY --from=builder /app/tests/fixtures ./tests/fixtures
+
+RUN mkdir -p /data && chown -R node:node /data /app
+
+USER node
+
+EXPOSE 8088
+VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.WEB_PORT || 8088) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "apps/api/dist/apps/api/src/index.js"]
