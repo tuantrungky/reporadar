@@ -1,0 +1,39 @@
+{
+  "name": "goodailist-daily-radar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "npm --workspace=@radar/api run dev",
+    "dev:web": "npm --workspace=@radar/web run dev",
+    "build": "npm --workspace=@radar/api run build && npm --workspace=@radar/web run build",
+    "typecheck": "npm --workspace=@radar/api run typecheck && npm --workspace=@radar/web run typecheck && tsc -p tsconfig.worker.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^21.1.7",
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "dompurify": "^3.2.4",
+    "jsdom": "^25.0.1",
+    "marked": "^15.0.4",
+    "playwright": "1.66.1",
+    "zod": "^3.24.1"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.21.5": true,
+    "better-sqlite3@11.10.0": true
+  }
+}

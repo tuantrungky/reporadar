@@ -1,0 +1,2400 @@
+// ft-wiki public site
+
+let reposData = [];
+let devsData = [];
+let locationData = null;
+let categoryData = null;
+let chartsLoaded = false;
+let categoryChartsLoaded = false;
+let devsLoaded = false;
+let chartInstances = {};
+let selectedCategories = [];
+let selectedCatCategories = [];  // For category tab filters
+let selectedReposCategories = []; // For repos tab multi-select filter
+let reposCategoriesAll = []; // All categories available for repos tab
+let settings = { min_stars: 0, max_repos: 0, max_devs: 0, ga_measurement_id: '' }; // 0 means no limit
+let currentSort = { repos: { col: 'star_1d', desc: true }, devs: { col: 'weighted_contributions', desc: true } };
+let catColorMap = {}; // category name -> color index
+
+// Repos pagination state
+let reposPagination = {
+    page: 1,
+    limit: 100,
+    total: 0,
+    pages: 1,
+    search: '',
+    categories: [],  // Selected category names
+    explicitLayers: false,
+    subcategory: '',
+    artifactType: '',
+    country: '',
+    keyword: '',  // For deep-linking only (no UI)
+    isNew: false,  // Filter: repos added to GoodAIList within the past 24 hours
+    sortBy: 'star_1d',
+    sortOrder: 'desc'
+};
+
+// Devs pagination state
+let devsPagination = {
+    page: 1,
+    limit: 200,
+    total: 0,
+    pages: 1,
+    search: '',
+    minRepos: 1,
+    country: '',
+    city: '',
+    sortBy: 'weighted_contributions',
+    sortOrder: 'desc'
+};
+
+// Bots pagination state
+let botsData = [];
+let botsPagination = {
+    page: 1,
+    limit: 100,
+    total: 0,
+    pages: 1,
+    search: '',
+    sortBy: 'repos',
+    sortOrder: 'desc'
+};
+let botsLoaded = false;
+let botsTotalRepos = 0; // Total repos count for percentage calculation
+
+let gaMeasurementId = '';
+let gaInitialized = false;
+
+function initAnalyticsFromSettings() {
+    const id = (settings.ga_measurement_id || '').trim();
+    if (!id || gaInitialized) return;
+
+    gaMeasurementId = id;
+    gaInitialized = true;
+
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${id}`;
+    document.head.appendChild(script);
+
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){ window.dataLayer.push(arguments); }
+    window.gtag = gtag;
+    gtag('js', new Date());
+    gtag('config', id, { send_page_view: false });
+
+    trackPageView('initial');
+}
+
+function trackPageView(source = '') {
+    if (!gaInitialized || typeof window.gtag !== 'function') return;
+    const pagePath = window.location.pathname + window.location.search + window.location.hash;
+    window.gtag('event', 'page_view', {
+        page_path: pagePath,
+        page_location: window.location.href,
+        page_title: document.title,
+        source: source || undefined,
+    });
+}
+
+
+// Country to ISO 2-letter code mapping
+const countryToCode = {
+    'Afghanistan': 'AF', 'Algeria': 'DZ', 'American Samoa': 'AS', 'Argentina': 'AR', 'Armenia': 'AM', 'Australia': 'AU', 'Austria': 'AT',
+    'Bangladesh': 'BD', 'Belarus': 'BY', 'Belgium': 'BE', 'Benin': 'BJ', 'Bolivia': 'BO', 'Brazil': 'BR', 'Bulgaria': 'BG',
+    'Cambodia': 'KH', 'Canada': 'CA', 'Cayman Islands': 'KY', 'Chile': 'CL', 'China': 'CN', 'Colombia': 'CO', 'Costa Rica': 'CR',
+    'Croatia': 'HR', 'Cyprus': 'CY', 'Czech Republic': 'CZ', 'Czechia': 'CZ',
+    'Denmark': 'DK', 'Dominican Republic': 'DO',
+    'Ecuador': 'EC', 'Egypt': 'EG', 'Estonia': 'EE', 'Ethiopia': 'ET',
+    'Finland': 'FI', 'France': 'FR',
+    'Georgia': 'GE', 'Germany': 'DE', 'Ghana': 'GH', 'Greece': 'GR', 'Guatemala': 'GT',
+    'Hong Kong': 'HK', 'Hungary': 'HU',
+    'Iceland': 'IS', 'India': 'IN', 'Indonesia': 'ID', 'Iran': 'IR', 'Iraq': 'IQ', 'Ireland': 'IE', 'Israel': 'IL', 'Italy': 'IT',
+    'Japan': 'JP', 'Jordan': 'JO',
+    'Kazakhstan': 'KZ', 'Kenya': 'KE', 'Kosovo': 'XK',
+    'Latvia': 'LV', 'Lebanon': 'LB', 'Lithuania': 'LT', 'Luxembourg': 'LU',
+    'Macedonia': 'MK', 'Malta': 'MT', 'Malaysia': 'MY', 'Mauritania': 'MR', 'Mexico': 'MX', 'Montenegro': 'ME', 'Morocco': 'MA',
+    'Nepal': 'NP', 'Netherlands': 'NL', 'New Zealand': 'NZ', 'Nigeria': 'NG', 'North Macedonia': 'MK', 'Norway': 'NO',
+    'Pakistan': 'PK', 'Palestine': 'PS', 'Paraguay': 'PY', 'Peru': 'PE', 'Philippines': 'PH', 'Poland': 'PL', 'Portugal': 'PT',
+    'Qatar': 'QA',
+    'Romania': 'RO', 'Russia': 'RU', 'Russian Federation': 'RU', 'Rwanda': 'RW',
+    'Saudi Arabia': 'SA', 'Senegal': 'SN', 'Serbia': 'RS', 'Singapore': 'SG', 'Slovakia': 'SK', 'Slovenia': 'SI',
+    'South Africa': 'ZA', 'South Korea': 'KR', 'Spain': 'ES', 'Sri Lanka': 'LK', 'Sweden': 'SE', 'Switzerland': 'CH',
+    'Taiwan': 'TW', 'Tanzania': 'TZ', 'Thailand': 'TH', 'Tonga': 'TO', 'Trinidad and Tobago': 'TT', 'Tunisia': 'TN', 'Turkey': 'TR',
+    'UAE': 'AE', 'UK': 'GB', 'United Kingdom': 'GB', 'USA': 'US', 'Ukraine': 'UA', 'Uruguay': 'UY', 'Uzbekistan': 'UZ',
+    'Azerbaijan': 'AZ',
+    'Venezuela': 'VE', 'Vietnam': 'VN',
+    'Zimbabwe': 'ZW'
+};
+
+// Convert country code to flag emoji
+function countryToFlag(country) {
+    if (!country) return '';
+    const code = countryToCode[country];
+    if (!code) return esc(country); // Return escaped name if no mapping
+    // Convert 2-letter code to flag emoji using regional indicator symbols
+    const flag = code.toUpperCase().split('').map(c =>
+        String.fromCodePoint(0x1F1E6 + c.charCodeAt(0) - 65)
+    ).join('');
+    return `<span class="country-flag" data-tooltip="${country}">${flag}</span>`;
+}
+
+// Parse CSV
+function parseCSV(text) {
+    const lines = text.trim().split('\n');
+    const headers = parseCSVLine(lines[0]);
+    return lines.slice(1).map(line => {
+        const values = parseCSVLine(line);
+        const obj = {};
+        headers.forEach((h, i) => obj[h] = values[i] || '');
+        return obj;
+    });
+}
+
+function parseCSVLine(line) {
+    const result = [];
+    let current = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < line.length; i++) {
+        const char = line[i];
+        if (char === '"') {
+            inQuotes = !inQuotes;
+        } else if (char === ',' && !inQuotes) {
+            result.push(current.trim());
+            current = '';
+        } else {
+            current += char;
+        }
+    }
+    result.push(current.trim());
+    return result;
+}
+
+const tabSegments = ['repos', 'devs', 'categories', 'countries', 'cities', 'bots'];
+
+function getBasePath() {
+    const path = window.location.pathname.replace(/\/$/, '');
+    const parts = path.split('/').filter(Boolean);
+    if (parts.length === 0) return '';
+    const last = parts[parts.length - 1];
+    if (tabSegments.includes(last)) {
+        const baseParts = parts.slice(0, -1);
+        return baseParts.length ? '/' + baseParts.join('/') : '';
+    }
+    return '/' + parts.join('/');
+}
+
+function getTabPath(tabName) {
+    const base = getBasePath();
+    return base ? `${base}/${tabName}` : `/${tabName}`;
+}
+
+// Update URL with current repos filter/sort state
+function updateReposUrl() {
+    const activeTab = document.querySelector('.tab.active')?.dataset.tab;
+    const path = window.location.pathname.replace(/\/$/, '');
+    const onReposPath = path.split('/').filter(Boolean).pop() === 'repos';
+    if (activeTab && activeTab !== 'repos' && !onReposPath) {
+        return;
+    }
+    const params = new URLSearchParams();
+
+    // Only add non-default values to keep URL clean
+    if (reposPagination.search) params.set('search', reposPagination.search);
+    appendRepositoryLayerFilter(params, reposPagination.categories, reposCategoriesAll, reposPagination.explicitLayers);
+    if (reposPagination.subcategory) params.set('subcategory', reposPagination.subcategory);
+    if (reposPagination.artifactType) params.set('artifact_type', reposPagination.artifactType);
+    if (reposPagination.country) params.set('country', reposPagination.country);
+    if (reposPagination.keyword) params.set('keyword', reposPagination.keyword);
+    if (reposPagination.isNew) params.set('is_new', '1');
+    if (reposPagination.sortBy !== 'star_1d') params.set('sort', reposPagination.sortBy);
+    if (reposPagination.sortOrder !== 'desc') params.set('order', reposPagination.sortOrder);
+    if (reposPagination.page > 1) params.set('page', reposPagination.page);
+    if (reposPagination.limit !== 100) params.set('limit', reposPagination.limit);
+
+    const queryString = params.toString();
+    const basePath = getTabPath('repos');
+    const newUrl = queryString ? `${basePath}?${queryString}` : basePath;
+    history.replaceState(null, '', newUrl);
+    trackPageView('repos');
+}
+
+// Update URL with current devs filter/sort state
+function updateDevsUrl() {
+    const activeTab = document.querySelector('.tab.active')?.dataset.tab;
+    const path = window.location.pathname.replace(/\/$/, '');
+    const onDevsPath = path.split('/').filter(Boolean).pop() === 'devs';
+    if (activeTab && activeTab !== 'devs' && !onDevsPath) {
+        return;
+    }
+    const params = new URLSearchParams();
+
+    if (devsPagination.search) params.set('search', devsPagination.search);
+    if (devsPagination.country) params.set('country', devsPagination.country);
+    if (devsPagination.city) params.set('city', devsPagination.city);
+    if (devsPagination.minRepos !== 1) params.set('min_repos', devsPagination.minRepos);
+    if (devsPagination.sortBy !== 'weighted_contributions') params.set('sort', devsPagination.sortBy);
+    if (devsPagination.sortOrder !== 'desc') params.set('order', devsPagination.sortOrder);
+    if (devsPagination.page > 1) params.set('page', devsPagination.page);
+    if (devsPagination.limit !== 200) params.set('limit', devsPagination.limit);
+
+    const queryString = params.toString();
+    const basePath = getTabPath('devs');
+    const newUrl = queryString ? `${basePath}?${queryString}` : basePath;
+    history.replaceState(null, '', newUrl);
+    trackPageView('devs');
+}
+
+// Parse URL and restore repos filter/sort state
+function parseReposUrl() {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.has('search')) {
+        reposPagination.search = params.get('search').trim();
+        document.getElementById('repos-search').value = reposPagination.search;
+    }
+    if (params.has('layer') || params.has('categories')) {
+        const cats = params.has('layer') ? params.getAll('layer') : params.get('categories').split(',').filter(c => c);
+        if (cats.length > 0) {
+            reposPagination.categories = cats;
+            reposPagination.explicitLayers = true;
+            selectedReposCategories = cats;
+        }
+    }
+    reposPagination.artifactType = params.get('artifact_type') || '';
+    if (params.has('subcategory')) {
+        reposPagination.subcategory = params.get('subcategory');
+    }
+    if (!params.has('subcategory') && params.has('market_category')) {
+        reposPagination.subcategory = params.get('market_category');
+    }
+    if (params.has('country')) {
+        reposPagination.country = params.get('country');
+    }
+    if (params.has('keyword')) {
+        reposPagination.keyword = params.get('keyword').trim();
+    }
+    if (params.has('is_new')) {
+        reposPagination.isNew = params.get('is_new') === '1';
+        const cb = document.getElementById('repos-new-only');
+        if (cb) cb.checked = reposPagination.isNew;
+    }
+    if (params.has('sort')) {
+        reposPagination.sortBy = params.get('sort');
+        currentSort.repos.col = reposPagination.sortBy;
+    }
+    if (params.has('order')) {
+        reposPagination.sortOrder = params.get('order');
+        currentSort.repos.desc = reposPagination.sortOrder === 'desc';
+    }
+    if (params.has('page')) {
+        reposPagination.page = parseInt(params.get('page')) || 1;
+    }
+    if (params.has('limit')) {
+        reposPagination.limit = parseInt(params.get('limit')) || 100;
+    }
+}
+
+function parseDevsUrl() {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.has('search')) {
+        devsPagination.search = params.get('search').trim();
+        const input = document.getElementById('devs-search');
+        if (input) input.value = devsPagination.search;
+    }
+    if (params.has('country')) {
+        devsPagination.country = params.get('country');
+    }
+    if (params.has('city')) {
+        devsPagination.city = params.get('city').trim();
+        const cityInput = document.getElementById('devs-city-filter');
+        if (cityInput) cityInput.value = devsPagination.city;
+    }
+    if (params.has('min_repos')) {
+        devsPagination.minRepos = parseInt(params.get('min_repos')) || 1;
+    }
+    if (params.has('sort')) {
+        devsPagination.sortBy = params.get('sort');
+        currentSort.devs = { col: devsPagination.sortBy, desc: devsPagination.sortOrder === 'desc' };
+    }
+    if (params.has('order')) {
+        devsPagination.sortOrder = params.get('order');
+        currentSort.devs = { col: devsPagination.sortBy, desc: devsPagination.sortOrder === 'desc' };
+    }
+    if (params.has('page')) {
+        devsPagination.page = parseInt(params.get('page')) || 1;
+    }
+    if (params.has('limit')) {
+        devsPagination.limit = parseInt(params.get('limit')) || 200;
+    }
+}
+
+// Load data from API
+async function loadData() {
+    try {
+        const initialParams = new URLSearchParams(window.location.search);
+        const loadReposInParallel = !initialParams.has('categories') && !initialParams.has('layer');
+
+        // Parse URL state first (before loading filters)
+        parseReposUrl();
+        parseDevsUrl();
+
+        // Load settings first
+        const settingsRes = await fetch('settings.json');
+        if (settingsRes.ok) {
+            settings = await settingsRes.json();
+        }
+        initAnalyticsFromSettings();
+
+        loadHeaderStats();
+
+        // Only category selections require filter metadata for validation.
+        const reposPromise = loadReposInParallel ? loadRepos() : null;
+
+        // Load filter options from API
+        const filtersRes = await fetch('/api/repos/filters');
+        if (filtersRes.ok) {
+            const filters = await filtersRes.json();
+            populateFiltersFromAPI(filters);
+        }
+
+        // Sync reposPagination.categories with selectedReposCategories
+        // (selectedReposCategories may have been filtered to valid categories)
+        reposPagination.categories = [...selectedReposCategories];
+
+        // Load repos with server-side pagination
+        if (reposPromise) {
+            await reposPromise;
+        } else {
+            await loadRepos();
+        }
+
+        // Update scrollbar widths after data loads
+        updateScrollbarWidths();
+    } catch (e) {
+        console.error('Failed to load data:', e);
+    }
+}
+
+async function loadHeaderStats() {
+    try {
+        const data = window.fetchHeaderSummary
+            ? await window.fetchHeaderSummary()
+            : await fetch('/api/summary').then(res => res.ok ? res.json() : null);
+        if (!data) return;
+
+        const reposEl = document.getElementById('header-repos-count');
+        const devsEl = document.getElementById('header-devs-count');
+        const starsEl = document.getElementById('header-stars-count');
+
+        if (reposEl) reposEl.textContent = formatCompactNumber(data.total_repos || 0);
+        if (devsEl) devsEl.textContent = formatCompactNumber(data.total_devs || 0);
+        if (starsEl) starsEl.textContent = formatCompactNumber(data.total_stars || 0);
+    } catch (e) {
+        console.error('Failed to load header stats:', e);
+    }
+}
+
+function formatCompactNumber(value) {
+    if (value >= 1_000_000_000) {
+        return `${(value / 1_000_000_000).toFixed(0).replace(/\.0$/, '')}B`;
+    }
+    if (value >= 1_000_000) {
+        return `${(value / 1_000_000).toFixed(0).replace(/\.0$/, '')}M`;
+    }
+    if (value >= 1_000) {
+        return `${(value / 1_000).toFixed(0).replace(/\.0$/, '')}K`;
+    }
+    return value.toLocaleString();
+}
+
+const repoRequests = new LatestRequest(
+    async (params) => {
+        const res = await fetch(`/api/repos?${params}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+    },
+    (data) => {
+        reposData = data.repos;
+        reposPagination.total = data.total;
+        reposPagination.pages = data.pages;
+        reposPagination.page = data.page;
+        renderRepos();
+        updateReposPagination();
+        updateReposUrl();
+    },
+    (message) => {
+        document.getElementById('repos-search-status').textContent = message;
+        document.getElementById('repos-table').setAttribute('aria-busy', String(message.startsWith('Loading')));
+    }
+);
+
+// Load repos with server-side filtering, sorting, and pagination
+async function loadRepos() {
+    clearTimeout(reposSearchTimeout);
+    const params = new URLSearchParams({
+        taxonomy: 'display',
+        page: reposPagination.page,
+        limit: reposPagination.limit,
+        sort_by: reposPagination.sortBy,
+        sort_order: reposPagination.sortOrder
+    });
+
+    if (reposPagination.search) {
+        params.append('search', reposPagination.search);
+    }
+    appendRepositoryLayerFilter(params, reposPagination.categories, reposCategoriesAll, reposPagination.explicitLayers);
+    if (reposPagination.subcategory) {
+        params.append('subcategory', reposPagination.subcategory);
+    }
+    if (reposPagination.artifactType) params.append('artifact_type', reposPagination.artifactType);
+    if (reposPagination.country) {
+        params.append('country', reposPagination.country);
+    }
+    if (reposPagination.keyword) {
+        params.append('keyword', reposPagination.keyword);
+    }
+    if (reposPagination.isNew) {
+        params.append('is_new', '1');
+    }
+
+    return repoRequests.request(params.toString());
+}
+
+// Load devs with server-side filtering, sorting, and pagination
+async function loadDevs() {
+    const params = new URLSearchParams({
+        page: devsPagination.page,
+        limit: devsPagination.limit,
+        sort_by: devsPagination.sortBy,
+        sort_order: devsPagination.sortOrder,
+        min_repos: devsPagination.minRepos
+    });
+
+    if (devsPagination.search) {
+        params.append('search', devsPagination.search);
+    }
+    if (devsPagination.country) {
+        params.append('country', devsPagination.country);
+    }
+    if (devsPagination.city) {
+        params.append('city', devsPagination.city);
+    }
+
+    try {
+        const res = await fetch(`/api/devs?${params}`);
+        if (res.ok) {
+            const data = await res.json();
+            devsData = data.devs;
+            devsPagination.total = data.total;
+            devsPagination.pages = data.pages;
+            devsPagination.page = data.page;
+            devsLoaded = true;
+            renderDevs();
+            updateDevsPagination();
+            updateDevsUrl();
+        } else {
+            console.error('Failed to load devs:', res.status);
+        }
+    } catch (e) {
+        console.error('Failed to load devs:', e);
+    }
+}
+
+// Update devs pagination controls
+function updateDevsPagination() {
+    // Update bottom pagination
+    document.getElementById('devs-current-page').textContent = devsPagination.pages === 0 ? 0 : devsPagination.page;
+    document.getElementById('devs-total-pages').textContent = devsPagination.pages;
+    document.getElementById('devs-total-count').textContent = devsPagination.total.toLocaleString();
+
+    // Update top pagination
+    document.getElementById('devs-current-page-top').textContent = devsPagination.pages === 0 ? 0 : devsPagination.page;
+    document.getElementById('devs-total-pages-top').textContent = devsPagination.pages;
+
+    // Update button states
+    const prevDisabled = devsPagination.page <= 1;
+    const nextDisabled = devsPagination.page >= devsPagination.pages;
+
+    document.getElementById('devs-prev-page').disabled = prevDisabled;
+    document.getElementById('devs-next-page').disabled = nextDisabled;
+    document.getElementById('devs-prev-page-top').disabled = prevDisabled;
+    document.getElementById('devs-next-page-top').disabled = nextDisabled;
+
+    // Sync page size selectors
+    document.getElementById('devs-page-size').value = devsPagination.limit;
+    document.getElementById('devs-page-size-top').value = devsPagination.limit;
+}
+
+// Load bots from API with server-side pagination
+async function loadBots() {
+    const params = new URLSearchParams({
+        page: botsPagination.page,
+        limit: botsPagination.limit,
+        sort_by: botsPagination.sortBy,
+        sort_order: botsPagination.sortOrder
+    });
+
+    if (botsPagination.search) {
+        params.append('search', botsPagination.search);
+    }
+
+    try {
+        const res = await fetch(`/api/bots?${params}`);
+        if (res.ok) {
+            const data = await res.json();
+            botsData = data.bots;
+            botsPagination.total = data.total;
+            botsPagination.pages = data.pages;
+            botsPagination.page = data.page;
+            botsTotalRepos = data.total_repos || 1;
+            botsLoaded = true;
+            renderBots();
+            updateBotsPagination();
+        } else {
+            console.error('Failed to load bots:', res.status);
+        }
+    } catch (e) {
+        console.error('Failed to load bots:', e);
+    }
+}
+
+// Render bots table
+function renderBots() {
+    const tbody = document.querySelector('#bots-table tbody');
+    if (!tbody) return;
+
+    const startNum = (botsPagination.page - 1) * botsPagination.limit;
+
+    tbody.innerHTML = botsData.map((b, i) => {
+        const pct = ((b.repos / botsTotalRepos) * 100).toFixed(1);
+        return `
+        <tr>
+            <td class="dim">${startNum + i + 1}</td>
+            <td><a href="https://github.com/${b.login}" target="_blank">${b.login}</a></td>
+            <td>${b.repos.toLocaleString()}<br><span class="pct-sub">${pct}%</span></td>
+            <td>${b.contributions.toLocaleString()}</td>
+            <td>${b.weighted_contributions.toLocaleString()}</td>
+            <td class="repos-cell">${formatRepoChips(b.top_repos)}</td>
+        </tr>
+    `}).join('');
+}
+
+// Update bots pagination controls
+function updateBotsPagination() {
+    document.getElementById('bots-current-page').textContent = botsPagination.page;
+    document.getElementById('bots-total-pages').textContent = botsPagination.pages;
+    document.getElementById('bots-total').textContent = botsPagination.total.toLocaleString();
+
+    document.getElementById('bots-prev-btn').disabled = botsPagination.page <= 1;
+    document.getElementById('bots-next-btn').disabled = botsPagination.page >= botsPagination.pages;
+    document.getElementById('bots-page-size').value = botsPagination.limit;
+}
+
+// Populate filter dropdowns and build color map
+function populateFilters() {
+    // Split comma-separated values to get individual categories and subcats
+    const categorySet = new Set();
+    const subcatSet = new Set();
+    const countrySet = new Set();
+
+    reposData.forEach(r => {
+        // Split categories by comma and add each individually
+        if (r.category) {
+            r.category.split(',').forEach(c => {
+                c = c.trim();
+                if (c) categorySet.add(c);
+            });
+        }
+        // Split subcats by comma and add each individually
+        if (r.subcat) {
+            r.subcat.split(',').forEach(s => {
+                s = s.trim();
+                if (s) subcatSet.add(s);
+            });
+        }
+        // Countries are single values
+        if (r.country) countrySet.add(r.country);
+    });
+
+    const categories = [...categorySet].sort();
+    const subcats = [...subcatSet].sort();
+    const countries = [...countrySet].sort();
+    reposCategoriesAll = [...categories];
+
+    // Build category color map
+    categories.forEach((c, i) => {
+        catColorMap[c] = i % 10;
+    });
+
+    // Initialize selected repos categories to all (default)
+    selectedReposCategories = [...categories];
+
+    // Build multi-select dropdown for categories
+    const catMenu = document.getElementById('category-filter-menu');
+    catMenu.innerHTML = categories.map(c => {
+        const isChecked = selectedReposCategories.includes(c);
+        const colorIdx = catColorMap[c] ?? 0;
+        return `
+            <div class="multi-select-option" data-category="${esc(c)}">
+                <input type="checkbox" id="cat-${esc(c)}" ${isChecked ? 'checked' : ''}>
+                <span class="color-dot" style="background: var(--chip-cat-${colorIdx}-bg, ${getCategoryColor(colorIdx)})"></span>
+                <label for="cat-${esc(c)}">${esc(repositoryLayerLabel(c))}</label>
+            </div>
+        `;
+    }).join('');
+
+    // Update the button count display
+    updateCategoryFilterButton();
+
+    // Add click handlers for multi-select options
+    catMenu.querySelectorAll('.multi-select-option').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+            if (e.target.tagName === 'INPUT') return; // Let checkbox handle itself
+            const checkbox = opt.querySelector('input');
+            checkbox.checked = !checkbox.checked;
+            handleCategoryCheckboxChange(opt.dataset.category, checkbox.checked);
+        });
+        opt.querySelector('input').addEventListener('change', (e) => {
+            handleCategoryCheckboxChange(opt.dataset.category, e.target.checked);
+        });
+    });
+
+    // Setup dropdown toggle
+    const catBtn = document.getElementById('category-filter-btn');
+    const catDropdown = document.getElementById('category-filter-dropdown');
+    catBtn.addEventListener('click', () => {
+        catDropdown.classList.toggle('open');
+    });
+
+    // Close dropdown when clicking outside
+    document.addEventListener('click', (e) => {
+        if (!catDropdown.contains(e.target)) {
+            catDropdown.classList.remove('open');
+        }
+    });
+
+    const subcatSelect = document.getElementById('subcat-filter');
+    const countrySelect = document.getElementById('country-filter');
+
+    subcats.forEach(s => {
+        subcatSelect.appendChild(new Option(s, s));
+    });
+
+    countries.forEach(c => {
+        countrySelect.appendChild(new Option(c, c));
+    });
+
+    // Devs filters are loaded separately in loadData
+}
+
+// Load countries for devs filter from API
+async function loadDevsCountries() {
+    try {
+        const res = await fetch('/api/devs/countries');
+        if (res.ok) {
+            const data = await res.json();
+            const devsCountrySelect = document.getElementById('devs-country-filter');
+            data.countries.forEach(c => {
+                devsCountrySelect.appendChild(new Option(c, c));
+            });
+            if (devsPagination.country) {
+                devsCountrySelect.value = devsPagination.country;
+            }
+        }
+    } catch (e) {
+        console.error('Failed to load devs countries:', e);
+    }
+}
+
+// Load cities for devs filter from API
+async function loadDevsCities() {
+    try {
+        const res = await fetch('/api/devs/cities');
+        if (res.ok) {
+            const data = await res.json();
+            const cityOptions = document.getElementById('devs-city-options');
+            cityOptions.innerHTML = (data.cities || []).map(c => `<option value="${esc(c)}"></option>`).join('');
+        }
+    } catch (e) {
+        console.error('Failed to load devs cities:', e);
+    }
+}
+
+// Populate filters from API response (used with server-side pagination)
+function populateFiltersFromAPI(filters) {
+    initializeRepositoryArtifactFilter(reposPagination.artifactType, outcome => {
+        reposPagination.artifactType = outcome;
+        reposPagination.page = 1;
+        loadRepos();
+    });
+    const categories = filters.display_layers || [];
+    const subcats = filters.display_categories || [];
+    const countries = filters.countries || [];
+    reposCategoriesAll = [...categories];
+
+    // Build category color map
+    categories.forEach((c, i) => {
+        catColorMap[c] = i % 10;
+    });
+
+    // Explicit links remain filters even when they name every known layer or
+    // an unavailable old label. Neither case means "all public repositories".
+    if (!reposPagination.explicitLayers) selectedReposCategories = [...categories];
+
+    // Build multi-select dropdown for categories
+    const catMenu = document.getElementById('category-filter-menu');
+    catMenu.innerHTML = categories.map(c => {
+        const isChecked = selectedReposCategories.includes(c);
+        const colorIdx = catColorMap[c] ?? 0;
+        return `
+            <div class="multi-select-option" data-category="${esc(c)}">
+                <input type="checkbox" id="cat-${esc(c)}" ${isChecked ? 'checked' : ''}>
+                <span class="color-dot" style="background: var(--chip-cat-${colorIdx}-bg, ${getCategoryColor(colorIdx)})"></span>
+                <label for="cat-${esc(c)}">${esc(repositoryLayerLabel(c))}</label>
+            </div>
+        `;
+    }).join('');
+
+    // Update the button count display
+    updateCategoryFilterButton();
+
+    // Add click handlers for multi-select options
+    catMenu.querySelectorAll('.multi-select-option').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+            // Let checkbox and label handle themselves (label's for= triggers checkbox)
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'LABEL') return;
+            const checkbox = opt.querySelector('input');
+            checkbox.checked = !checkbox.checked;
+            handleCategoryCheckboxChange(opt.dataset.category, checkbox.checked);
+        });
+        opt.querySelector('input').addEventListener('change', (e) => {
+            handleCategoryCheckboxChange(opt.dataset.category, e.target.checked);
+        });
+    });
+
+    // Setup dropdown toggle
+    const catBtn = document.getElementById('category-filter-btn');
+    const catDropdown = document.getElementById('category-filter-dropdown');
+    catBtn.addEventListener('click', () => {
+        catDropdown.classList.toggle('open');
+    });
+
+    // Close dropdown when clicking outside
+    document.addEventListener('click', (e) => {
+        if (!catDropdown.contains(e.target)) {
+            catDropdown.classList.remove('open');
+        }
+    });
+
+    // Populate subcategory dropdown
+    const subcatOptions = document.getElementById('subcat-options');
+    subcatOptions.innerHTML = subcats.map(s => `<option value="${esc(s)}"></option>`).join('');
+    const subcatInput = document.getElementById('subcat-filter');
+    if (reposPagination.subcategory) {
+        subcatInput.value = reposPagination.subcategory;
+    }
+
+    // Populate country dropdown
+    const countrySelect = document.getElementById('country-filter');
+    countries.forEach(c => {
+        countrySelect.appendChild(new Option(c, c));
+    });
+    // Restore country from URL state
+    if (reposPagination.country) {
+        countrySelect.value = reposPagination.country;
+    }
+
+    // Restore page size from URL state
+    if (reposPagination.limit !== 100) {
+        document.getElementById('repos-page-size').value = reposPagination.limit;
+        document.getElementById('repos-page-size-top').value = reposPagination.limit;
+    }
+
+}
+
+// Update repos pagination controls
+function updateReposPagination() {
+    // Update bottom pagination
+    document.getElementById('repos-current-page').textContent = reposPagination.pages === 0 ? 0 : reposPagination.page;
+    document.getElementById('repos-total-pages').textContent = reposPagination.pages;
+    document.getElementById('repos-total-count').textContent = reposPagination.total.toLocaleString();
+
+    // Update top pagination
+    document.getElementById('repos-current-page-top').textContent = reposPagination.pages === 0 ? 0 : reposPagination.page;
+    document.getElementById('repos-total-pages-top').textContent = reposPagination.pages;
+
+    // Update button states
+    const prevDisabled = reposPagination.page <= 1;
+    const nextDisabled = reposPagination.page >= reposPagination.pages;
+
+    document.getElementById('repos-prev-page').disabled = prevDisabled;
+    document.getElementById('repos-next-page').disabled = nextDisabled;
+    document.getElementById('repos-prev-page-top').disabled = prevDisabled;
+    document.getElementById('repos-next-page-top').disabled = nextDisabled;
+
+    // Sync page size selectors
+    document.getElementById('repos-page-size').value = reposPagination.limit;
+    document.getElementById('repos-page-size-top').value = reposPagination.limit;
+}
+
+// Get category color by index
+function getCategoryColor(idx) {
+    const colors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#06b6d4', '#3b82f6'];
+    return colors[idx % colors.length];
+}
+
+// Handle category checkbox change
+function handleCategoryCheckboxChange(category, isChecked) {
+    reposPagination.explicitLayers = false;
+    selectedReposCategories = selectedReposCategories.filter(c => reposCategoriesAll.includes(c));
+    if (isChecked) {
+        if (!selectedReposCategories.includes(category)) {
+            selectedReposCategories.push(category);
+        }
+    } else {
+        selectedReposCategories = selectedReposCategories.filter(c => c !== category);
+    }
+    updateCategoryFilterButton();
+    // Update pagination state and reload
+    reposPagination.categories = [...selectedReposCategories];
+    reposPagination.page = 1;
+    loadRepos();
+}
+
+// Update the category filter button text/count
+function updateCategoryFilterButton() {
+    const btn = document.getElementById('category-filter-btn');
+    const countSpan = btn.querySelector('.selected-count');
+    if (selectedReposCategories.length === 0) {
+        countSpan.textContent = '';
+    } else {
+        countSpan.textContent = selectedReposCategories.length;
+    }
+}
+
+// Render repos table (data already filtered/sorted by server)
+function renderRepos() {
+    const tbody = document.querySelector('#repos-table tbody');
+    document.getElementById('repos-empty-state').hidden = reposData.length > 0;
+    // Calculate row numbers based on pagination
+    const startNum = (reposPagination.page - 1) * reposPagination.limit;
+
+    tbody.innerHTML = reposData.map((r, i) => {
+        const isArchived = r.archived === true || r.archived === 'True' || r.archived === 'true';
+        const rowClass = isArchived ? 'archived-repo' : '';
+        const archivedLabel = isArchived ? '<br><span class="archived-label">Archived</span>' : '';
+        // Country cell: NEW marker on top, flag below. NEW is rendered only
+        // when the repo was added to GoodAIList within the past 24 hours. <br>
+        // only appears when BOTH NEW and a flag are present, so a repo that
+        // has neither or only one doesn't get a phantom blank line.
+        const flag = countryToFlag(r.country);
+        const newTag = r.is_new ? '<span class="new-flag">NEW</span>' : '';
+        const countryCell = newTag + (newTag && flag ? '<br>' : '') + flag;
+        return `
+        <tr class="${rowClass}">
+            <td class="dim">${startNum + i + 1}</td>
+            <td>${countryCell}</td>
+            <td class="repo-cell"><a href="https://github.com/${r.repo}" target="_blank" title="${r.repo}">${formatRepoName(r.repo)}</a>${archivedLabel}</td>
+            <td>${num(r.stars)}</td>
+            <td class="${diffClass(r.star_1d)}">${diffStr(r.star_1d)}<br><span class="pct-sub">${pctStr(r.star_1d_pct)}</span></td>
+            <td class="${diffClass(r.star_7d)}">${diffStr(r.star_7d)}<br><span class="pct-sub">${pctStr(r.star_7d_pct)}</span></td>
+            <td>${num(r.forks)}</td>
+            <td><div class="desc-cell" title="Click to expand">${esc(r.description)}</div></td>
+            <td>${repositoryArtifactChip(r.artifact_type)}</td>
+            <td>${repositoryTaxonomyChips(r.display_layers, "layer", catColorMap)}</td>
+            <td>${repositoryTaxonomyChips(r.display_categories, "category", catColorMap)}</td>
+            <td class="dim">${r.created_at}</td>
+            <td class="dim">${r.updated_at || ''}</td>
+            <td><div class="devs-cell" title="Click to expand">${formatDevChips(r.top_devs)}</div></td>
+            <td class="dim">${r.contributors}</td>
+        </tr>
+    `}).join('');
+
+    updateSortIndicators('repos');
+    updateTabCounts();
+}
+
+// Render devs table (data already filtered/sorted by server)
+function renderDevs() {
+    const tbody = document.querySelector('#devs-table tbody');
+    document.getElementById('devs-empty-state').hidden = devsData.length > 0;
+    // Calculate row numbers based on pagination
+    const startNum = (devsPagination.page - 1) * devsPagination.limit;
+
+    tbody.innerHTML = devsData.map((d, i) => `
+        <tr>
+            <td class="dim">${startNum + i + 1}</td>
+            <td>${countryToFlag(d.Country)}</td>
+            <td><a href="https://github.com/${d.User}" target="_blank">${d.User}</a></td>
+            <td><a href="https://github.com/${d.User}" target="_blank">${d.Name ? esc(d.Name) : '-'}</a></td>
+            <td>${d.Repos}</td>
+            <td>${num(d.Contributions)}</td>
+            <td>${num(d['Weighted contributions'])}</td>
+            <td class="repos-cell">${formatRepoChips(d['Top repos'])}</td>
+        </tr>
+    `).join('');
+
+    updateSortIndicators('devs');
+    updateTabCounts();
+}
+
+function initReposFiltersToggle() {
+    const tab = document.getElementById('repos-tab');
+    const btn = document.getElementById('repos-filters-toggle');
+    if (!tab || !btn) return;
+
+    const setCollapsed = (collapsed) => {
+        tab.classList.toggle('filters-collapsed', collapsed);
+        btn.textContent = collapsed ? 'Show Filters' : 'Hide Filters';
+    };
+
+    const media = window.matchMedia('(max-width: 1000px)');
+    setCollapsed(media.matches);
+
+    btn.addEventListener('click', () => {
+        const nowCollapsed = !tab.classList.contains('filters-collapsed');
+        setCollapsed(nowCollapsed);
+    });
+
+    media.addEventListener('change', (e) => {
+        setCollapsed(e.matches);
+    });
+}
+
+// Category colors for stacked charts
+const categoryColors = {
+    'AI Engineering': '#6366f1',
+    'Applications': '#22c55e',
+    'Model Development': '#f97316',
+    'Models': '#ec4899',
+    'Infrastructure': '#06b6d4',
+};
+
+// Load location data and render charts
+async function loadLocationData() {
+    if (chartsLoaded) return;
+
+    const setText = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = value;
+    };
+
+    // Show loading state (if summary elements exist)
+    setText('repos-with-country', '...');
+    setText('repos-with-city', '...');
+    setText('total-stars-tracked', '...');
+
+    try {
+        const res = await fetch('/api/charts/location_stats');
+        if (res.ok) {
+            locationData = await res.json();
+            selectedCategories = [...locationData.categories]; // Select all by default
+            renderCategoryFilters();
+            updateLocationSummary();
+            renderLocationCharts();
+            chartsLoaded = true;
+        } else {
+            console.error('Failed to load location_stats:', res.status);
+        }
+    } catch (e) {
+        console.error('Failed to load location data:', e);
+        setText('repos-with-country', 'Error');
+        setText('repos-with-city', 'Error');
+        setText('total-stars-tracked', 'Error');
+    }
+}
+
+// Render category filter checkboxes
+function renderCategoryFilters() {
+    const containers = [
+        document.getElementById('category-checkboxes-country'),
+        document.getElementById('category-checkboxes-city'),
+    ].filter(Boolean);
+
+    const html = locationData.categories.map(cat => {
+        const isActive = selectedCategories.includes(cat);
+        return `
+            <label class="filter-option ${isActive ? 'active' : ''}" data-category="${cat}">
+                <input type="checkbox" ${isActive ? 'checked' : ''}>
+                <span class="color-dot" style="background: ${categoryColors[cat]}"></span>
+                <span>${esc(repositoryLayerLabel(cat))}</span>
+            </label>
+        `;
+    }).join('');
+
+    containers.forEach(container => {
+        container.innerHTML = html;
+        container.querySelectorAll('.filter-option').forEach(opt => {
+            opt.addEventListener('click', (e) => {
+                const cat = opt.dataset.category;
+                const checkbox = opt.querySelector('input');
+                checkbox.checked = !checkbox.checked;
+
+                if (checkbox.checked) {
+                    if (!selectedCategories.includes(cat)) {
+                        selectedCategories.push(cat);
+                    }
+                } else {
+                    selectedCategories = selectedCategories.filter(c => c !== cat);
+                }
+
+                // Update both containers to reflect state
+                renderCategoryFilters();
+                renderLocationCharts();
+                e.preventDefault();
+            });
+        });
+    });
+}
+
+// Update location summary display
+function updateLocationSummary() {
+    if (!locationData) return;
+}
+
+// Create a stacked bar chart
+function createStackedBarChart(canvasId, locationDataMap, metric, sortBy) {
+    // Destroy existing chart if any
+    if (chartInstances[canvasId]) {
+        chartInstances[canvasId].destroy();
+    }
+
+    const canvas = document.getElementById(canvasId);
+    const ctx = canvas.getContext('2d');
+
+    // Convert to array and sort
+    let entries = Object.entries(locationDataMap).map(([name, data]) => {
+        // Calculate totals for selected categories only
+        let total = 0;
+        for (const cat of selectedCategories) {
+            if (data.categories[cat]) {
+                total += data.categories[cat][metric] || 0;
+            }
+        }
+        return { name, data, total };
+    });
+
+    // Sort and take top 20
+    entries.sort((a, b) => b.total - a.total);
+    entries = entries.slice(0, 20);
+
+    const labels = entries.map(e => e.name);
+
+    // Create datasets for each selected category
+    const datasets = selectedCategories.map(cat => ({
+        label: cat,
+        data: entries.map(e => e.data.categories[cat]?.[metric] || 0),
+        backgroundColor: categoryColors[cat],
+        borderColor: 'transparent',
+        borderWidth: 0,
+        borderRadius: 2,
+        borderSkipped: false,
+    }));
+
+    chartInstances[canvasId] = new Chart(ctx, {
+        type: 'bar',
+        data: { labels, datasets },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            layout: {
+                padding: { right: 10 }
+            },
+            plugins: {
+                legend: {
+                    display: false
+                },
+                tooltip: {
+                    backgroundColor: '#1a1a1a',
+                    titleColor: '#eee',
+                    bodyColor: '#eee',
+                    borderColor: '#444',
+                    borderWidth: 1,
+                    padding: 10,
+                    cornerRadius: 6,
+                    callbacks: {
+                        label: function(context) {
+                            const value = context.parsed.x;
+                            const suffixes = {
+                                'stars': ' stars',
+                                'repos': ' repos',
+                                'devs': ' devs',
+                                'contributions': ' contributions'
+                            };
+                            const suffix = suffixes[metric] || '';
+                            return `${context.dataset.label}: ${value.toLocaleString()}${suffix}`;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    stacked: true,
+                    grid: {
+                        color: '#252525',
+                        drawBorder: false,
+                    },
+                    ticks: {
+                        color: '#666',
+                        font: { size: 10 },
+                        callback: function(value) {
+                            if (value >= 1000000) return (value / 1000000).toFixed(1) + 'M';
+                            if (value >= 1000) return (value / 1000).toFixed(0) + 'k';
+                            return value;
+                        }
+                    }
+                },
+                y: {
+                    stacked: true,
+                    grid: { display: false },
+                    ticks: {
+                        color: '#bbb',
+                        font: { size: 11 },
+                        padding: 4
+                    }
+                }
+            }
+        }
+    });
+}
+
+// Render all location charts
+function renderLocationCharts() {
+    if (!locationData) return;
+
+    const s = locationData.summary;
+    const fmt = (n) => n.toLocaleString();
+
+    // Update subtitles with coverage stats
+    const minStars = fmt(s.min_stars);
+
+    // Country charts
+    document.getElementById('country-repos-subtitle').textContent =
+        `${fmt(s.repos_with_country)} repos with country, out of ${fmt(s.total_repos)} with >= ${minStars} stars`;
+    document.getElementById('country-stars-subtitle').textContent =
+        `${fmt(s.repos_with_country)} repos with country, out of ${fmt(s.total_repos)} with >= ${minStars} stars`;
+    const minContribs = s.min_contributions || 50;
+    document.getElementById('country-devs-subtitle').textContent =
+        `${fmt(s.devs_with_country)} devs with country, out of ${fmt(s.total_devs)} devs with >= ${minContribs} contributions`;
+    document.getElementById('country-contributions-subtitle').textContent =
+        `${fmt(s.devs_with_country)} devs with country, out of ${fmt(s.total_devs)} devs with >= 100 contributions`;
+
+    // City charts
+    document.getElementById('city-repos-subtitle').textContent =
+        `${fmt(s.repos_with_city)} repos with city, out of ${fmt(s.total_repos)} with >= ${minStars} stars`;
+    document.getElementById('city-stars-subtitle').textContent =
+        `${fmt(s.repos_with_city)} repos with city, out of ${fmt(s.total_repos)} with >= ${minStars} stars`;
+    document.getElementById('city-devs-subtitle').textContent =
+        `${fmt(s.devs_with_city)} devs with city, out of ${fmt(s.total_devs)} devs with >= ${minContribs} contributions`;
+    document.getElementById('city-contributions-subtitle').textContent =
+        `${fmt(s.devs_with_city)} devs with city, out of ${fmt(s.total_devs)} devs with >= 100 contributions`;
+
+    // Country charts
+    createStackedBarChart('country-repos-chart', locationData.countries, 'repos', 'repos');
+    createStackedBarChart('country-stars-chart', locationData.countries, 'stars', 'stars');
+    createStackedBarChart('country-devs-chart', locationData.countries, 'devs', 'devs');
+    createStackedBarChart('country-contributions-chart', locationData.countries, 'contributions', 'contributions');
+
+    // City charts
+    createStackedBarChart('city-repos-chart', locationData.cities, 'repos', 'repos');
+    createStackedBarChart('city-stars-chart', locationData.cities, 'stars', 'stars');
+    createStackedBarChart('city-devs-chart', locationData.cities, 'devs', 'devs');
+    createStackedBarChart('city-contributions-chart', locationData.cities, 'contributions', 'contributions');
+}
+
+// Load category data and render charts
+async function loadCategoryData() {
+    if (categoryChartsLoaded) return;
+
+    const setText = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = value;
+    };
+
+    // Show loading state
+    setText('cat-total-repos', '...');
+    setText('cat-months-span', '...');
+
+    try {
+        const res = await fetch('/api/charts/category_stats');
+        if (res.ok) {
+            categoryData = await res.json();
+            if (!gasChartCompatible(categoryData)) {
+                gasText('gas-category-status', 'Market statistics are updating. Please try again shortly.');
+                return;
+            }
+            if (!/^#(?:category|subcategory)\//.test(location.hash)) gasText('gas-category-status', '');
+            gasRenderLayerLinks(categoryData.categories);
+            categoryData.categories.forEach(name => { categoryColors[name] = gasLayerChartColor(name, categoryColors); });
+            selectedCatCategories = [...categoryData.categories]; // Select all by default
+            renderCatCategoryFilters();
+            updateCategorySummary();
+            renderCategoryCharts();
+            categoryChartsLoaded = true;
+        } else {
+            console.error('Failed to load category_stats:', res.status);
+        }
+    } catch (e) {
+        console.error('Failed to load category data:', e);
+        setText('cat-total-repos', 'Error');
+        setText('cat-months-span', 'Error');
+    }
+}
+
+// Render category filter checkboxes for Categories tab
+function renderCatCategoryFilters() {
+    const container = document.getElementById('cat-category-checkboxes');
+    if (!container) return;
+    container.innerHTML = categoryData.categories.map(cat => {
+        const isActive = selectedCatCategories.includes(cat);
+        return `
+            <label class="filter-option ${isActive ? 'active' : ''}" data-category="${cat}">
+                <input type="checkbox" ${isActive ? 'checked' : ''}>
+                <span class="color-dot" style="background: ${categoryColors[cat]}"></span>
+                <span>${esc(repositoryLayerLabel(cat))}</span>
+            </label>
+        `;
+    }).join('');
+
+    // Add click handlers
+    container.querySelectorAll('.filter-option').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+            const cat = opt.dataset.category;
+            const checkbox = opt.querySelector('input');
+            checkbox.checked = !checkbox.checked;
+
+            if (checkbox.checked) {
+                if (!selectedCatCategories.includes(cat)) {
+                    selectedCatCategories.push(cat);
+                }
+                opt.classList.add('active');
+            } else {
+                selectedCatCategories = selectedCatCategories.filter(c => c !== cat);
+                opt.classList.remove('active');
+            }
+
+            renderCategoryCharts();
+            e.preventDefault();
+        });
+    });
+}
+
+// Update category summary display
+function updateCategorySummary() {
+    if (!categoryData) return;
+
+    const summary = categoryData.summary;
+    const months = categoryData.months;
+
+    const setText = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = value;
+    };
+
+    setText('cat-total-repos', summary.total_repos.toLocaleString());
+    setText('cat-min-stars', summary.min_stars.toLocaleString());
+    setText('cat-months-span', months.length.toLocaleString());
+    setText(
+        'cat-repos-subtitle',
+        `${summary.total_repos.toLocaleString()} categorized repos; ${summary.uncategorized_repos.toLocaleString()} without market categories. ${summary.categorized_missing_creation_date} categorized repos lack creation dates. Current stars grouped by repo creation date; memberships can overlap between layers. Snapshot: ${new Date(summary.updated_at).toLocaleString()}`
+    );
+
+    // Date range
+    if (months.length > 0) {
+        const firstMonth = months[0];
+        const lastMonth = months[months.length - 1];
+        setText('cat-date-range', `${firstMonth} to ${lastMonth}`);
+    }
+}
+
+// Create a stacked area chart for category data
+function createStackedAreaChart(canvasId, data, metric) {
+    // Destroy existing chart if any
+    if (chartInstances[canvasId]) {
+        chartInstances[canvasId].destroy();
+    }
+
+    const canvas = document.getElementById(canvasId);
+    const ctx = canvas.getContext('2d');
+
+    const months = categoryData.months;
+
+    // Create datasets for each selected category
+    const datasets = selectedCatCategories.map(cat => ({
+        label: repositoryLayerLabel(cat),
+        data: data[cat] || [],
+        backgroundColor: categoryColors[cat] + 'cc',  // Add some transparency
+        borderColor: categoryColors[cat],
+        borderWidth: 1,
+        fill: true,
+        tension: 0.3,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+    }));
+
+    chartInstances[canvasId] = new Chart(ctx, {
+        type: 'line',
+        data: { labels: months, datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: {
+                mode: 'index',
+                intersect: false,
+            },
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'top',
+                    labels: {
+                        color: '#bbb',
+                        font: { size: 11 },
+                        padding: 15,
+                        usePointStyle: true,
+                        pointStyle: 'circle',
+                    }
+                },
+                tooltip: {
+                    backgroundColor: '#1a1a1a',
+                    titleColor: '#eee',
+                    bodyColor: '#eee',
+                    borderColor: '#444',
+                    borderWidth: 1,
+                    padding: 12,
+                    cornerRadius: 6,
+                    callbacks: {
+                        label: function(context) {
+                            const value = context.parsed.y;
+                            const suffix = metric === 'stars' ? ' stars' : ' repos';
+                            return `${context.dataset.label}: ${value.toLocaleString()}${suffix}`;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: {
+                        color: '#252525',
+                        drawBorder: false,
+                    },
+                    ticks: {
+                        color: '#666',
+                        font: { size: 10 },
+                        maxRotation: 45,
+                        // Show fewer labels for readability
+                        callback: function(value, index) {
+                            const label = this.getLabelForValue(value);
+                            // Show label every 12 months (yearly)
+                            if (index % 12 === 0) return label;
+                            return '';
+                        }
+                    }
+                },
+                y: {
+                    stacked: true,
+                    grid: {
+                        color: '#252525',
+                        drawBorder: false,
+                    },
+                    ticks: {
+                        color: '#666',
+                        font: { size: 10 },
+                        callback: function(value) {
+                            if (value >= 1000000) return (value / 1000000).toFixed(1) + 'M';
+                            if (value >= 1000) return (value / 1000).toFixed(0) + 'k';
+                            return value;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+// Render category charts
+function renderCategoryCharts() {
+    if (!categoryData) return;
+
+    createStackedAreaChart('cat-repos-chart', categoryData.cumulative_repos, 'repos');
+    createStackedAreaChart('cat-stars-chart', categoryData.cumulative_stars, 'stars');
+}
+
+// Update tab counts (no-op now that repos uses server-side pagination with count in pagination bar)
+function updateTabCounts() {
+    // Repos count is shown in the pagination bar, not in the tab button
+}
+
+// Helpers
+function esc(s) {
+    if (!s) return '';
+    return s.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function formatRepoName(repo) {
+    if (!repo) return '';
+    const parts = repo.split('/');
+    if (parts.length !== 2) return esc(repo);
+    return `<span class="repo-owner">${esc(parts[0])}</span><span class="repo-name">${esc(parts[1])}</span>`;
+}
+
+// Chip formatting functions
+function formatCatChips(cats) {
+    if (!cats) return '';
+    const chips = cats.split(',').map(c => {
+        c = c.trim();
+        if (!c) return '';
+        const colorIdx = catColorMap[c] ?? 0;
+        return `<span class="chip chip-cat-${colorIdx}">${esc(c)}</span>`;
+    }).filter(c => c).join('');
+    return `<div class="chips">${chips}</div>`;
+}
+
+function formatSubcatChips(subcats) {
+    if (!subcats) return '';
+    const chips = subcats.split(',').map(s => {
+        s = s.trim();
+        if (!s) return '';
+        return `<span class="chip chip-subcat">${esc(s)}</span>`;
+    }).filter(s => s).join('');
+    return `<div class="chips">${chips}</div>`;
+}
+
+function formatDevChips(devs) {
+    if (!devs) return '';
+    const devList = devs.split(',').map(d => d.trim()).filter(d => d);
+    const maxPreview = 3;
+
+    const makeChip = d => `<span class="chip chip-subcat"><a href="https://github.com/${d}" target="_blank">${d}</a></span>`;
+
+    if (devList.length <= maxPreview) {
+        return `<div class="chips">${devList.map(makeChip).join('')}</div>`;
+    }
+
+    const preview = devList.slice(0, maxPreview).map(makeChip).join('');
+    const full = devList.map(makeChip).join('');
+    const moreCount = devList.length - maxPreview;
+
+    return `<div class="chips-preview">${preview}<span class="more-indicator">+${moreCount}</span></div><div class="chips-full">${full}</div>`;
+}
+
+function formatRepoChips(repos) {
+    if (!repos) return '';
+    const repoList = repos.split(',').map(r => r.trim()).filter(r => r);
+    const maxPreview = 3;
+
+    const makeChip = r => {
+        // Try to get category color from repo data
+        const repoData = reposData.find(rd => rd.repo === r);
+        const colorIdx = repoData && repoData.category ? (catColorMap[repoData.category] ?? 0) : 0;
+        return `<span class="chip chip-cat-${colorIdx}"><a href="https://github.com/${r}" target="_blank">${r}</a></span>`;
+    };
+
+    if (repoList.length <= maxPreview) {
+        return `<div class="chips">${repoList.map(makeChip).join('')}</div>`;
+    }
+
+    const preview = repoList.slice(0, maxPreview).map(makeChip).join('');
+    const full = repoList.map(makeChip).join('');
+    const moreCount = repoList.length - maxPreview;
+
+    return `<div class="chips-preview">${preview}<span class="more-indicator">+${moreCount}</span></div><div class="chips-full">${full}</div>`;
+}
+
+function updateSortIndicators(table) {
+    const { col, desc } = currentSort[table];
+    document.querySelectorAll(`#${table}-table th`).forEach(th => {
+        th.classList.remove('sorted-asc', 'sorted-desc');
+        if (th.dataset.sort === col) {
+            th.classList.add(desc ? 'sorted-desc' : 'sorted-asc');
+        }
+    });
+}
+
+// Tab navigation
+function switchToTab(tabName) {
+    const tab = document.querySelector(`.tab[data-tab="${tabName}"]`);
+    if (!tab) return false;
+
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById(`${tabName}-tab`).classList.add('active');
+
+    // Load data when tabs are activated
+    if (tabName === 'categories') {
+        loadCategoryData();
+    } else if (tabName === 'countries' || tabName === 'cities') {
+        loadLocationData();
+    } else if (tabName === 'devs') {
+        if (!devsLoaded) {
+            loadDevsCountries();
+            loadDevsCities();
+            loadDevs();
+        }
+    } else if (tabName === 'bots') {
+        if (!botsLoaded) loadBots();
+    }
+    return true;
+}
+
+function handleHashNavigation() {
+    const hash = window.location.hash.slice(1); // Remove #
+
+    if (hash.startsWith('layer/')) {
+        showCategoryDetail(decodeURIComponent(hash.slice(6)));
+        return;
+    }
+    if (hash.startsWith('market-category/')) {
+        showSubcategoryDetail(decodeURIComponent(hash.slice(16)));
+        return;
+    }
+    if (hash.startsWith('category/') || hash.startsWith('subcategory/')) {
+        switchToTab('categories');
+        gasLegacyLink();
+        return;
+    }
+
+    // Fall back to regular tab navigation
+    if (hash && switchToTab(hash)) {
+        trackPageView('hash');
+        return;
+    }
+    // Path-based navigation (e.g., /devs)
+    if (!hash) {
+        const path = window.location.pathname.replace(/\/$/, '');
+        const lastSegment = path.split('/').filter(Boolean).pop() || '';
+        const tabFromPath = {
+            repos: 'repos',
+            devs: 'devs',
+            categories: 'categories',
+            countries: 'countries',
+            cities: 'cities',
+            bots: 'bots',
+        }[lastSegment];
+        if (tabFromPath) {
+            switchToTab(tabFromPath);
+            trackPageView('path');
+            return;
+        }
+    }
+    // Default to repos tab if no valid hash/path
+    switchToTab('repos');
+    trackPageView('default');
+}
+
+// Event handlers
+document.querySelectorAll('.tab[data-tab]').forEach(tab => {
+    tab.addEventListener('click', () => {
+        const tabName = tab.dataset.tab;
+        switchToTab(tabName);
+        // Keep repos filters in URL, clear query params for other tabs
+        if (tabName === 'repos') {
+            updateReposUrl();
+        } else if (tabName === 'devs') {
+            updateDevsUrl();
+        } else {
+            history.pushState(null, '', getTabPath(tabName));
+            trackPageView('tab');
+        }
+    });
+});
+
+// Handle browser back/forward
+window.addEventListener('hashchange', handleHashNavigation);
+window.addEventListener('popstate', handleHashNavigation);
+
+document.querySelectorAll('#repos-table th[data-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+        const col = th.dataset.sort;
+        if (currentSort.repos.col === col) {
+            currentSort.repos.desc = !currentSort.repos.desc;
+        } else {
+            currentSort.repos = { col, desc: true };
+        }
+        renderRepos();
+    });
+});
+
+document.querySelectorAll('#devs-table th[data-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+        const col = th.dataset.sort;
+        if (devsPagination.sortBy === col) {
+            devsPagination.sortOrder = devsPagination.sortOrder === 'desc' ? 'asc' : 'desc';
+        } else {
+            devsPagination.sortBy = col;
+            devsPagination.sortOrder = 'desc';
+        }
+        // Update currentSort for indicator display
+        currentSort.devs = { col, desc: devsPagination.sortOrder === 'desc' };
+        devsPagination.page = 1; // Reset to first page on sort change
+        loadDevs();
+    });
+});
+
+// Repos search with debounce
+let reposSearchTimeout;
+document.getElementById('repos-search').addEventListener('input', (e) => {
+    clearTimeout(reposSearchTimeout);
+    reposPagination.search = e.target.value.trim();
+    reposPagination.page = 1;
+    repoRequests.invalidate();
+    reposSearchTimeout = setTimeout(loadRepos, 300);
+});
+
+let reposSubcatTimeout;
+document.getElementById('subcat-filter').addEventListener('input', (e) => {
+    clearTimeout(reposSubcatTimeout);
+    reposSubcatTimeout = setTimeout(() => {
+        reposPagination.subcategory = e.target.value.trim();
+        reposPagination.page = 1;
+        loadRepos();
+    }, 300);
+});
+
+document.getElementById('country-filter').addEventListener('change', (e) => {
+    reposPagination.country = e.target.value;
+    reposPagination.page = 1;
+    loadRepos();
+});
+
+// Repos table sorting
+document.querySelectorAll('#repos-table th[data-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+        const col = th.dataset.sort;
+        if (reposPagination.sortBy === col) {
+            reposPagination.sortOrder = reposPagination.sortOrder === 'desc' ? 'asc' : 'desc';
+        } else {
+            reposPagination.sortBy = col;
+            reposPagination.sortOrder = 'desc';
+        }
+        currentSort.repos = { col, desc: reposPagination.sortOrder === 'desc' };
+        reposPagination.page = 1;
+        loadRepos();
+    });
+});
+
+// Repos pagination - bottom
+document.getElementById('repos-prev-page').addEventListener('click', () => {
+    if (reposPagination.page > 1) {
+        reposPagination.page--;
+        loadRepos();
+    }
+});
+
+document.getElementById('repos-next-page').addEventListener('click', () => {
+    if (reposPagination.page < reposPagination.pages) {
+        reposPagination.page++;
+        loadRepos();
+    }
+});
+
+document.getElementById('repos-page-size').addEventListener('change', (e) => {
+    reposPagination.limit = parseInt(e.target.value);
+    reposPagination.page = 1;
+    loadRepos();
+});
+
+// Repos pagination - top
+document.getElementById('repos-prev-page-top').addEventListener('click', () => {
+    if (reposPagination.page > 1) {
+        reposPagination.page--;
+        loadRepos();
+    }
+});
+
+document.getElementById('repos-next-page-top').addEventListener('click', () => {
+    if (reposPagination.page < reposPagination.pages) {
+        reposPagination.page++;
+        loadRepos();
+    }
+});
+
+document.getElementById('repos-page-size-top').addEventListener('change', (e) => {
+    reposPagination.limit = parseInt(e.target.value);
+    reposPagination.page = 1;
+    loadRepos();
+});
+
+// "NEW only" checkbox — filter repos added to GoodAIList today.
+document.getElementById('repos-new-only').addEventListener('change', (e) => {
+    reposPagination.isNew = e.target.checked;
+    reposPagination.page = 1;
+    loadRepos();
+});
+
+// Devs search with debounce
+let devsSearchTimeout;
+document.getElementById('devs-search').addEventListener('input', (e) => {
+    clearTimeout(devsSearchTimeout);
+    devsSearchTimeout = setTimeout(() => {
+        devsPagination.search = e.target.value;
+        devsPagination.page = 1; // Reset to first page on search
+        loadDevs();
+    }, 300); // 300ms debounce
+});
+
+document.getElementById('devs-country-filter').addEventListener('change', (e) => {
+    devsPagination.country = e.target.value;
+    devsPagination.page = 1; // Reset to first page on filter change
+    loadDevs();
+});
+
+let devsCityTimeout;
+document.getElementById('devs-city-filter').addEventListener('input', (e) => {
+    clearTimeout(devsCityTimeout);
+    devsCityTimeout = setTimeout(() => {
+        devsPagination.city = e.target.value.trim();
+        devsPagination.page = 1;
+        loadDevs();
+    }, 300);
+});
+
+
+// Devs pagination buttons
+// Devs pagination - bottom
+document.getElementById('devs-prev-page').addEventListener('click', () => {
+    if (devsPagination.page > 1) {
+        devsPagination.page--;
+        loadDevs();
+    }
+});
+
+document.getElementById('devs-next-page').addEventListener('click', () => {
+    if (devsPagination.page < devsPagination.pages) {
+        devsPagination.page++;
+        loadDevs();
+    }
+});
+
+document.getElementById('devs-page-size').addEventListener('change', (e) => {
+    devsPagination.limit = parseInt(e.target.value);
+    devsPagination.page = 1;
+    loadDevs();
+});
+
+// Devs pagination - top
+document.getElementById('devs-prev-page-top').addEventListener('click', () => {
+    if (devsPagination.page > 1) {
+        devsPagination.page--;
+        loadDevs();
+    }
+});
+
+document.getElementById('devs-next-page-top').addEventListener('click', () => {
+    if (devsPagination.page < devsPagination.pages) {
+        devsPagination.page++;
+        loadDevs();
+    }
+});
+
+document.getElementById('devs-page-size-top').addEventListener('change', (e) => {
+    devsPagination.limit = parseInt(e.target.value);
+    devsPagination.page = 1;
+    loadDevs();
+});
+
+// Bots search with debounce
+let botsSearchTimeout;
+document.getElementById('bots-search')?.addEventListener('input', (e) => {
+    clearTimeout(botsSearchTimeout);
+    botsSearchTimeout = setTimeout(() => {
+        botsPagination.search = e.target.value;
+        botsPagination.page = 1;
+        loadBots();
+    }, 300);
+});
+
+// Bots pagination buttons
+document.getElementById('bots-prev-btn')?.addEventListener('click', () => {
+    if (botsPagination.page > 1) {
+        botsPagination.page--;
+        loadBots();
+    }
+});
+
+document.getElementById('bots-next-btn')?.addEventListener('click', () => {
+    if (botsPagination.page < botsPagination.pages) {
+        botsPagination.page++;
+        loadBots();
+    }
+});
+
+document.getElementById('bots-page-size')?.addEventListener('change', (e) => {
+    botsPagination.limit = parseInt(e.target.value);
+    botsPagination.page = 1;
+    loadBots();
+});
+
+// Bots table sorting
+document.getElementById('bots-table')?.addEventListener('click', (e) => {
+    const th = e.target.closest('th[data-sort]');
+    if (!th) return;
+
+    const col = th.dataset.sort;
+    if (botsPagination.sortBy === col) {
+        botsPagination.sortOrder = botsPagination.sortOrder === 'desc' ? 'asc' : 'desc';
+    } else {
+        botsPagination.sortBy = col;
+        botsPagination.sortOrder = 'desc';
+    }
+    botsPagination.page = 1;
+    loadBots();
+
+    // Update sort indicators
+    document.querySelectorAll('#bots-table th[data-sort]').forEach(header => {
+        header.classList.remove('sort-asc', 'sort-desc');
+    });
+    th.classList.add(botsPagination.sortOrder === 'asc' ? 'sort-asc' : 'sort-desc');
+});
+
+// Click to expand description and devs cells
+document.getElementById('repos-table').addEventListener('click', (e) => {
+    const cell = e.target.closest('.desc-cell, .devs-cell');
+    if (cell && !e.target.closest('a')) {
+        cell.classList.toggle('expanded');
+    }
+});
+
+// Click to expand repos cells in devs table
+document.getElementById('devs-table').addEventListener('click', (e) => {
+    const cell = e.target.closest('.repos-cell');
+    if (cell && !e.target.closest('a')) {
+        cell.classList.toggle('expanded');
+    }
+});
+
+// Click to expand repos cells in bots table
+document.getElementById('bots-table').addEventListener('click', (e) => {
+    const cell = e.target.closest('.repos-cell');
+    if (cell && !e.target.closest('a')) {
+        cell.classList.toggle('expanded');
+    }
+});
+
+// Sync dual scrollbars (top and bottom)
+function updateScrollbarWidths() {
+    document.querySelectorAll('.table-scroll-wrapper').forEach(wrapper => {
+        const topInner = wrapper.querySelector('.top-scrollbar-inner');
+        const tableContainer = wrapper.querySelector('.table-container');
+        const table = tableContainer?.querySelector('table');
+        if (topInner && table) {
+            topInner.style.width = table.scrollWidth + 'px';
+        }
+    });
+}
+
+function setupDualScrollbars() {
+    document.querySelectorAll('.table-scroll-wrapper').forEach(wrapper => {
+        const topScroll = wrapper.querySelector('.top-scrollbar');
+        const tableContainer = wrapper.querySelector('.table-container');
+
+        if (!topScroll || !tableContainer) return;
+
+        // Sync scrolling
+        let syncing = false;
+        topScroll.addEventListener('scroll', () => {
+            if (syncing) return;
+            syncing = true;
+            tableContainer.scrollLeft = topScroll.scrollLeft;
+            syncing = false;
+        });
+
+        tableContainer.addEventListener('scroll', () => {
+            if (syncing) return;
+            syncing = true;
+            topScroll.scrollLeft = tableContainer.scrollLeft;
+            syncing = false;
+        });
+    });
+
+    // Update on window resize
+    window.addEventListener('resize', updateScrollbarWidths);
+}
+
+// ===== Category Detail View =====
+
+let perCategoryData = null;
+let perCategoryChartsLoaded = false;
+let currentCategoryName = null;
+let selectedSubcategories = [];
+
+// Subcategory detail view
+let perSubcategoryData = null;
+let perSubcategoryChartsLoaded = false;
+let currentSubcategoryName = null;
+
+// Generate colors for subcategories
+const subcategoryColors = [
+    '#6366f1', '#22c55e', '#f97316', '#ec4899', '#06b6d4',
+    '#f59e0b', '#8b5cf6', '#ef4444', '#14b8a6', '#84cc16',
+    '#d946ef', '#0ea5e9', '#f43f5e', '#a855f7', '#10b981',
+    '#eab308', '#3b82f6', '#e11d48', '#7c3aed', '#059669'
+];
+
+// Load per-category stats
+async function loadPerCategoryData() {
+    if (perCategoryChartsLoaded) return perCategoryData;
+
+    try {
+        const res = await fetch('/api/charts/per_category_stats');
+        if (res.ok) {
+            perCategoryData = await res.json();
+            perCategoryChartsLoaded = true;
+            return perCategoryData;
+        } else {
+            console.error('Failed to load per_category_stats:', res.status);
+            return null;
+        }
+    } catch (e) {
+        console.error('Failed to load per-category data:', e);
+        return null;
+    }
+}
+
+// Load per-subcategory stats
+async function loadPerSubcategoryData() {
+    if (perSubcategoryChartsLoaded) return perSubcategoryData;
+
+    try {
+        const res = await fetch('/api/charts/per_subcategory_stats');
+        if (res.ok) {
+            perSubcategoryData = await res.json();
+            perSubcategoryChartsLoaded = true;
+            return perSubcategoryData;
+        } else {
+            console.error('Failed to load per_subcategory_stats:', res.status);
+            return null;
+        }
+    } catch (e) {
+        console.error('Failed to load per-subcategory data:', e);
+        return null;
+    }
+}
+
+// Show category detail view
+async function showCategoryDetail(categoryName) {
+    return gasShowDetail(categoryName, 'layer');
+}
+
+// Render subcategory filter checkboxes
+function renderSubcategoryFilters(catData) {
+    const container = document.getElementById('cat-detail-subcat-checkboxes');
+    container.innerHTML = catData.subcategories.map((subcat, index) => {
+        const isActive = selectedSubcategories.includes(subcat);
+        const color = subcategoryColors[index % subcategoryColors.length];
+        return `
+            <label class="filter-option ${isActive ? 'active' : ''}" data-subcat="${subcat}">
+                <input type="checkbox" ${isActive ? 'checked' : ''}>
+                <span class="color-dot" style="background: ${color}"></span>
+                <span>${subcat}</span>
+            </label>
+        `;
+    }).join('');
+
+    // Add click handlers
+    container.querySelectorAll('.filter-option').forEach(opt => {
+        opt.addEventListener('click', (e) => {
+            const subcat = opt.dataset.subcat;
+            const checkbox = opt.querySelector('input');
+            checkbox.checked = !checkbox.checked;
+
+            if (checkbox.checked) {
+                if (!selectedSubcategories.includes(subcat)) {
+                    selectedSubcategories.push(subcat);
+                }
+                opt.classList.add('active');
+            } else {
+                selectedSubcategories = selectedSubcategories.filter(s => s !== subcat);
+                opt.classList.remove('active');
+            }
+
+            renderCategoryDetailCharts(perCategoryData.data[currentCategoryName]);
+            e.preventDefault();
+        });
+    });
+}
+
+// Create stacked area chart for category detail (by subcategory)
+function createCategoryDetailAreaChart(canvasId, catData, metric) {
+    // Destroy existing chart if any
+    if (chartInstances[canvasId]) {
+        chartInstances[canvasId].destroy();
+    }
+
+    const canvas = document.getElementById(canvasId);
+    const ctx = canvas.getContext('2d');
+
+    const months = catData.months;
+    const dataKey = metric === 'repos' ? 'cumulative_repos' : 'cumulative_stars';
+
+    // Create datasets for each selected subcategory
+    const datasets = selectedSubcategories.map((subcat, index) => {
+        const subcatIndex = catData.subcategories.indexOf(subcat);
+        const color = subcategoryColors[subcatIndex % subcategoryColors.length];
+        return {
+            label: subcat,
+            data: catData[dataKey][subcat] || [],
+            backgroundColor: color + 'cc',  // Add transparency
+            borderColor: color,
+            borderWidth: 1,
+            fill: true,
+            tension: 0.3,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+        };
+    });
+
+    chartInstances[canvasId] = new Chart(ctx, {
+        type: 'line',
+        data: { labels: months, datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: {
+                mode: 'index',
+                intersect: false,
+            },
+            plugins: {
+                legend: {
+                    display: true,
+                    position: 'top',
+                    labels: {
+                        color: '#bbb',
+                        font: { size: 11 },
+                        padding: 15,
+                        usePointStyle: true,
+                        pointStyle: 'circle',
+                    }
+                },
+                tooltip: {
+                    backgroundColor: '#1a1a1a',
+                    titleColor: '#eee',
+                    bodyColor: '#eee',
+                    borderColor: '#444',
+                    borderWidth: 1,
+                    padding: 12,
+                    cornerRadius: 6,
+                    callbacks: {
+                        label: function(context) {
+                            const value = context.parsed.y;
+                            const suffix = metric === 'stars' ? ' stars' : ' repos';
+                            return `${context.dataset.label}: ${value.toLocaleString()}${suffix}`;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: {
+                        color: '#252525',
+                        drawBorder: false,
+                    },
+                    ticks: {
+                        color: '#666',
+                        font: { size: 10 },
+                        maxRotation: 45,
+                        callback: function(value, index) {
+                            const label = this.getLabelForValue(value);
+                            // Show label every 12 months (yearly)
+                            if (index % 12 === 0) return label;
+                            return '';
+                        }
+                    }
+                },
+                y: {
+                    stacked: true,
+                    grid: {
+                        color: '#252525',
+                        drawBorder: false,
+                    },
+                    ticks: {
+                        color: '#666',
+                        font: { size: 10 },
+                        callback: function(value) {
+                            if (value >= 1000000) return (value / 1000000).toFixed(1) + 'M';
+                            if (value >= 1000) return (value / 1000).toFixed(0) + 'k';
+                            return value;
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+// Render category detail charts
+function renderCategoryDetailCharts(catData) {
+    if (!catData) return;
+
+    createCategoryDetailAreaChart('cat-detail-repos-chart', catData, 'repos');
+    createCategoryDetailAreaChart('cat-detail-stars-chart', catData, 'stars');
+}
+
+// Show a tab by ID (used for category detail which isn't in nav)
+function showTab(tabId) {
+    // Hide all tab contents
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+
+    // Remove active from all nav tabs
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+
+    // Show the requested tab
+    const tabContent = document.getElementById(tabId);
+    if (tabContent) {
+        tabContent.classList.add('active');
+    }
+
+    // If it's a regular nav tab, activate the button too
+    const tabButton = document.querySelector(`.tab[data-tab="${tabId.replace('-tab', '')}"]`);
+    if (tabButton) {
+        tabButton.classList.add('active');
+    }
+}
+
+// ===== Subcategory Detail View =====
+
+// Show subcategory detail view
+async function showSubcategoryDetail(subcategoryName) {
+    return gasShowDetail(subcategoryName, 'market-category');
+}
+
+// Render subcategory detail charts
+function renderSubcategoryDetailCharts(subcatData) {
+    if (!subcatData) return;
+
+    createSubcategoryDetailLineChart('subcat-detail-repos-chart', subcatData, 'repos');
+    createSubcategoryDetailLineChart('subcat-detail-stars-chart', subcatData, 'stars');
+}
+
+// Create a single line chart for subcategory detail
+function createSubcategoryDetailLineChart(canvasId, subcatData, metric) {
+    if (chartInstances[canvasId]) {
+        chartInstances[canvasId].destroy();
+    }
+
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    const months = subcatData.months;
+    const data = metric === 'repos' ? subcatData.cumulative_repos : subcatData.cumulative_stars;
+    const color = '#4ade80';  // Green color for single line
+
+    if (!months || months.length === 0) {
+        // No data - show empty chart
+        chartInstances[canvasId] = new Chart(ctx, {
+            type: 'line',
+            data: { labels: [], datasets: [] },
+            options: { responsive: true, maintainAspectRatio: false }
+        });
+        return;
+    }
+
+    chartInstances[canvasId] = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: months,
+            datasets: [{
+                label: metric === 'repos' ? 'Cumulative Repos' : 'Cumulative Stars',
+                data: data,
+                backgroundColor: color + '33',
+                borderColor: color,
+                borderWidth: 2,
+                fill: true,
+                tension: 0.3,
+                pointRadius: 0,
+                pointHoverRadius: 4,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: '#1a1a1a',
+                    titleColor: '#eee',
+                    bodyColor: '#eee',
+                    borderColor: '#444',
+                    borderWidth: 1,
+                }
+            },
+            scales: {
+                x: {
+                    grid: { color: '#252525' },
+                    ticks: { color: '#888', maxTicksLimit: 12 }
+                },
+                y: {
+                    grid: { color: '#252525' },
+                    ticks: { color: '#888' },
+                    beginAtZero: true
+                }
+            }
+        }
+    });
+}
+
+// ===== Repos Tables for Detail Pages =====
+
+// Render repos table for category detail
+function renderCategoryReposTable(categoryName) {
+    return gasLoadRepoTable('layer', categoryName);
+}
+
+// State for subcategory table sorting
+let subcatTableSortColumn = 'count';
+let subcatTableSortAsc = false;
+
+// Render subcategories table for category detail
+function renderCategorySubcatsTable(categoryName) {
+    const data = perCategoryData?.data[categoryName];
+    if (data) gasRenderLayerLeaves(data);
+    updateSubcatTableSortIcons();
+}
+
+// Update sort icons for subcategory table
+function updateSubcatTableSortIcons() {
+    const table = document.getElementById('cat-detail-subcats-table');
+    if (!table) return;
+
+    table.querySelectorAll('th.sortable').forEach(th => {
+        const icon = th.querySelector('.sort-icon');
+        if (th.dataset.sort === subcatTableSortColumn) {
+            icon.textContent = subcatTableSortAsc ? ' ▲' : ' ▼';
+            th.classList.add('sorted');
+        } else {
+            icon.textContent = '';
+            th.classList.remove('sorted');
+        }
+    });
+}
+
+// Initialize subcategory table sorting
+function initSubcatTableSorting() {
+    const table = document.getElementById('cat-detail-subcats-table');
+    if (!table) return;
+
+    table.querySelectorAll('th.sortable').forEach(th => {
+        th.addEventListener('click', () => {
+            const column = th.dataset.sort;
+            if (subcatTableSortColumn === column) {
+                subcatTableSortAsc = !subcatTableSortAsc;
+            } else {
+                subcatTableSortColumn = column;
+                subcatTableSortAsc = column === 'name'; // Default asc for name, desc for count
+            }
+            renderCategorySubcatsTable(currentCategoryName);
+        });
+    });
+}
+
+// Render repos table for subcategory detail
+function renderSubcategoryReposTable(subcategoryName) {
+    return gasLoadRepoTable('market-category', subcategoryName);
+}
+
+// Shared row renderer for detail tables
+function renderDetailRepoRow(r, i, showField) {
+    const isArchived = r.archived === true || r.archived === 'True' || r.archived === 'true';
+    const rowClass = isArchived ? 'archived-repo' : '';
+    const archivedLabel = isArchived ? '<br><span class="archived-label">Archived</span>' : '';
+    // Country cell: NEW marker on top, flag below (see main renderRepos).
+    const flag = countryToFlag(r.country);
+    const newTag = r.is_new ? '<span class="new-flag">NEW</span>' : '';
+    const countryCell = newTag + (newTag && flag ? '<br>' : '') + flag;
+
+    // Show subcat for category detail, category for subcategory detail
+    const fieldContent = showField === 'subcat'
+        ? (r.display_categories || []).map(name => gasDetailLink(name, 'market-category')).join(' ')
+        : (r.display_layers || []).map(name => gasDetailLink(name, 'layer')).join(' ');
+
+    // Format repo name as owner/name with link
+    const repoName = r.repo || '';
+    const parts = repoName.split('/');
+    const owner = parts[0] || '';
+    const name = parts[1] || repoName;
+
+    return `
+    <tr class="${rowClass}">
+        <td class="dim">${i + 1}</td>
+        <td>${countryCell}</td>
+        <td class="repo-cell"><a href="https://github.com/${repoName}" target="_blank"><span class="repo-owner">${esc(owner)}/</span><span class="repo-name">${esc(name)}</span></a>${archivedLabel}</td>
+        <td>${fieldContent}</td>
+        <td>${num(r.stars)}</td>
+        <td class="${diffClass(r.star_1d)}">${diffStr(r.star_1d)}<br><span class="pct-sub">${pctStr(r.star_1d_pct)}</span></td>
+        <td class="${diffClass(r.star_7d)}">${diffStr(r.star_7d)}<br><span class="pct-sub">${pctStr(r.star_7d_pct)}</span></td>
+        <td><div class="desc-cell" title="Click to expand">${esc(r.description)}</div></td>
+        <td class="dim">${r.created_at}</td>
+        <td class="dim">${r.updated_at || ''}</td>
+    </tr>`;
+}
+
+// Init
+loadData();
+handleHashNavigation();
+setupDualScrollbars();
+initSubcatTableSorting();
+initReposFiltersToggle();
+
+// ===== Missing Repos Modal =====
+function openMissingReposModal() {
+    const modal = document.getElementById('missing-repos-modal');
+    if (!modal) return;
+    document.getElementById('missing-repos-status').textContent = '';
+    document.getElementById('missing-repos-results').textContent = '';
+    modal.style.display = 'flex';
+}
+
+function closeMissingReposModal() {
+    const modal = document.getElementById('missing-repos-modal');
+    if (!modal) return;
+    modal.style.display = 'none';
+}
+
+async function submitMissingRepos() {
+    const input = document.getElementById('missing-repos-input');
+    const statusEl = document.getElementById('missing-repos-status');
+    const resultsEl = document.getElementById('missing-repos-results');
+    if (!input || !statusEl || !resultsEl) return;
+
+    const lines = (input.value || '')
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l);
+
+    if (!lines.length) {
+        statusEl.textContent = 'Please enter at least one repo.';
+        return;
+    }
+    if (lines.length > 5) {
+        statusEl.textContent = 'Please submit up to 5 repos at a time.';
+        return;
+    }
+
+    statusEl.textContent = 'Submitting...';
+    resultsEl.textContent = '';
+
+    try {
+        const resp = await fetch('/api/submit-repos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repos: lines.join('\n') })
+        });
+        const data = await resp.json();
+        const results = data.results || [];
+        resultsEl.textContent = results.join('\n');
+        statusEl.textContent = '';
+    } catch (err) {
+        statusEl.textContent = 'Failed to submit. Please try again.';
+    }
+}
+
+document.getElementById('missing-repos-btn')?.addEventListener('click', openMissingReposModal);

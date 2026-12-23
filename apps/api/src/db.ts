@@ -1,0 +1,201 @@
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: '001_initial_schema',
+    sql: `
+      CREATE TABLE IF NOT EXISTS repos (
+        id TEXT PRIMARY KEY,
+        full_name TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        github_url TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        artifact_type TEXT NOT NULL,
+        layer TEXT NOT NULL,
+        category TEXT NOT NULL,
+        country TEXT NOT NULL DEFAULT '',
+        license TEXT NOT NULL DEFAULT '',
+        latest_release_tag TEXT,
+        release_status TEXT NOT NULL DEFAULT 'new',
+        etag_repo TEXT,
+        etag_release TEXT,
+        user_status TEXT NOT NULL DEFAULT 'unread',
+        rank INTEGER NOT NULL DEFAULT 0,
+        rank_delta INTEGER NOT NULL DEFAULT 0,
+        stars INTEGER NOT NULL DEFAULT 0,
+        stars_1d INTEGER NOT NULL DEFAULT 0,
+        stars_1d_pct REAL NOT NULL DEFAULT 0,
+        stars_7d INTEGER NOT NULL DEFAULT 0,
+        stars_7d_pct REAL NOT NULL DEFAULT 0,
+        forks INTEGER NOT NULL DEFAULT 0,
+        is_new_badge INTEGER NOT NULL DEFAULT 0,
+        first_seen_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS repo_snapshots (
+        id TEXT PRIMARY KEY,
+        repo_id TEXT NOT NULL,
+        sync_run_id TEXT,
+        rank INTEGER NOT NULL,
+        stars INTEGER NOT NULL,
+        stars_1d INTEGER NOT NULL,
+        stars_1d_pct REAL NOT NULL,
+        stars_7d INTEGER NOT NULL,
+        stars_7d_pct REAL NOT NULL,
+        forks INTEGER NOT NULL,
+        captured_at TEXT NOT NULL,
+        FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS repo_analyses (
+        id TEXT PRIMARY KEY,
+        repo_id TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        engine TEXT NOT NULL,
+        release_tag TEXT,
+        relevance_score INTEGER NOT NULL,
+        tldr TEXT NOT NULL,
+        compatibility_tags_json TEXT NOT NULL,
+        risk_flags_json TEXT NOT NULL,
+        structured_json TEXT NOT NULL,
+        markdown_vi TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS sync_runs (
+        id TEXT PRIMARY KEY,
+        trigger TEXT NOT NULL,
+        status TEXT NOT NULL,
+        scanned_count INTEGER NOT NULL DEFAULT 0,
+        new_count INTEGER NOT NULL DEFAULT 0,
+        new_release_count INTEGER NOT NULL DEFAULT 0,
+        unchanged_count INTEGER NOT NULL DEFAULT 0,
+        error_count INTEGER NOT NULL DEFAULT 0,
+        github_quota_remaining INTEGER,
+        notes TEXT NOT NULL DEFAULT '',
+        started_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS analysis_jobs (
+        id TEXT PRIMARY KEY,
+        repo_id TEXT NOT NULL,
+        engine TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        status TEXT NOT NULL,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_repos_user_status ON repos(user_status);
+      CREATE INDEX IF NOT EXISTS idx_repos_release_status ON repos(release_status);
+      CREATE INDEX IF NOT EXISTS idx_snapshots_repo_captured ON repo_snapshots(repo_id, captured_at);
+      CREATE INDEX IF NOT EXISTS idx_analyses_repo_created ON repo_analyses(repo_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_jobs_repo_created ON analysis_jobs(repo_id, created_at DESC);
+    `,
+  },
+  {
+    version: 2,
+    name: '002_directory_and_settings',
+    sql: `
+      CREATE TABLE IF NOT EXISTS goodailist_cache (
+        full_name TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        github_url TEXT NOT NULL,
+        rank INTEGER NOT NULL,
+        stars INTEGER NOT NULL DEFAULT 0,
+        stars_1d INTEGER NOT NULL DEFAULT 0,
+        stars_1d_pct REAL NOT NULL DEFAULT 0,
+        stars_7d INTEGER NOT NULL DEFAULT 0,
+        stars_7d_pct REAL NOT NULL DEFAULT 0,
+        forks INTEGER NOT NULL DEFAULT 0,
+        description TEXT NOT NULL DEFAULT '',
+        artifact_type TEXT NOT NULL,
+        layer TEXT NOT NULL DEFAULT 'Application',
+        category TEXT NOT NULL DEFAULT 'AI Tools',
+        country TEXT NOT NULL DEFAULT '',
+        created_date TEXT NOT NULL DEFAULT '',
+        updated_date TEXT NOT NULL DEFAULT '',
+        is_new_badge INTEGER NOT NULL DEFAULT 0,
+        source TEXT NOT NULL DEFAULT 'fixture',
+        fetched_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        is_secret INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_gcache_rank ON goodailist_cache(rank ASC);
+      CREATE INDEX IF NOT EXISTS idx_gcache_stars_1d ON goodailist_cache(stars_1d DESC);
+    `,
+  },
+  {
+    version: 3,
+    name: '003_directory_preview_images',
+    sql: `
+      ALTER TABLE goodailist_cache ADD COLUMN preview_image_url TEXT;
+      ALTER TABLE goodailist_cache ADD COLUMN is_hero_image INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+];
+
+export function openDatabase(dbPath: string): Database.Database {
+  if (dbPath !== ':memory:') {
+    const dir = path.dirname(dbPath);
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  const db = new Database(dbPath);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+
+  runMigrations(db);
+  return db;
+}
+
+export function runMigrations(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const applied = new Set<number>(
+    (db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>).map(
+      (r) => r.version,
+    ),
+  );
+
+  for (const migration of MIGRATIONS) {
+    if (applied.has(migration.version)) continue;
+
+    const tx = db.transaction(() => {
+      db.exec(migration.sql);
+      db.prepare(
+        'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
+      ).run(migration.version, migration.name, new Date().toISOString());
+    });
+    tx();
+  }
+}

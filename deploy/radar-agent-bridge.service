@@ -1,0 +1,31 @@
+[Unit]
+Description=GoodAIList Daily Radar Host Agent Bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=radar
+Group=radar
+WorkingDirectory=/opt/reporadar
+EnvironmentFile=/opt/reporadar/.env
+Environment=BRIDGE_BIND_HOST=0.0.0.0
+Environment=BRIDGE_BIND_PORT=8991
+ExecStart=/usr/bin/node /opt/reporadar/agent-bridge/server.mjs
+Restart=on-failure
+RestartSec=5
+
+# Systemd hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+MemoryMax=1G
+ReadWritePaths=/tmp
+
+[Install]
+WantedBy=multi-user.target

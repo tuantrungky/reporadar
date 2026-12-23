@@ -1,0 +1,125 @@
+export type PublicNovelty = 'new' | 'new_release' | 'trending_streak' | 'carried_over';
+
+export interface PublicArticle {
+  markdown_vi: string;
+  usefulness_summary?: {
+    what_it_does: string;
+    why_useful: string;
+    practical_use_cases: string[];
+  };
+  ecosystem_relation?: {
+    duplicates_or_overlaps: Array<{ repo: string; reason: string }>;
+    combine_with: Array<{ target: string; how: string }>;
+    upgrade_opportunity: string;
+  };
+  setup_and_structure?: {
+    directory_tree: string;
+    windows_antigravity_cmd: string | null;
+    linux_cli_cmd: string | null;
+    antigravity_prompt: string;
+  };
+  release_delta?: {
+    version: string | null;
+    summary: string;
+    highlights: string[];
+  };
+  risks_and_trust?: {
+    flags: string[];
+    details: string[];
+  };
+  workflow_fit?: {
+    score: number;
+    recommendation: 'install' | 'watch' | 'skip';
+    targets: Array<{ target: string; fit: 'high' | 'medium' | 'low' | 'none'; note: string }>;
+    rationale: string;
+  };
+  raw_metadata_snapshot?: {
+    homepage?: string | null;
+    default_branch?: string;
+    open_issues?: number;
+    language?: string | null;
+    topics?: string[];
+    pushed_at?: string | null;
+    manifest_name?: string | null;
+    root_entries?: string[];
+    preview_image_url?: string | null;
+    is_hero_image?: boolean;
+  };
+}
+
+export interface PublicDigestRepoCard {
+  full_name: string;
+  owner: string;
+  name: string;
+  github_url: string;
+  description: string;
+  artifact_type: string;
+  layer: string;
+  category: string;
+  rank: number;
+  stars: number;
+  stars_1d: number;
+  stars_7d: number;
+  forks: number;
+  release_status: string | null;
+  latest_release_tag: string | null;
+  user_status: string | null;
+  has_analysis: boolean;
+  fit_score: number | null;
+  tldr: string | null;
+  compatibility_tags: string[];
+  risk_flags: string[];
+  engine: string | null;
+  analyzed_date: string | null;
+  created_at: string | null;
+  preview_image_url: string;
+  is_hero_image: boolean;
+  owner_avatar_url: string;
+  novelty: PublicNovelty;
+  streak_days: number;
+  article?: PublicArticle;
+}
+
+export interface PublicDigestSnapshot {
+  schema_version: 1;
+  edition_date: string;
+  published_at: string;
+  schedule_times: string[];
+  source_summary: string;
+  stats: {
+    watchlist_count: number;
+    top10_analyzed_count: number;
+    fit_high_count: number;
+    new_count: number;
+    carried_over_count: number;
+  };
+  facets: {
+    artifact_types: string[];
+    layers: string[];
+  };
+  watchlist_items: PublicDigestRepoCard[];
+  top10_goodailist: PublicDigestRepoCard[];
+  featured_analyzed: PublicDigestRepoCard[];
+}
+
+export interface PublicDigestEditionSummary {
+  date: string;
+  published_at: string;
+  archive_url?: string;
+  top10_analyzed_count: number;
+  fit_high_count: number;
+  new_count: number;
+  headline: string;
+}
+
+export interface EditionsIndexResponse {
+  updated_at: string | null;
+  editions: PublicDigestEditionSummary[];
+  empty: boolean;
+}
+
+export interface EditionResponse {
+  empty: boolean;
+  edition: PublicDigestSnapshot | null;
+  error?: string;
+}

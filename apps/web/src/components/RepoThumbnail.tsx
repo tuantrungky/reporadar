@@ -1,0 +1,99 @@
+import { useEffect, useState } from 'react';
+
+interface RepoThumbnailProps {
+  primaryUrl: string;
+  fallbackAvatarUrl: string;
+  fullName: string;
+  variant?: 'compact' | 'hero';
+  aspectClass?: string;
+  sizeClass?: string;
+  priority?: boolean;
+}
+
+function getInitials(fullName: string): string {
+  const parts = fullName.split('/');
+  const owner = parts[0]?.[0] ?? 'R';
+  const repo = parts[1]?.[0] ?? 'A';
+  return `${owner}${repo}`.toUpperCase();
+}
+
+export function RepoThumbnail({
+  primaryUrl,
+  fallbackAvatarUrl,
+  fullName,
+  variant = 'compact',
+  aspectClass = 'aspect-[16/9]',
+  sizeClass = 'h-12 w-12',
+  priority = false,
+}: RepoThumbnailProps) {
+  const [src, setSrc] = useState(primaryUrl || fallbackAvatarUrl);
+  const [fellBackToAvatar, setFellBackToAvatar] = useState(false);
+  const [failedAll, setFailedAll] = useState(false);
+
+  useEffect(() => {
+    setSrc(primaryUrl || fallbackAvatarUrl);
+    setFellBackToAvatar(false);
+    setFailedAll(false);
+  }, [primaryUrl, fallbackAvatarUrl]);
+
+  const handleError = () => {
+    if (src !== fallbackAvatarUrl && fallbackAvatarUrl) {
+      setSrc(fallbackAvatarUrl);
+      setFellBackToAvatar(true);
+    } else {
+      setFailedAll(true);
+    }
+  };
+
+  const isSvg = /\.svg(?:[?#]|$)/i.test(src);
+
+  if (variant === 'hero' && !fellBackToAvatar) {
+    if (failedAll || !src) {
+      return (
+        <div
+          aria-hidden="true"
+          className={`num-tabular flex w-full items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[14px] font-semibold text-[var(--text-secondary)] ${aspectClass}`}
+        >
+          {getInitials(fullName)}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className={`w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] ${aspectClass}`}
+      >
+        <img
+          src={src}
+          alt={`Ảnh minh họa README ${fullName}`}
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
+          onError={handleError}
+          className={isSvg ? 'h-full w-full object-contain p-2' : 'h-full w-full object-cover'}
+        />
+      </div>
+    );
+  }
+
+  if (failedAll || !src) {
+    return (
+      <div
+        aria-hidden="true"
+        className={`num-tabular flex shrink-0 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[12px] font-semibold text-[var(--text-secondary)] ${sizeClass}`}
+      >
+        {getInitials(fullName)}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={`Ảnh đại diện ${fullName}`}
+      loading={priority ? 'eager' : 'lazy'}
+      fetchPriority={priority ? 'high' : 'auto'}
+      onError={handleError}
+      className={`shrink-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] object-cover ${sizeClass}`}
+    />
+  );
+}

@@ -1,0 +1,964 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bell,
+  Check,
+  Cpu,
+  Database,
+  Globe,
+  Loader2,
+  PlugZap,
+  Save,
+  Server,
+  ShieldCheck,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { fetchSettings, saveSettings, testSettingsConnection } from '../api';
+import type { PublicSettingsResponse, SecretStatus, TestConnectionResult } from '../types';
+
+interface SettingsViewProps {
+  onSettingsSaved: () => void;
+}
+
+const ALL_ENGINES = ['strata', 'opencode', 'agy', 'hermes'] as const;
+
+type TestTarget = 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook';
+
+function TestButtonWithResult({
+  target,
+  label,
+  busy,
+  result,
+  onTest,
+}: {
+  target: TestTarget;
+  label: string;
+  busy: boolean;
+  result?: TestConnectionResult;
+  onTest: (target: TestTarget) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={() => onTest(target)}
+        disabled={busy}
+        className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+      >
+        {busy ? (
+          <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+        ) : (
+          <PlugZap size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+        )}
+        <span>{label}</span>
+      </button>
+
+      {result && (
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[12px] ${
+            result.ok
+              ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+              : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+          }`}
+        >
+          {result.ok ? (
+            <Check size={13} strokeWidth={1.5} />
+          ) : (
+            <XCircle size={13} strokeWidth={1.5} />
+          )}
+          <span>{result.message}</span>
+          <span className="num-tabular opacity-80">({result.latencyMs} ms)</span>
+          {result.detail && <span className="text-[var(--text-secondary)]">{result.detail}</span>}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function SecretField({
+  id,
+  label,
+  secret,
+  draftValue,
+  markedClear,
+  onChangeDraft,
+  onToggleClear,
+}: {
+  id: string;
+  label: string;
+  secret: SecretStatus;
+  draftValue: string;
+  markedClear: boolean;
+  onChangeDraft: (val: string) => void;
+  onToggleClear: () => void;
+}) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="text-[12px] font-medium text-[var(--text-secondary)]">
+          {label}
+        </label>
+        <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+          {markedClear
+            ? 'Sẽ xóa khi lưu'
+            : secret.isSet
+              ? `Đã lưu (${secret.masked ?? '••••'}, ${secret.source})`
+              : 'Chưa cấu hình'}
+        </span>
+      </div>
+      <div className="flex items-center gap-2">
+        <input
+          id={id}
+          type="password"
+          autoComplete="new-password"
+          value={draftValue}
+          disabled={markedClear}
+          onChange={(e) => onChangeDraft(e.target.value)}
+          placeholder={
+            secret.isSet ? `Nhập giá trị mới để thay (${secret.masked ?? '••••'})` : 'Nhập secret mới'
+          }
+          className="h-8 flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-50"
+        />
+        {secret.isSet && (
+          <button
+            type="button"
+            onClick={onToggleClear}
+            className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2.5 text-[12px] ${
+              markedClear
+                ? 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            <Trash2 size={13} strokeWidth={1.5} />
+            <span>{markedClear ? 'Hoàn tác' : 'Xóa'}</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
+  const [settings, setSettings] = useState<PublicSettingsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  const [testingTarget, setTestingTarget] = useState<TestTarget | null>(null);
+  const [testResults, setTestResults] = useState<Partial<Record<TestTarget, TestConnectionResult>>>({});
+
+  // Form states
+  const [maxPages, setMaxPages] = useState(2);
+  const [includeNewOnly, setIncludeNewOnly] = useState(true);
+  const [minRepos, setMinRepos] = useState(10);
+  const [checkTags, setCheckTags] = useState(false);
+  const [syncCron, setSyncCron] = useState('30 5 * * *; 1 12 * * *; 1 15 * * *');
+  const [tz, setTz] = useState('Asia/Ho_Chi_Minh');
+  const [maxAnalysesPerRun, setMaxAnalysesPerRun] = useState(10);
+
+  const [chain, setChain] = useState<string[]>(['strata', 'opencode', 'agy']);
+  const [strataUrl, setStrataUrl] = useState('');
+  const [strataModel, setStrataModel] = useState('');
+  const [strataConcurrency, setStrataConcurrency] = useState(1);
+  const [strataMaxTokens, setStrataMaxTokens] = useState(16384);
+  const [strataConnectMs, setStrataConnectMs] = useState(3000);
+  const [strataReadMs, setStrataReadMs] = useState(240000);
+
+  const [bridgeMode, setBridgeMode] = useState<'mock' | 'http'>('mock');
+  const [bridgeUrl, setBridgeUrl] = useState('');
+  const [enableNotify, setEnableNotify] = useState(false);
+  const [vercelPublishUrl, setVercelPublishUrl] = useState('');
+  const [vercelAutoPublish, setVercelAutoPublish] = useState(false);
+
+  // Secret write-only drafts
+  const [githubTokenDraft, setGithubTokenDraft] = useState('');
+  const [clearGithubToken, setClearGithubToken] = useState(false);
+  const [bridgeTokenDraft, setBridgeTokenDraft] = useState('');
+  const [clearBridgeToken, setClearBridgeToken] = useState(false);
+  const [webhookUrlDraft, setWebhookUrlDraft] = useState('');
+  const [clearWebhookUrl, setClearWebhookUrl] = useState(false);
+  const [vercelTokenDraft, setVercelTokenDraft] = useState('');
+  const [clearVercelToken, setClearVercelToken] = useState(false);
+
+  const hydrateFromResponse = useCallback((res: PublicSettingsResponse) => {
+    setSettings(res);
+    setMaxPages(res.values.GOODAILIST_MAX_PAGES);
+    setIncludeNewOnly(res.values.GOODAILIST_INCLUDE_NEW_ONLY);
+    setMinRepos(res.values.GOODAILIST_MIN_REPOS);
+    setCheckTags(res.values.CHECK_TAGS_IF_NO_RELEASE);
+    setSyncCron(res.values.SYNC_CRON);
+    setTz(res.values.TZ);
+    setMaxAnalysesPerRun(res.values.MAX_ANALYSES_PER_RUN ?? 10);
+    setChain(res.values.ANALYZER_CHAIN);
+    setStrataUrl(res.values.STRATA_BASE_URL);
+    setStrataModel(res.values.STRATA_MODEL);
+    setStrataConcurrency(res.values.STRATA_MAX_CONCURRENCY);
+    setStrataMaxTokens(res.values.STRATA_MAX_TOKENS ?? 16384);
+    setStrataConnectMs(res.values.STRATA_CONNECT_TIMEOUT_MS);
+    setStrataReadMs(res.values.STRATA_READ_TIMEOUT_MS);
+    setBridgeMode(res.values.BRIDGE_MODE);
+    setBridgeUrl(res.values.AGENT_BRIDGE_URL);
+    setEnableNotify(res.values.ENABLE_HERMES_NOTIFY);
+    setVercelPublishUrl(res.values.VERCEL_PUBLISH_URL ?? '');
+    setVercelAutoPublish(Boolean(res.values.VERCEL_AUTO_PUBLISH));
+
+    setGithubTokenDraft('');
+    setClearGithubToken(false);
+    setBridgeTokenDraft('');
+    setClearBridgeToken(false);
+    setWebhookUrlDraft('');
+    setClearWebhookUrl(false);
+    setVercelTokenDraft('');
+    setClearVercelToken(false);
+    setDirty(false);
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    fetchSettings()
+      .then((res) => {
+        if (mounted) hydrateFromResponse(res);
+      })
+      .catch((err) => {
+        if (mounted) {
+          setFeedback({
+            kind: 'error',
+            text: err instanceof Error ? err.message : 'Không tải được cài đặt.',
+          });
+        }
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [hydrateFromResponse]);
+
+  const markDirty = () => {
+    setDirty(true);
+    setFeedback(null);
+  };
+
+  const toggleChainEngine = (engine: string) => {
+    markDirty();
+    setChain((prev) => {
+      if (prev.includes(engine)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((e) => e !== engine);
+      }
+      return [...prev, engine];
+    });
+  };
+
+  const moveChainEngine = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= chain.length) return;
+    markDirty();
+    setChain((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setFeedback(null);
+
+    try {
+      const payload: Record<string, unknown> = {
+        GOODAILIST_MAX_PAGES: Number(maxPages),
+        GOODAILIST_INCLUDE_NEW_ONLY: includeNewOnly,
+        GOODAILIST_MIN_REPOS: Number(minRepos),
+        CHECK_TAGS_IF_NO_RELEASE: checkTags,
+        SYNC_CRON: syncCron.trim(),
+        TZ: tz.trim(),
+        MAX_ANALYSES_PER_RUN: Number(maxAnalysesPerRun),
+        ANALYZER_CHAIN: chain,
+        STRATA_BASE_URL: strataUrl.trim(),
+        STRATA_MODEL: strataModel.trim(),
+        STRATA_MAX_CONCURRENCY: Number(strataConcurrency),
+        STRATA_MAX_TOKENS: Number(strataMaxTokens),
+        STRATA_CONNECT_TIMEOUT_MS: Number(strataConnectMs),
+        STRATA_READ_TIMEOUT_MS: Number(strataReadMs),
+        BRIDGE_MODE: bridgeMode,
+        AGENT_BRIDGE_URL: bridgeUrl.trim(),
+        ENABLE_HERMES_NOTIFY: enableNotify,
+        VERCEL_PUBLISH_URL: vercelPublishUrl.trim(),
+        VERCEL_AUTO_PUBLISH: vercelAutoPublish,
+      };
+
+      if (clearGithubToken) payload.GITHUB_TOKEN = { clear: true };
+      else if (githubTokenDraft.trim()) payload.GITHUB_TOKEN = { value: githubTokenDraft.trim() };
+
+      if (clearBridgeToken) payload.AGENT_BRIDGE_TOKEN = { clear: true };
+      else if (bridgeTokenDraft.trim()) {
+        payload.AGENT_BRIDGE_TOKEN = { value: bridgeTokenDraft.trim() };
+      }
+
+      if (clearWebhookUrl) payload.WEBHOOK_URL = { clear: true };
+      else if (webhookUrlDraft.trim()) payload.WEBHOOK_URL = { value: webhookUrlDraft.trim() };
+
+      if (clearVercelToken) payload.VERCEL_PUBLISH_TOKEN = { clear: true };
+      else if (vercelTokenDraft.trim()) payload.VERCEL_PUBLISH_TOKEN = { value: vercelTokenDraft.trim() };
+
+      const updated = await saveSettings(payload);
+      hydrateFromResponse(updated);
+      setFeedback({ kind: 'ok', text: 'Đã lưu cấu hình vào SQLite và áp dụng ngay.' });
+      onSettingsSaved();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không lưu được cài đặt.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTest = async (target: TestTarget) => {
+    setTestingTarget(target);
+    try {
+      const res = await testSettingsConnection(target);
+      setTestResults((prev) => ({ ...prev, [target]: res }));
+    } catch (err) {
+      setTestResults((prev) => ({
+        ...prev,
+        [target]: {
+          ok: false,
+          target,
+          latencyMs: 0,
+          message: 'Lỗi kiểm tra',
+          detail: err instanceof Error ? err.message : 'Request failed',
+        },
+      }));
+    } finally {
+      setTestingTarget(null);
+    }
+  };
+
+  if (loading && !settings) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-6 text-[13px] text-[var(--text-muted)]">
+        Đang tải cấu hình hệ thống…
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSave} className="mx-auto max-w-4xl space-y-5 px-4 py-5">
+      {/* Header */}
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-[16px] font-semibold text-[var(--text-primary)]">
+              Cài đặt hệ thống
+            </h1>
+            {dirty && (
+              <span className="rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]">
+                Chưa lưu thay đổi
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+            Cấu hình nguồn dữ liệu, Strata LLM, Agent Bridge và kiểm tra kết nối trực tiếp.
+          </p>
+        </div>
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+        >
+          {saving ? (
+            <Loader2 size={15} strokeWidth={1.5} className="animate-spin" />
+          ) : (
+            <Save size={15} strokeWidth={1.5} />
+          )}
+          <span>{saving ? 'Đang lưu…' : 'Lưu cài đặt'}</span>
+        </button>
+      </header>
+
+      {feedback && (
+        <div
+          role="status"
+          className={`rounded-[8px] border px-3 py-2 text-[13px] ${
+            feedback.kind === 'ok'
+              ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+              : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {/* Group 1: Data Source & Schedule */}
+      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+        <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
+          <Database size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+            Nguồn dữ liệu &amp; Lịch quét
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1">
+            <label htmlFor="max-pages" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              GOODAILIST_MAX_PAGES
+            </label>
+            <input
+              id="max-pages"
+              type="number"
+              min={1}
+              max={10}
+              value={maxPages}
+              onChange={(e) => {
+                setMaxPages(Number(e.target.value));
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="min-repos" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              GOODAILIST_MIN_REPOS
+            </label>
+            <input
+              id="min-repos"
+              type="number"
+              min={1}
+              max={500}
+              value={minRepos}
+              onChange={(e) => {
+                setMinRepos(Number(e.target.value));
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="max-analyses" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Tối đa repo phân tích/lần (1–30)
+            </label>
+            <input
+              id="max-analyses"
+              type="number"
+              min={1}
+              max={30}
+              value={maxAnalysesPerRun}
+              onChange={(e) => {
+                setMaxAnalysesPerRun(Number(e.target.value));
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="sync-cron" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              SYNC_CRON (cách nhau bằng dấu ;)
+            </label>
+            <input
+              id="sync-cron"
+              type="text"
+              value={syncCron}
+              onChange={(e) => {
+                setSyncCron(e.target.value);
+                markDirty();
+              }}
+              placeholder="30 5 * * *; 1 12 * * *; 1 15 * * *"
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="tz-input" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Múi giờ (TZ)
+            </label>
+            <input
+              id="tz-input"
+              type="text"
+              value={tz}
+              onChange={(e) => {
+                setTz(e.target.value);
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+
+          <div className="flex flex-col justify-end gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={includeNewOnly}
+                onChange={(e) => {
+                  setIncludeNewOnly(e.target.checked);
+                  markDirty();
+                }}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>Chỉ lấy repo gắn nhãn NEW khi sync tự động</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={checkTags}
+                onChange={(e) => {
+                  setCheckTags(e.target.checked);
+                  markDirty();
+                }}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>Kiểm tra Git tags nếu repo không có GitHub Releases</span>
+            </label>
+          </div>
+        </div>
+
+        {settings && (
+          <SecretField
+            id="github-token"
+            label="GITHUB_TOKEN (Fine-grained PAT public read-only)"
+            secret={settings.secrets.GITHUB_TOKEN}
+            draftValue={githubTokenDraft}
+            markedClear={clearGithubToken}
+            onChangeDraft={(v) => {
+              setGithubTokenDraft(v);
+              markDirty();
+            }}
+            onToggleClear={() => {
+              setClearGithubToken((c) => !c);
+              markDirty();
+            }}
+          />
+        )}
+
+        <div className="flex flex-wrap gap-3 pt-1">
+          <TestButtonWithResult
+            target="goodailist"
+            label="Test GoodAIList"
+            busy={testingTarget === 'goodailist'}
+            result={testResults.goodailist}
+            onTest={handleTest}
+          />
+          <TestButtonWithResult
+            target="github"
+            label="Test GitHub API"
+            busy={testingTarget === 'github'}
+            result={testResults.github}
+            onTest={handleTest}
+          />
+        </div>
+      </section>
+
+      {/* Group 2: AI Engine & Strata */}
+      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+        <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
+          <Cpu size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+            AI Engine &amp; Strata
+          </h2>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-[12px] font-medium text-[var(--text-secondary)]">
+            Thứ tự ưu tiên ANALYZER_CHAIN
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {ALL_ENGINES.map((eng) => {
+              const active = chain.includes(eng);
+              return (
+                <button
+                  key={eng}
+                  type="button"
+                  onClick={() => toggleChainEngine(eng)}
+                  className={`radar-transition-surface h-8 rounded-[6px] border px-3 text-[12px] font-medium ${
+                    active
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {active ? `Bật: ${eng}` : `Tắt: ${eng}`}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {chain.map((eng, idx) => (
+              <div
+                key={eng}
+                className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[12px]"
+              >
+                <span className="num-tabular text-[var(--text-muted)]">{idx + 1}.</span>
+                <span className="font-medium text-[var(--text-primary)]">{eng}</span>
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => moveChainEngine(idx, -1)}
+                  aria-label={`Đưa ${eng} lên trước`}
+                  className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                >
+                  <ArrowUp size={12} strokeWidth={1.5} />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === chain.length - 1}
+                  onClick={() => moveChainEngine(idx, 1)}
+                  aria-label={`Đưa ${eng} xuống sau`}
+                  className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                >
+                  <ArrowDown size={12} strokeWidth={1.5} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="strata-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              STRATA_BASE_URL
+            </label>
+            <input
+              id="strata-url"
+              type="url"
+              value={strataUrl}
+              onChange={(e) => {
+                setStrataUrl(e.target.value);
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="strata-model" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              STRATA_MODEL
+            </label>
+            <input
+              id="strata-model"
+              type="text"
+              value={strataModel}
+              onChange={(e) => {
+                setStrataModel(e.target.value);
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1">
+            <label htmlFor="strata-conc" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              STRATA_MAX_CONCURRENCY
+            </label>
+            <input
+              id="strata-conc"
+              type="number"
+              min={1}
+              max={8}
+              value={strataConcurrency}
+              onChange={(e) => {
+                setStrataConcurrency(Number(e.target.value));
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="strata-max-tokens" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Max tokens (Strata)
+            </label>
+            <input
+              id="strata-max-tokens"
+              type="number"
+              min={1024}
+              max={65536}
+              step={1024}
+              value={strataMaxTokens}
+              onChange={(e) => {
+                setStrataMaxTokens(Number(e.target.value));
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="strata-conn" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Connect timeout (ms)
+            </label>
+            <input
+              id="strata-conn"
+              type="number"
+              min={500}
+              max={30000}
+              value={strataConnectMs}
+              onChange={(e) => {
+                setStrataConnectMs(Number(e.target.value));
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="strata-read" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Read timeout (ms)
+            </label>
+            <input
+              id="strata-read"
+              type="number"
+              min={5000}
+              max={600000}
+              value={strataReadMs}
+              onChange={(e) => {
+                setStrataReadMs(Number(e.target.value));
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px]">
+          <span className="text-[var(--text-muted)]">
+            Context tối đa Strata: 110,000 token · khuyến nghị 16,384 đến 32,768 cho model suy luận.
+          </span>
+          <div className="flex items-center gap-1.5">
+            {[8192, 16384, 32768].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => {
+                  setStrataMaxTokens(preset);
+                  markDirty();
+                }}
+                className={`num-tabular radar-transition-surface h-7 rounded-[6px] border px-2 text-[11px] font-medium ${
+                  strataMaxTokens === preset
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <TestButtonWithResult
+          target="strata"
+          label="Test Strata"
+          busy={testingTarget === 'strata'}
+          result={testResults.strata}
+          onTest={handleTest}
+        />
+      </section>
+
+      {/* Group 3: Agent Bridge */}
+      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+        <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
+          <Server size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+            Agent Bridge (Linux host)
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="bridge-mode" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              BRIDGE_MODE
+            </label>
+            <select
+              id="bridge-mode"
+              value={bridgeMode}
+              onChange={(e) => {
+                setBridgeMode(e.target.value === 'http' ? 'http' : 'mock');
+                markDirty();
+              }}
+              className="h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            >
+              <option value="mock">mock (Windows dev)</option>
+              <option value="http">http (Linux systemd bridge)</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="bridge-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              AGENT_BRIDGE_URL
+            </label>
+            <input
+              id="bridge-url"
+              type="url"
+              value={bridgeUrl}
+              onChange={(e) => {
+                setBridgeUrl(e.target.value);
+                markDirty();
+              }}
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px]"
+            />
+          </div>
+        </div>
+
+        {settings && (
+          <SecretField
+            id="bridge-token"
+            label="AGENT_BRIDGE_TOKEN"
+            secret={settings.secrets.AGENT_BRIDGE_TOKEN}
+            draftValue={bridgeTokenDraft}
+            markedClear={clearBridgeToken}
+            onChangeDraft={(v) => {
+              setBridgeTokenDraft(v);
+              markDirty();
+            }}
+            onToggleClear={() => {
+              setClearBridgeToken((c) => !c);
+              markDirty();
+            }}
+          />
+        )}
+
+        <TestButtonWithResult
+          target="bridge"
+          label="Test Agent Bridge"
+          busy={testingTarget === 'bridge'}
+          result={testResults.bridge}
+          onTest={handleTest}
+        />
+      </section>
+
+      {/* Group 4: Notifications & Auth */}
+      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+        <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
+          <Bell size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+            Thông báo &amp; Xác thực
+          </h2>
+        </div>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={enableNotify}
+            onChange={(e) => {
+              setEnableNotify(e.target.checked);
+              markDirty();
+            }}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+          <span>Bật gửi tóm tắt sáng qua Webhook / Hermes (ENABLE_HERMES_NOTIFY)</span>
+        </label>
+
+        {settings && (
+          <SecretField
+            id="webhook-url"
+            label="WEBHOOK_URL"
+            secret={settings.secrets.WEBHOOK_URL}
+            draftValue={webhookUrlDraft}
+            markedClear={clearWebhookUrl}
+            onChangeDraft={(v) => {
+              setWebhookUrlDraft(v);
+              markDirty();
+            }}
+            onToggleClear={() => {
+              setClearWebhookUrl((c) => !c);
+              markDirty();
+            }}
+          />
+        )}
+
+        <TestButtonWithResult
+          target="webhook"
+          label="Gửi thử Webhook"
+          busy={testingTarget === 'webhook'}
+          result={testResults.webhook}
+          onTest={handleTest}
+        />
+
+        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+          <div className="flex items-center gap-2">
+            <Globe size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+              Xuất bản Vercel (Báo sáng Public)
+            </h3>
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="vercel-publish-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              VERCEL_PUBLISH_URL (endpoint POST /api/publish trên Vercel)
+            </label>
+            <input
+              id="vercel-publish-url"
+              type="url"
+              value={vercelPublishUrl}
+              onChange={(e) => {
+                setVercelPublishUrl(e.target.value);
+                markDirty();
+              }}
+              placeholder="https://bao-sang-radar.vercel.app/api/publish"
+              className="num-tabular h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
+
+          {settings && (
+            <SecretField
+              id="vercel-publish-token"
+              label="VERCEL_PUBLISH_TOKEN (khớp PUBLISH_TOKEN trên Vercel)"
+              secret={settings.secrets.VERCEL_PUBLISH_TOKEN}
+              draftValue={vercelTokenDraft}
+              markedClear={clearVercelToken}
+              onChangeDraft={(v) => {
+                setVercelTokenDraft(v);
+                markDirty();
+              }}
+              onToggleClear={() => {
+                setClearVercelToken((c) => !c);
+                markDirty();
+              }}
+            />
+          )}
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={vercelAutoPublish}
+              onChange={(e) => {
+                setVercelAutoPublish(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Tự động xuất bản lên Vercel sau mỗi lượt cron (05:30, 12:01, 15:01)</span>
+          </label>
+        </div>
+
+        {settings && (
+          <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px] text-[var(--text-secondary)]">
+            <ShieldCheck size={15} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+            <span>
+              Chế độ xác thực: <strong className="num-tabular text-[var(--text-primary)]">{settings.values.AUTH_MODE}</strong>
+              {' '}(User: <span className="num-tabular">{settings.values.AUTH_USER}</span>, Mật khẩu:{' '}
+              {settings.secrets.AUTH_PASS.isSet ? settings.secrets.AUTH_PASS.masked : 'chưa đặt'}).
+            </span>
+            <span className="text-[var(--text-muted)]">
+              Cấu hình AUTH_MODE được khóa trong tệp .env để đảm bảo an toàn.
+            </span>
+          </div>
+        )}
+      </section>
+    </form>
+  );
+}

@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Good AI List - Open Source AI</title>
+    <meta name="description" content="AI open source projects & developers">
+    <meta property="og:title" content="Good AI List">
+    <meta property="og:description" content="AI open source projects & developers">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://goodailist.com/">
+    <meta property="og:image" content="https://goodailist.com/assets/logo.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Good AI List">
+    <meta name="twitter:description" content="AI open source projects & developers">
+    <meta name="twitter:image" content="https://goodailist.com/assets/logo.png">
+    <link rel="icon" href="/assets/favicon.ico">
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div id="shared-header"></div>
+
+    <nav class="tabs-bar">
+        <div class="tabs">
+            <button class="tab active" data-tab="repos" id="repos-tab-btn">Repos</button>
+            <button class="tab" data-tab="devs" id="devs-tab-btn">Devs</button>
+            <button class="tab" data-tab="countries" id="countries-tab-btn">Countries</button>
+            <button class="tab" data-tab="cities" id="cities-tab-btn">Cities</button>
+            <button class="tab" data-tab="bots" id="bots-tab-btn">Bots</button>
+            <button class="tab" data-tab="categories" id="categories-tab-btn">Categories</button>
+        </div>
+        <div class="tabs-actions">
+            <a class="tab" href="/faqs">FAQs</a>
+            <button type="button" id="missing-repos-btn" class="tab">Missing Repos</button>
+        </div>
+    </nav>
+
+    <main>
+        <!-- Repos Tab -->
+        <section id="repos-tab" class="tab-content active">
+            <button type="button" id="repos-filters-toggle" class="filter-toggle">Show Filters</button>
+            <div class="controls-row">
+                <div class="controls">
+                    <input type="text" id="repos-search" placeholder="Search repos...">
+                    <div class="multi-select-dropdown" id="category-filter-dropdown">
+                        <button type="button" class="multi-select-btn" id="category-filter-btn">Layers <span class="selected-count"></span></button>
+                        <div class="multi-select-menu" id="category-filter-menu"></div>
+                    </div>
+                    <select id="artifact-filter" aria-label="Artifact type"><option value="">All Artifact Types</option></select>
+                    <input type="text" id="subcat-filter" list="subcat-options" placeholder="Category...">
+                    <datalist id="subcat-options"></datalist>
+                    <select id="country-filter">
+                        <option value="">All Countries</option>
+                    </select>
+                </div>
+                <div class="pagination pagination-top" id="repos-pagination-top" style="margin-left:auto;align-items:center;">
+                    <label class="checkbox-label" title="Show repos added to GoodAIList within the past 24 hours">
+                        <input type="checkbox" id="repos-new-only"> <span class="new-flag" style="font-size:inherit;letter-spacing:normal;">NEW</span> only
+                    </label>
+                    <button class="page-btn" id="repos-prev-page-top" disabled>&laquo;</button>
+                    <span class="page-info">
+                        <span id="repos-current-page-top">1</span> / <span id="repos-total-pages-top">1</span>
+                    </span>
+                    <button class="page-btn" id="repos-next-page-top" disabled>&raquo;</button>
+                    <select id="repos-page-size-top" class="page-size-select">
+                        <option value="50">50</option>
+                        <option value="100" selected>100</option>
+                        <option value="200">200</option>
+                        <option value="500">500</option>
+                    </select>
+                </div>
+            </div>
+            <p id="repos-search-status" role="status" aria-live="polite"></p>
+            <p id="repos-empty-state" class="dim" role="status" hidden>No repositories match your search or filters. Try changing or clearing them.</p>
+            <div class="table-scroll-wrapper">
+                <div class="top-scrollbar"><div class="top-scrollbar-inner"></div></div>
+                <div class="table-container">
+                    <table id="repos-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th data-sort="country"></th>
+                            <th data-sort="repo">Repo</th>
+                            <th data-sort="stars" data-type="number">Stars</th>
+                            <th data-sort="star_1d" data-type="number">1d</th>
+                            <th data-sort="star_7d" data-type="number">7d</th>
+                            <th data-sort="forks" data-type="number">Forks</th>
+                            <th data-sort="description">Description</th>
+                            <th>Type</th>
+                            <th data-sort="category">Layer</th>
+                            <th data-sort="subcat">Category</th>
+                            <th data-sort="created_at">Created</th>
+                            <th data-sort="updated_at">Updated</th>
+                            <th data-sort="top_devs">Top Devs</th>
+                            <th data-sort="contributors">Contributors</th>
+                        </tr>
+                    </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="pagination" id="repos-pagination">
+                <button class="page-btn" id="repos-prev-page" disabled>&laquo; Prev</button>
+                <span class="page-info">
+                    <span id="repos-current-page">1</span> / <span id="repos-total-pages">1</span>
+                    (<span id="repos-total-count">0</span> repos)
+                </span>
+                <button class="page-btn" id="repos-next-page" disabled>Next &raquo;</button>
+                <select id="repos-page-size" class="page-size-select">
+                    <option value="50">50</option>
+                    <option value="100" selected>100</option>
+                    <option value="200">200</option>
+                    <option value="500">500</option>
+                </select>
+            </div>
+        </section>
+
+        <!-- Devs Tab -->
+        <section id="devs-tab" class="tab-content">
+            <div class="controls-row">
+                <div class="controls">
+                    <input type="text" id="devs-search" placeholder="Search devs...">
+                    <select id="devs-country-filter">
+                        <option value="">All Countries</option>
+                    </select>
+                    <input type="text" id="devs-city-filter" list="devs-city-options" placeholder="City...">
+                    <datalist id="devs-city-options"></datalist>
+                </div>
+                <div class="pagination pagination-top" id="devs-pagination-top">
+                    <button class="page-btn" id="devs-prev-page-top" disabled>&laquo;</button>
+                    <span class="page-info">
+                        <span id="devs-current-page-top">1</span> / <span id="devs-total-pages-top">1</span>
+                    </span>
+                    <button class="page-btn" id="devs-next-page-top" disabled>&raquo;</button>
+                    <select id="devs-page-size-top" class="page-size-select">
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                        <option value="200" selected>200</option>
+                        <option value="500">500</option>
+                    </select>
+                </div>
+            </div>
+            <p id="devs-empty-state" class="dim" role="status" hidden>No developers match your search or filters. Try changing or clearing them.</p>
+            <div class="table-scroll-wrapper">
+                <div class="top-scrollbar"><div class="top-scrollbar-inner"></div></div>
+                <div class="table-container">
+                    <table id="devs-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th data-sort="country"></th>
+                                <th data-sort="user">Developer</th>
+                                <th data-sort="name">Name</th>
+                                <th data-sort="repos" data-type="number">Repos</th>
+                                <th data-sort="contributions" data-type="number">Contributions</th>
+                                <th data-sort="weighted_contributions" data-type="number">Weighted</th>
+                                <th data-sort="top_repos">Top Repos</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="pagination" id="devs-pagination">
+                <button class="page-btn" id="devs-prev-page" disabled>&laquo; Prev</button>
+                <span class="page-info">
+                    <span id="devs-current-page">1</span> / <span id="devs-total-pages">1</span>
+                    (<span id="devs-total-count">0</span> developers)
+                </span>
+                <button class="page-btn" id="devs-next-page" disabled>Next &raquo;</button>
+                <select id="devs-page-size" class="page-size-select">
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                    <option value="200" selected>200</option>
+                    <option value="500">500</option>
+                </select>
+            </div>
+        </section>
+
+        <!-- Categories Tab -->
+        <section id="categories-tab" class="tab-content">
+            <p id="gas-category-status" role="status" class="dim"></p>
+            <div id="gas-layer-links" class="chips"></div>
+            <div class="category-filters">
+                <span class="filter-label">Layers:</span>
+                <div class="filter-options" id="cat-category-checkboxes"></div>
+            </div>
+            <div class="charts-container">
+                <div class="chart-section">
+                    <h2 class="section-title">Cumulative Repo Count Over Time</h2>
+                    <p class="chart-subtitle" id="cat-repos-subtitle"></p>
+                    <div class="chart-row">
+                        <div class="chart-wrapper chart-wrapper-wide">
+                            <div class="chart-container chart-container-tall">
+                                <canvas id="cat-repos-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="chart-section">
+                    <h2 class="section-title">Cumulative Star Count Over Time</h2>
+                    <div class="chart-row">
+                        <div class="chart-wrapper chart-wrapper-wide">
+                            <div class="chart-container chart-container-tall">
+                                <canvas id="cat-stars-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Countries Tab -->
+        <section id="countries-tab" class="tab-content">
+            <div class="category-filters">
+                <span class="filter-label">Categories:</span>
+                <div class="filter-options" id="category-checkboxes-country"></div>
+            </div>
+            <div class="charts-container">
+                <div class="chart-section">
+                    <div class="chart-row">
+                        <div class="chart-wrapper">
+                            <div class="chart-header">
+                                <h3>Repo Count</h3>
+                                <span class="chart-badge">Top 20</span>
+                            </div>
+                            <p class="chart-subtitle" id="country-repos-subtitle"></p>
+                            <div class="chart-container">
+                                <canvas id="country-repos-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chart-row">
+                        <div class="chart-wrapper">
+                            <div class="chart-header">
+                                <h3>Total Stars</h3>
+                                <span class="chart-badge">Top 20</span>
+                            </div>
+                            <p class="chart-subtitle" id="country-stars-subtitle"></p>
+                            <div class="chart-container">
+                                <canvas id="country-stars-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chart-row">
+                        <div class="chart-wrapper">
+                            <div class="chart-header">
+                                <h3>Dev Count</h3>
+                                <span class="chart-badge">Top 20</span>
+                            </div>
+                            <p class="chart-subtitle" id="country-devs-subtitle"></p>
+                            <div class="chart-container">
+                                <canvas id="country-devs-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chart-row">
+                        <div class="chart-wrapper">
+                            <div class="chart-header">
+                                <h3>Contributions</h3>
+                                <span class="chart-badge">Top 20</span>
+                            </div>
+                            <p class="chart-subtitle" id="country-contributions-subtitle"></p>
+                            <div class="chart-container">
+                                <canvas id="country-contributions-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Cities Tab -->
+        <section id="cities-tab" class="tab-content">
+            <div class="category-filters">
+                <span class="filter-label">Categories:</span>
+                <div class="filter-options" id="category-checkboxes-city"></div>
+            </div>
+            <div class="charts-container">
+                <div class="chart-section">
+                    <div class="chart-row">
+                        <div class="chart-wrapper">
+                            <div class="chart-header">
+                                <h3>Repo Count</h3>
+                                <span class="chart-badge">Top 20</span>
+                            </div>
+                            <p class="chart-subtitle" id="city-repos-subtitle"></p>
+                            <div class="chart-container">
+                                <canvas id="city-repos-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chart-row">
+                        <div class="chart-wrapper">
+                            <div class="chart-header">
+                                <h3>Total Stars</h3>
+                                <span class="chart-badge">Top 20</span>
+                            </div>
+                            <p class="chart-subtitle" id="city-stars-subtitle"></p>
+                            <div class="chart-container">
+                                <canvas id="city-stars-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chart-row">
+                        <div class="chart-wrapper">
+                            <div class="chart-header">
+                                <h3>Dev Count</h3>
+                                <span class="chart-badge">Top 20</span>
+                            </div>
+                            <p class="chart-subtitle" id="city-devs-subtitle"></p>
+                            <div class="chart-container">
+                                <canvas id="city-devs-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chart-row">
+                        <div class="chart-wrapper">
+                            <div class="chart-header">
+                                <h3>Contributions</h3>
+                                <span class="chart-badge">Top 20</span>
+                            </div>
+                            <p class="chart-subtitle" id="city-contributions-subtitle"></p>
+                            <div class="chart-container">
+                                <canvas id="city-contributions-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Bots Tab -->
+        <section id="bots-tab" class="tab-content">
+            <div class="controls">
+                <input type="text" id="bots-search" placeholder="Search bots...">
+            </div>
+            <div class="table-scroll-wrapper">
+                <div class="table-container">
+                    <table id="bots-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th data-sort="login">Bot</th>
+                                <th data-sort="repos" data-type="number">Repos</th>
+                                <th data-sort="contributions" data-type="number">Contributions</th>
+                                <th data-sort="weighted_contributions" data-type="number">Weighted</th>
+                                <th>Top Repos</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="pagination" id="bots-pagination">
+                <button class="page-btn" id="bots-prev-btn" disabled>&laquo; Prev</button>
+                <span class="page-info">
+                    <span id="bots-current-page">1</span> / <span id="bots-total-pages">1</span>
+                    (<span id="bots-total">0</span> bots)
+                </span>
+                <button class="page-btn" id="bots-next-btn" disabled>Next &raquo;</button>
+                <select id="bots-page-size" class="page-size-select">
+                    <option value="50" selected>50</option>
+                    <option value="100">100</option>
+                    <option value="200">200</option>
+                    <option value="500">500</option>
+                </select>
+            </div>
+        </section>
+
+        <!-- Category Detail View (hidden by default, shown when clicking on a category) -->
+        <section id="category-detail" class="tab-content">
+            <div class="category-detail-header">
+                <button class="back-btn" onclick="switchToTab('categories'); history.pushState(null, '', '/categories')">&larr; Back to Categories</button>
+                <h1 id="category-detail-name">Category Name</h1>
+                <p id="category-detail-description" class="category-description"></p>
+            </div>
+            <div class="stats-cards">
+                <div class="stat-card">
+                    <div class="stat-icon">&#128202;</div>
+                    <div class="stat-content">
+                        <div class="stat-value"><span id="cat-detail-total-repos">—</span></div>
+                        <div class="stat-label">repos in layer</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">&#11088;</div>
+                    <div class="stat-content">
+                        <div class="stat-value"><span id="cat-detail-total-stars">—</span></div>
+                        <div class="stat-label">total stars</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">&#128197;</div>
+                    <div class="stat-content">
+                        <div class="stat-value"><span id="cat-detail-months">—</span></div>
+                        <div class="stat-label">months of data</div>
+                    </div>
+                </div>
+            </div>
+            <div class="category-filters">
+                <span class="filter-label">Categories:</span>
+                <div class="filter-options" id="cat-detail-subcat-checkboxes"></div>
+            </div>
+            <div class="charts-container">
+                <div class="chart-section">
+                    <h2 class="section-title">Cumulative Repo Count Over Time (by Category)</h2>
+                    <div class="chart-row">
+                        <div class="chart-wrapper chart-wrapper-wide">
+                            <div class="chart-container chart-container-tall">
+                                <canvas id="cat-detail-repos-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="chart-section">
+                    <h2 class="section-title">Cumulative Star Count Over Time (by Category)</h2>
+                    <div class="chart-row">
+                        <div class="chart-wrapper chart-wrapper-wide">
+                            <div class="chart-container chart-container-tall">
+                                <canvas id="cat-detail-stars-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Subcategories table -->
+            <div class="chart-section">
+                <h2 class="section-title">Categories</h2>
+                <div class="table-scroll-wrapper">
+                    <div class="table-container">
+                        <table id="cat-detail-subcats-table" class="sortable-table">
+                            <thead>
+                                <tr>
+                                    <th class="sortable" data-sort="name">Category <span class="sort-icon"></span></th>
+                                    <th class="sortable" data-sort="count"># Repos <span class="sort-icon"></span></th>
+                                    <th>Repos</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <!-- Repos table -->
+            <div class="chart-section">
+                <h2 class="section-title">Repos</h2>
+                <p id="cat-detail-live-status" role="status" class="dim"></p>
+                <div id="cat-detail-pagination" class="pagination"></div>
+                <div class="table-scroll-wrapper">
+                    <div class="table-container">
+                        <table id="cat-detail-repos-table">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th></th>
+                                    <th>Repo</th>
+                                    <th>Category</th>
+                                    <th>Stars</th>
+                                    <th>1d</th>
+                                    <th>7d</th>
+                                    <th>Description</th>
+                                    <th>Created</th>
+                                    <th>Updated</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Subcategory Detail View (hidden by default, shown when clicking on a subcategory) -->
+        <section id="subcategory-detail" class="tab-content">
+            <div class="category-detail-header">
+                <button class="back-btn" onclick="switchToTab('categories'); history.pushState(null, '', '/categories')">&larr; Back to Categories</button>
+                <h1 id="subcategory-detail-name">Subcategory Name</h1>
+                <p id="subcategory-detail-description" class="category-description"></p>
+            </div>
+            <div class="stats-cards">
+                <div class="stat-card">
+                    <div class="stat-icon">&#128202;</div>
+                    <div class="stat-content">
+                        <div class="stat-value"><span id="subcat-detail-total-repos">-</span></div>
+                        <div class="stat-label">repos in category</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">&#11088;</div>
+                    <div class="stat-content">
+                        <div class="stat-value"><span id="subcat-detail-total-stars">-</span></div>
+                        <div class="stat-label">total stars</div>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon">&#128197;</div>
+                    <div class="stat-content">
+                        <div class="stat-value"><span id="subcat-detail-months">-</span></div>
+                        <div class="stat-label">months of data</div>
+                    </div>
+                </div>
+            </div>
+            <div class="charts-container">
+                <div class="chart-section">
+                    <h2 class="section-title">Cumulative Repo Count Over Time</h2>
+                    <div class="chart-row">
+                        <div class="chart-wrapper chart-wrapper-wide">
+                            <div class="chart-container chart-container-tall">
+                                <canvas id="subcat-detail-repos-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="chart-section">
+                    <h2 class="section-title">Cumulative Star Count Over Time</h2>
+                    <div class="chart-row">
+                        <div class="chart-wrapper chart-wrapper-wide">
+                            <div class="chart-container chart-container-tall">
+                                <canvas id="subcat-detail-stars-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- Repos table -->
+            <div class="chart-section">
+                <h2 class="section-title">Repos</h2>
+                <p id="subcat-detail-live-status" role="status" class="dim"></p>
+                <div id="subcat-detail-pagination" class="pagination"></div>
+                <div class="table-scroll-wrapper">
+                    <div class="table-container">
+                        <table id="subcat-detail-repos-table">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th></th>
+                                    <th>Repo</th>
+                                    <th>Layer</th>
+                                    <th>Stars</th>
+                                    <th>1d</th>
+                                    <th>7d</th>
+                                    <th>Description</th>
+                                    <th>Created</th>
+                                    <th>Updated</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div id="missing-repos-modal" class="modal" style="display:none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Add missing repos</h3>
+                <button type="button" class="btn btn-sm" onclick="closeMissingReposModal()">Close</button>
+            </div>
+            <p class="dim">Enter up to 5 repos, one per line</p>
+            <textarea id="missing-repos-input" rows="6" placeholder="owner1/repo1&#10;owner2/repo2"></textarea>
+            <div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.75rem;">
+                <button type="button" class="btn btn-primary" onclick="submitMissingRepos()">Submit</button>
+                <span id="missing-repos-status" class="dim"></span>
+            </div>
+            <div id="missing-repos-results" class="modal-results"></div>
+        </div>
+    </div>
+
+    <footer>
+        <p>Good AI List <img src="/assets/icon.png" alt="Good AI List" title="Good AI List" style="height:16px;width:16px;vertical-align:-2px;"> Updated daily ⏱️ Made by <a href="https://github.com/chiphuyen">Chip Huyen</a> 💕</p>
+    </footer>
+
+    <script src="js/header.js" defer></script>
+    <script src="js/formatters.js" defer></script>
+    <script src="js/latest-request.js" defer></script>
+    <script src="js/repository-taxonomy.js" defer></script>
+    <script src="js/market-category-charts.js" defer></script>
+    <script src="js/app.js" defer></script>
+</body>
+</html>

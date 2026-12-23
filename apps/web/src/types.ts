@@ -1,0 +1,416 @@
+export type UserStatus = 'unread' | 'read' | 'watchlist' | 'ignored';
+export type ReleaseStatus = 'new' | 'new_release' | 'unchanged' | 'no_release';
+export type TabKey =
+  | 'new_today'
+  | 'new_release'
+  | 'fit_high'
+  | 'unread'
+  | 'watchlist'
+  | 'all'
+  | 'ignored';
+
+export interface RepoSummary {
+  id: string;
+  full_name: string;
+  owner: string;
+  name: string;
+  github_url: string;
+  description: string;
+  artifact_type: string;
+  layer: string;
+  category: string;
+  country: string;
+  license: string;
+  latest_release_tag: string | null;
+  release_status: ReleaseStatus;
+  user_status: UserStatus;
+  rank: number;
+  rank_delta: number;
+  stars: number;
+  stars_1d: number;
+  stars_1d_pct: number;
+  stars_7d: number;
+  stars_7d_pct: number;
+  forks: number;
+  is_new_badge: boolean;
+  first_seen_at: string;
+  last_seen_at: string;
+  relevance_score: number;
+  tldr: string;
+  compatibility_tags: string[];
+  risk_flags: string[];
+  latest_analysis_mode: string | null;
+  latest_analysis_engine: string | null;
+  latest_analysis_at: string | null;
+}
+
+export interface RepoSnapshot {
+  id: string;
+  repo_id: string;
+  sync_run_id: string | null;
+  rank: number;
+  stars: number;
+  stars_1d: number;
+  stars_1d_pct: number;
+  stars_7d: number;
+  stars_7d_pct: number;
+  forks: number;
+  captured_at: string;
+}
+
+export interface RepoAnalysisStructured {
+  tldr: string;
+  quick_info: {
+    author_or_org: string;
+    stars: number;
+    stars_1d: number;
+    stars_7d: number;
+    forks: number;
+    license: string;
+    latest_release: string | null;
+    activity_level: string;
+    platforms: string[];
+  };
+  architecture_and_features: {
+    overview: string;
+    key_modules: Array<{ path: string; role: string }>;
+    core_mechanisms: string[];
+  };
+  setup_and_structure: {
+    directory_tree: string;
+    windows_antigravity_cmd: string | null;
+    linux_cli_cmd: string | null;
+    antigravity_prompt: string;
+  };
+  release_delta: {
+    version: string | null;
+    summary: string;
+    highlights: string[];
+  };
+  risks_and_trust: {
+    flags: string[];
+    details: string[];
+  };
+  workflow_fit: {
+    score: number;
+    recommendation: 'install' | 'watch' | 'skip';
+    targets: Array<{ target: string; fit: 'high' | 'medium' | 'low' | 'none'; note: string }>;
+    rationale: string;
+  };
+  compatibility_tags: string[];
+  usefulness_summary?: {
+    what_it_does: string;
+    why_useful: string;
+    practical_use_cases: string[];
+  };
+  ecosystem_relation?: {
+    duplicates_or_overlaps: Array<{ repo: string; reason: string }>;
+    combine_with: Array<{ target: string; how: string }>;
+    upgrade_opportunity: string;
+  };
+  raw_metadata_snapshot?: {
+    homepage?: string | null;
+    default_branch?: string;
+    open_issues?: number;
+    language?: string | null;
+    topics?: string[];
+    pushed_at?: string | null;
+    manifest_name?: string | null;
+    root_entries?: string[];
+  };
+  markdown_vi: string;
+}
+
+export interface RepoAnalysis {
+  id: string;
+  repo_id: string;
+  mode: 'full' | 'delta' | 'deep';
+  engine: string;
+  release_tag: string | null;
+  relevance_score: number;
+  tldr: string;
+  compatibility_tags: string[];
+  risk_flags: string[];
+  structured: RepoAnalysisStructured;
+  markdown_vi: string;
+  created_at: string;
+}
+
+export interface AnalysisJob {
+  id: string;
+  repo_id: string;
+  engine: string;
+  mode: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RepoDetailResponse {
+  repo: Omit<
+    RepoSummary,
+    | 'relevance_score'
+    | 'tldr'
+    | 'compatibility_tags'
+    | 'risk_flags'
+    | 'latest_analysis_mode'
+    | 'latest_analysis_engine'
+    | 'latest_analysis_at'
+  >;
+  analyses: RepoAnalysis[];
+  snapshots: RepoSnapshot[];
+  jobs: AnalysisJob[];
+}
+
+export interface ReposListResponse {
+  items: RepoSummary[];
+  counts: Record<TabKey, number>;
+  filter_options: {
+    artifact_types: string[];
+    layers: string[];
+    dates: string[];
+  };
+}
+
+export interface HealthServiceItem {
+  key: string;
+  name: string;
+  status: 'ok' | 'mock' | 'degraded' | 'offline';
+  detail: string;
+  latency_ms?: number;
+  meta?: Record<string, string | number | boolean>;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  bridge_mode: 'mock' | 'http';
+  auth_mode: string;
+  tz: string;
+  sync_cron: string;
+  schedule_times?: string[];
+  max_analyses_per_run?: number;
+  services: HealthServiceItem[];
+}
+
+export interface SyncRun {
+  id: string;
+  trigger: string;
+  status: string;
+  scanned_count: number;
+  new_count: number;
+  new_release_count: number;
+  unchanged_count: number;
+  error_count: number;
+  github_quota_remaining: number | null;
+  notes: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface DirectoryItem {
+  full_name: string;
+  owner: string;
+  name: string;
+  github_url: string;
+  rank: number;
+  stars: number;
+  stars_1d: number;
+  stars_1d_pct: number;
+  stars_7d: number;
+  stars_7d_pct: number;
+  forks: number;
+  description: string;
+  artifact_type: string;
+  layer: string;
+  category: string;
+  country: string;
+  created_date: string;
+  updated_date: string;
+  is_new_badge: boolean;
+  source: string;
+  fetched_at: string;
+  in_radar: boolean;
+  repo_id: string | null;
+  user_status: UserStatus | null;
+  fit_score: number | null;
+  latest_release_tag: string | null;
+  release_status: ReleaseStatus | null;
+  analysis_count: number;
+  has_new_release: boolean;
+}
+
+export interface DirectoryResponse {
+  items: DirectoryItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  source: 'live' | 'fixture' | string;
+  fetchedAt: string | null;
+  facets: {
+    artifactTypes: string[];
+    layers: string[];
+    categories: string[];
+    countries: string[];
+  };
+}
+
+export interface SecretStatus {
+  isSet: boolean;
+  masked: string | null;
+  source: 'db' | 'env' | 'none';
+}
+
+export interface PublicSettingsResponse {
+  values: {
+    GOODAILIST_MAX_PAGES: number;
+    GOODAILIST_INCLUDE_NEW_ONLY: boolean;
+    GOODAILIST_MIN_REPOS: number;
+    CHECK_TAGS_IF_NO_RELEASE: boolean;
+    SYNC_CRON: string;
+    TZ: string;
+    MAX_ANALYSES_PER_RUN: number;
+    ANALYZER_CHAIN: string[];
+    STRATA_BASE_URL: string;
+    STRATA_MODEL: string;
+    STRATA_MAX_CONCURRENCY: number;
+    STRATA_MAX_TOKENS: number;
+    STRATA_CONNECT_TIMEOUT_MS: number;
+    STRATA_READ_TIMEOUT_MS: number;
+    BRIDGE_MODE: 'mock' | 'http';
+    AGENT_BRIDGE_URL: string;
+    ENABLE_HERMES_NOTIFY: boolean;
+    VERCEL_PUBLISH_URL: string;
+    VERCEL_AUTO_PUBLISH: boolean;
+    AUTH_MODE: 'none' | 'passcode' | 'basic';
+    AUTH_USER: string;
+  };
+  secrets: {
+    GITHUB_TOKEN: SecretStatus;
+    AGENT_BRIDGE_TOKEN: SecretStatus;
+    WEBHOOK_URL: SecretStatus;
+    VERCEL_PUBLISH_TOKEN: SecretStatus;
+    AUTH_PASS: SecretStatus;
+  };
+  sources: Record<string, 'db' | 'env'>;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  target: string;
+  latencyMs: number;
+  message: string;
+  detail: string;
+}
+
+export interface DigestWatchlistItem {
+  repo_id: string;
+  full_name: string;
+  owner: string;
+  name: string;
+  github_url: string;
+  description: string;
+  artifact_type: string;
+  layer: string;
+  category: string;
+  rank: number;
+  stars: number;
+  stars_1d: number;
+  stars_7d: number;
+  forks: number;
+  release_status: string;
+  latest_release_tag: string | null;
+  user_status: UserStatus;
+  has_analysis: boolean;
+  fit_score: number | null;
+  tldr: string | null;
+  compatibility_tags: string[];
+  risk_flags: string[];
+  engine: string | null;
+  created_at: string | null;
+  preview_image_url: string;
+  is_hero_image: boolean;
+  owner_avatar_url: string;
+}
+
+export interface DigestFeaturedItem {
+  id: string;
+  repo_id: string;
+  full_name: string;
+  owner: string;
+  name: string;
+  github_url: string;
+  description: string;
+  artifact_type: string;
+  layer: string;
+  category: string;
+  rank: number;
+  stars: number;
+  stars_1d: number;
+  stars_7d: number;
+  forks: number;
+  release_status: string;
+  latest_release_tag: string | null;
+  user_status: UserStatus;
+  fit_score: number;
+  tldr: string;
+  compatibility_tags: string[];
+  risk_flags: string[];
+  engine: string;
+  created_at: string;
+  preview_image_url: string;
+  is_hero_image: boolean;
+  owner_avatar_url: string;
+}
+
+export interface DigestTop10Item {
+  full_name: string;
+  owner: string;
+  name: string;
+  github_url: string;
+  rank: number;
+  stars: number;
+  stars_1d: number;
+  stars_7d: number;
+  forks: number;
+  description: string;
+  artifact_type: string;
+  layer: string;
+  category: string;
+  country: string;
+  is_new_badge: boolean;
+  in_radar: boolean;
+  repo_id: string | null;
+  has_analysis: boolean;
+  fit_score: number | null;
+  tldr: string | null;
+  release_status: string | null;
+  latest_release_tag: string | null;
+  user_status: UserStatus | null;
+  compatibility_tags: string[];
+  risk_flags: string[];
+  engine: string | null;
+  created_at: string | null;
+  preview_image_url: string;
+  is_hero_image: boolean;
+  owner_avatar_url: string;
+}
+
+export interface DigestResponse {
+  watchlist_items: DigestWatchlistItem[];
+  top10_goodailist: DigestTop10Item[];
+  featured_analyzed: DigestFeaturedItem[];
+  schedule_times: string[];
+  stats: {
+    watchlist_count: number;
+    top10_analyzed_count: number;
+    fit_high_count: number;
+    last_sync_at: string | null;
+  };
+  facets: {
+    artifact_types: string[];
+    layers: string[];
+  };
+  generated_at: string;
+}

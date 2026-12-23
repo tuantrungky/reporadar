@@ -1,0 +1,529 @@
+import type Database from 'better-sqlite3';
+import cron from 'node-cron';
+import { z } from 'zod';
+import type { AppConfig, BridgeMode } from './config.js';
+
+export function parseCronExpressions(raw: string): string[] {
+  return raw
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function formatCronScheduleTimes(raw: string): string[] {
+  const exprs = parseCronExpressions(raw);
+  return exprs.map((expr) => {
+    const parts = expr.split(/\s+/);
+    if (parts.length >= 2 && /^\d+$/.test(parts[0]!) && /^\d+$/.test(parts[1]!)) {
+      const mm = parts[0]!.padStart(2, '0');
+      const hh = parts[1]!.padStart(2, '0');
+      return `${hh}:${mm}`;
+    }
+    return expr;
+  });
+}
+
+export interface SecretStatus {
+  isSet: boolean;
+  masked: string | null;
+  source: 'db' | 'env' | 'none';
+}
+
+export interface PublicSettingsResponse {
+  values: {
+    GOODAILIST_MAX_PAGES: number;
+    GOODAILIST_INCLUDE_NEW_ONLY: boolean;
+    GOODAILIST_MIN_REPOS: number;
+    CHECK_TAGS_IF_NO_RELEASE: boolean;
+    SYNC_CRON: string;
+    TZ: string;
+    MAX_ANALYSES_PER_RUN: number;
+    ANALYZER_CHAIN: string[];
+    STRATA_BASE_URL: string;
+    STRATA_MODEL: string;
+    STRATA_MAX_CONCURRENCY: number;
+    STRATA_MAX_TOKENS: number;
+    STRATA_CONNECT_TIMEOUT_MS: number;
+    STRATA_READ_TIMEOUT_MS: number;
+    BRIDGE_MODE: BridgeMode;
+    AGENT_BRIDGE_URL: string;
+    ENABLE_HERMES_NOTIFY: boolean;
+    VERCEL_PUBLISH_URL: string;
+    VERCEL_AUTO_PUBLISH: boolean;
+    AUTH_MODE: AppConfig['authMode'];
+    AUTH_USER: string;
+  };
+  secrets: {
+    GITHUB_TOKEN: SecretStatus;
+    AGENT_BRIDGE_TOKEN: SecretStatus;
+    WEBHOOK_URL: SecretStatus;
+    VERCEL_PUBLISH_TOKEN: SecretStatus;
+    AUTH_PASS: SecretStatus;
+  };
+  sources: Record<string, 'db' | 'env'>;
+}
+
+const SecretPatchSchema = z
+  .object({
+    value: z.string().optional(),
+    clear: z.boolean().optional(),
+  })
+  .optional();
+
+export const UpdateSettingsSchema = z.object({
+  GOODAILIST_MAX_PAGES: z.number().int().min(1).max(10).optional(),
+  GOODAILIST_INCLUDE_NEW_ONLY: z.boolean().optional(),
+  GOODAILIST_MIN_REPOS: z.number().int().min(1).max(500).optional(),
+  CHECK_TAGS_IF_NO_RELEASE: z.boolean().optional(),
+  SYNC_CRON: z
+    .string()
+    .min(5)
+    .max(300)
+    .refine(
+      (val) => {
+        const exprs = parseCronExpressions(val);
+        return exprs.length > 0 && exprs.every((e) => cron.validate(e));
+      },
+      {
+        message:
+          'Biểu thức SYNC_CRON không hợp lệ (hỗ trợ nhiều lịch cách nhau bằng dấu ; , mỗi lịch gồm 5 trường cron chuẩn).',
+      },
+    )
+    .optional(),
+  TZ: z.string().min(1).max(80).optional(),
+  MAX_ANALYSES_PER_RUN: z.number().int().min(1).max(30).optional(),
+  ANALYZER_CHAIN: z
+    .array(z.enum(['strata', 'opencode', 'agy', 'hermes', 'mock']))
+    .min(1)
+    .optional(),
+  STRATA_BASE_URL: z.string().url().optional(),
+  STRATA_MODEL: z.string().min(1).max(120).optional(),
+  STRATA_MAX_CONCURRENCY: z.number().int().min(1).max(8).optional(),
+  STRATA_MAX_TOKENS: z.number().int().min(1024).max(65536).optional(),
+  STRATA_CONNECT_TIMEOUT_MS: z.number().int().min(500).max(30000).optional(),
+  STRATA_READ_TIMEOUT_MS: z.number().int().min(5000).max(600000).optional(),
+  BRIDGE_MODE: z.enum(['mock', 'http']).optional(),
+  AGENT_BRIDGE_URL: z.string().url().optional(),
+  ENABLE_HERMES_NOTIFY: z.boolean().optional(),
+  VERCEL_PUBLISH_URL: z.union([z.string().url(), z.literal('')]).optional(),
+  VERCEL_AUTO_PUBLISH: z.boolean().optional(),
+  GITHUB_TOKEN: SecretPatchSchema,
+  AGENT_BRIDGE_TOKEN: SecretPatchSchema,
+  WEBHOOK_URL: SecretPatchSchema,
+  VERCEL_PUBLISH_TOKEN: SecretPatchSchema,
+});
+
+export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
+
+export const TestConnectionSchema = z.object({
+  target: z.enum(['goodailist', 'github', 'strata', 'bridge', 'webhook']),
+});
+
+export function maskSecretValue(raw: string | undefined | null): { isSet: boolean; masked: string | null } {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) {
+    return { isSet: false, masked: null };
+  }
+  if (trimmed.length <= 4) {
+    return { isSet: true, masked: '••••' };
+  }
+  return { isSet: true, masked: `••••${trimmed.slice(-4)}` };
+}
+
+interface SettingRow {
+  key: string;
+  value: string;
+  is_secret: number;
+}
+
+function readDbSettingsMap(db: Database.Database): Map<string, SettingRow> {
+  const rows = db.prepare('SELECT key, value, is_secret FROM app_settings').all() as SettingRow[];
+  return new Map(rows.map((r) => [r.key, r]));
+}
+
+function scrubSecretsFromText(text: string, config: AppConfig): string {
+  let out = text;
+  const secrets = [
+    config.githubToken,
+    config.agentBridgeToken,
+    config.webhookUrl,
+    config.authPass,
+    config.vercelPublishToken,
+  ];
+  for (const s of secrets) {
+    if (s && s.length >= 4) {
+      out = out.split(s).join('[REDACTED]');
+    }
+  }
+  return out;
+}
+
+export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppConfig {
+  const map = readDbSettingsMap(db);
+
+  const getStr = (key: string, fallback: string) => (map.has(key) ? map.get(key)!.value : fallback);
+  const getBool = (key: string, fallback: boolean) => {
+    if (!map.has(key)) return fallback;
+    const v = map.get(key)!.value.toLowerCase();
+    return v === 'true' || v === '1';
+  };
+  const getInt = (key: string, fallback: number) => {
+    if (!map.has(key)) return fallback;
+    const n = Number.parseInt(map.get(key)!.value, 10);
+    return Number.isFinite(n) ? n : fallback;
+  };
+
+  const chainRaw = map.get('ANALYZER_CHAIN')?.value;
+  let analyzerChain = base.analyzerChain;
+  if (chainRaw) {
+    try {
+      const parsed = JSON.parse(chainRaw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        analyzerChain = parsed.map((s) => String(s));
+      }
+    } catch {
+      analyzerChain = chainRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+  }
+
+  const bridgeVal = getStr('BRIDGE_MODE', base.bridgeMode);
+
+  return {
+    ...base,
+    goodailistMaxPages: getInt('GOODAILIST_MAX_PAGES', base.goodailistMaxPages),
+    goodailistIncludeNewOnly: getBool('GOODAILIST_INCLUDE_NEW_ONLY', base.goodailistIncludeNewOnly),
+    goodailistMinRepos: getInt('GOODAILIST_MIN_REPOS', base.goodailistMinRepos),
+    checkTagsIfNoRelease: getBool('CHECK_TAGS_IF_NO_RELEASE', base.checkTagsIfNoRelease),
+    syncCron: getStr('SYNC_CRON', base.syncCron),
+    tz: getStr('TZ', base.tz),
+    maxAnalysesPerRun: getInt('MAX_ANALYSES_PER_RUN', base.maxAnalysesPerRun),
+    analyzerChain,
+    strataBaseUrl: getStr('STRATA_BASE_URL', base.strataBaseUrl),
+    strataModel: getStr('STRATA_MODEL', base.strataModel),
+    strataMaxConcurrency: getInt('STRATA_MAX_CONCURRENCY', base.strataMaxConcurrency),
+    strataMaxTokens: getInt('STRATA_MAX_TOKENS', base.strataMaxTokens),
+    strataConnectTimeoutMs: getInt('STRATA_CONNECT_TIMEOUT_MS', base.strataConnectTimeoutMs),
+    strataReadTimeoutMs: getInt('STRATA_READ_TIMEOUT_MS', base.strataReadTimeoutMs),
+    bridgeMode: bridgeVal === 'http' ? 'http' : 'mock',
+    agentBridgeUrl: getStr('AGENT_BRIDGE_URL', base.agentBridgeUrl),
+    enableHermesNotify: getBool('ENABLE_HERMES_NOTIFY', base.enableHermesNotify),
+    githubToken: getStr('GITHUB_TOKEN', base.githubToken),
+    agentBridgeToken: getStr('AGENT_BRIDGE_TOKEN', base.agentBridgeToken),
+    webhookUrl: getStr('WEBHOOK_URL', base.webhookUrl),
+    vercelPublishUrl: getStr('VERCEL_PUBLISH_URL', base.vercelPublishUrl),
+    vercelPublishToken: getStr('VERCEL_PUBLISH_TOKEN', base.vercelPublishToken),
+    vercelAutoPublish: getBool('VERCEL_AUTO_PUBLISH', base.vercelAutoPublish),
+  };
+}
+
+export function getPublicSettings(db: Database.Database, base: AppConfig): PublicSettingsResponse {
+  const map = readDbSettingsMap(db);
+  const effective = getEffectiveConfig(db, base);
+
+  const src = (key: string): 'db' | 'env' => (map.has(key) ? 'db' : 'env');
+  const secretInfo = (key: string, val: string): SecretStatus => {
+    const m = maskSecretValue(val);
+    const source: SecretStatus['source'] = !m.isSet ? 'none' : map.has(key) ? 'db' : 'env';
+    return { ...m, source };
+  };
+
+  return {
+    values: {
+      GOODAILIST_MAX_PAGES: effective.goodailistMaxPages,
+      GOODAILIST_INCLUDE_NEW_ONLY: effective.goodailistIncludeNewOnly,
+      GOODAILIST_MIN_REPOS: effective.goodailistMinRepos,
+      CHECK_TAGS_IF_NO_RELEASE: effective.checkTagsIfNoRelease,
+      SYNC_CRON: effective.syncCron,
+      TZ: effective.tz,
+      MAX_ANALYSES_PER_RUN: effective.maxAnalysesPerRun,
+      ANALYZER_CHAIN: effective.analyzerChain,
+      STRATA_BASE_URL: effective.strataBaseUrl,
+      STRATA_MODEL: effective.strataModel,
+      STRATA_MAX_CONCURRENCY: effective.strataMaxConcurrency,
+      STRATA_MAX_TOKENS: effective.strataMaxTokens,
+      STRATA_CONNECT_TIMEOUT_MS: effective.strataConnectTimeoutMs,
+      STRATA_READ_TIMEOUT_MS: effective.strataReadTimeoutMs,
+      BRIDGE_MODE: effective.bridgeMode,
+      AGENT_BRIDGE_URL: effective.agentBridgeUrl,
+      ENABLE_HERMES_NOTIFY: effective.enableHermesNotify,
+      VERCEL_PUBLISH_URL: effective.vercelPublishUrl,
+      VERCEL_AUTO_PUBLISH: effective.vercelAutoPublish,
+      AUTH_MODE: effective.authMode,
+      AUTH_USER: effective.authUser,
+    },
+    secrets: {
+      GITHUB_TOKEN: secretInfo('GITHUB_TOKEN', effective.githubToken),
+      AGENT_BRIDGE_TOKEN: secretInfo('AGENT_BRIDGE_TOKEN', effective.agentBridgeToken),
+      WEBHOOK_URL: secretInfo('WEBHOOK_URL', effective.webhookUrl),
+      VERCEL_PUBLISH_TOKEN: secretInfo('VERCEL_PUBLISH_TOKEN', effective.vercelPublishToken),
+      AUTH_PASS: secretInfo('AUTH_PASS', effective.authPass),
+    },
+    sources: {
+      GOODAILIST_MAX_PAGES: src('GOODAILIST_MAX_PAGES'),
+      GOODAILIST_INCLUDE_NEW_ONLY: src('GOODAILIST_INCLUDE_NEW_ONLY'),
+      GOODAILIST_MIN_REPOS: src('GOODAILIST_MIN_REPOS'),
+      CHECK_TAGS_IF_NO_RELEASE: src('CHECK_TAGS_IF_NO_RELEASE'),
+      SYNC_CRON: src('SYNC_CRON'),
+      TZ: src('TZ'),
+      MAX_ANALYSES_PER_RUN: src('MAX_ANALYSES_PER_RUN'),
+      ANALYZER_CHAIN: src('ANALYZER_CHAIN'),
+      STRATA_BASE_URL: src('STRATA_BASE_URL'),
+      STRATA_MODEL: src('STRATA_MODEL'),
+      STRATA_MAX_CONCURRENCY: src('STRATA_MAX_CONCURRENCY'),
+      STRATA_MAX_TOKENS: src('STRATA_MAX_TOKENS'),
+      STRATA_CONNECT_TIMEOUT_MS: src('STRATA_CONNECT_TIMEOUT_MS'),
+      STRATA_READ_TIMEOUT_MS: src('STRATA_READ_TIMEOUT_MS'),
+      BRIDGE_MODE: src('BRIDGE_MODE'),
+      AGENT_BRIDGE_URL: src('AGENT_BRIDGE_URL'),
+      ENABLE_HERMES_NOTIFY: src('ENABLE_HERMES_NOTIFY'),
+      VERCEL_PUBLISH_URL: src('VERCEL_PUBLISH_URL'),
+      VERCEL_AUTO_PUBLISH: src('VERCEL_AUTO_PUBLISH'),
+    },
+  };
+}
+
+export function updateSettings(
+  db: Database.Database,
+  base: AppConfig,
+  input: UpdateSettingsInput,
+): PublicSettingsResponse {
+  const now = new Date().toISOString();
+  const upsert = db.prepare(`
+    INSERT INTO app_settings (key, value, is_secret, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      value = excluded.value,
+      is_secret = excluded.is_secret,
+      updated_at = excluded.updated_at
+  `);
+
+  const tx = db.transaction(() => {
+    const plainEntries: Array<[string, unknown]> = [
+      ['GOODAILIST_MAX_PAGES', input.GOODAILIST_MAX_PAGES],
+      ['GOODAILIST_INCLUDE_NEW_ONLY', input.GOODAILIST_INCLUDE_NEW_ONLY],
+      ['GOODAILIST_MIN_REPOS', input.GOODAILIST_MIN_REPOS],
+      ['CHECK_TAGS_IF_NO_RELEASE', input.CHECK_TAGS_IF_NO_RELEASE],
+      ['SYNC_CRON', input.SYNC_CRON?.trim()],
+      ['TZ', input.TZ?.trim()],
+      ['MAX_ANALYSES_PER_RUN', input.MAX_ANALYSES_PER_RUN],
+      ['STRATA_BASE_URL', input.STRATA_BASE_URL?.trim()],
+      ['STRATA_MODEL', input.STRATA_MODEL?.trim()],
+      ['STRATA_MAX_CONCURRENCY', input.STRATA_MAX_CONCURRENCY],
+      ['STRATA_MAX_TOKENS', input.STRATA_MAX_TOKENS],
+      ['STRATA_CONNECT_TIMEOUT_MS', input.STRATA_CONNECT_TIMEOUT_MS],
+      ['STRATA_READ_TIMEOUT_MS', input.STRATA_READ_TIMEOUT_MS],
+      ['BRIDGE_MODE', input.BRIDGE_MODE],
+      ['AGENT_BRIDGE_URL', input.AGENT_BRIDGE_URL?.trim()],
+      ['ENABLE_HERMES_NOTIFY', input.ENABLE_HERMES_NOTIFY],
+      ['VERCEL_PUBLISH_URL', input.VERCEL_PUBLISH_URL?.trim()],
+      ['VERCEL_AUTO_PUBLISH', input.VERCEL_AUTO_PUBLISH],
+    ];
+
+    for (const [k, v] of plainEntries) {
+      if (v !== undefined) {
+        upsert.run(k, String(v), 0, now);
+      }
+    }
+
+    if (input.ANALYZER_CHAIN !== undefined) {
+      upsert.run('ANALYZER_CHAIN', JSON.stringify(input.ANALYZER_CHAIN), 0, now);
+    }
+
+    const secretEntries: Array<[string, UpdateSettingsInput['GITHUB_TOKEN']]> = [
+      ['GITHUB_TOKEN', input.GITHUB_TOKEN],
+      ['AGENT_BRIDGE_TOKEN', input.AGENT_BRIDGE_TOKEN],
+      ['WEBHOOK_URL', input.WEBHOOK_URL],
+      ['VERCEL_PUBLISH_TOKEN', input.VERCEL_PUBLISH_TOKEN],
+    ];
+
+    for (const [k, patch] of secretEntries) {
+      if (!patch) continue;
+      if (patch.clear) {
+        upsert.run(k, '', 1, now);
+      } else if (patch.value !== undefined && patch.value.trim().length > 0) {
+        upsert.run(k, patch.value.trim(), 1, now);
+      }
+    }
+  });
+
+  tx();
+  return getPublicSettings(db, base);
+}
+
+export async function testSettingConnection(
+  db: Database.Database,
+  base: AppConfig,
+  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook',
+  fetchImpl: typeof fetch = fetch,
+): Promise<{
+  ok: boolean;
+  target: string;
+  latencyMs: number;
+  message: string;
+  detail: string;
+}> {
+  const effective = getEffectiveConfig(db, base);
+  const start = Date.now();
+
+  try {
+    if (target === 'goodailist') {
+      const res = await fetchImpl(
+        'https://goodailist.com/api/repos?taxonomy=display&page=1&limit=5',
+        {
+          headers: { Accept: 'application/json', 'User-Agent': 'GoodAIList-Daily-Radar/1.0' },
+          signal: AbortSignal.timeout(4500),
+        },
+      );
+      const latencyMs = Date.now() - start;
+      if (!res.ok) {
+        return {
+          ok: false,
+          target,
+          latencyMs,
+          message: `HTTP ${res.status}`,
+          detail: 'Không tải được GoodAIList JSON API.',
+        };
+      }
+      const json = (await res.json()) as { total?: number };
+      return {
+        ok: true,
+        target,
+        latencyMs,
+        message: 'Kết nối thành công',
+        detail: `Tổng ${Number(json.total ?? 0).toLocaleString('en-US')} repo trên GoodAIList`,
+      };
+    }
+
+    if (target === 'github') {
+      const headers: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'GoodAIList-Daily-Radar/1.0',
+      };
+      if (effective.githubToken) {
+        headers.Authorization = `Bearer ${effective.githubToken}`;
+      }
+      const res = await fetchImpl('https://api.github.com/rate_limit', {
+        headers,
+        signal: AbortSignal.timeout(4500),
+      });
+      const latencyMs = Date.now() - start;
+      if (!res.ok) {
+        return {
+          ok: false,
+          target,
+          latencyMs,
+          message: `HTTP ${res.status}`,
+          detail: res.status === 401 ? 'Token GitHub không hợp lệ hoặc đã hết hạn.' : 'Lỗi truy vấn GitHub API.',
+        };
+      }
+      const rem = res.headers.get('x-ratelimit-remaining') ?? '?';
+      const lim = res.headers.get('x-ratelimit-limit') ?? '?';
+      return {
+        ok: true,
+        target,
+        latencyMs,
+        message: 'Kết nối thành công',
+        detail: `Quota còn ${rem} / ${lim} (${effective.githubToken ? 'PAT' : 'Anonymous'})`,
+      };
+    }
+
+    if (target === 'strata') {
+      const baseUrl = effective.strataBaseUrl.replace(/\/$/, '');
+      const res = await fetchImpl(`${baseUrl}/models`, {
+        signal: AbortSignal.timeout(effective.strataConnectTimeoutMs),
+      });
+      const latencyMs = Date.now() - start;
+      if (!res.ok) {
+        return {
+          ok: false,
+          target,
+          latencyMs,
+          message: `HTTP ${res.status}`,
+          detail: `Strata phản hồi lỗi tại ${baseUrl}`,
+        };
+      }
+      const json = (await res.json()) as { data?: Array<{ id?: string }> };
+      const models = (json.data ?? []).map((m) => m.id).filter(Boolean);
+      const hasModel = models.includes(effective.strataModel);
+      return {
+        ok: true,
+        target,
+        latencyMs,
+        message: hasModel ? 'Sẵn sàng' : 'Kết nối OK (chưa thấy model)',
+        detail: models.length > 0 ? `Models: ${models.join(', ')}` : baseUrl,
+      };
+    }
+
+    if (target === 'bridge') {
+      if (effective.bridgeMode === 'mock') {
+        return {
+          ok: true,
+          target,
+          latencyMs: 1,
+          message: 'Đang dùng chế độ mock',
+          detail: 'Chuyển sang http khi triển khai trên Linux server.',
+        };
+      }
+      const headers: Record<string, string> = {};
+      if (effective.agentBridgeToken) {
+        headers.Authorization = `Bearer ${effective.agentBridgeToken}`;
+      }
+      const res = await fetchImpl(`${effective.agentBridgeUrl.replace(/\/$/, '')}/health`, {
+        headers,
+        signal: AbortSignal.timeout(4500),
+      });
+      const latencyMs = Date.now() - start;
+      return {
+        ok: res.ok,
+        target,
+        latencyMs,
+        message: res.ok ? 'Agent Bridge sẵn sàng' : `HTTP ${res.status}`,
+        detail: effective.agentBridgeUrl,
+      };
+    }
+
+    if (target === 'webhook') {
+      if (!effective.webhookUrl) {
+        return {
+          ok: false,
+          target,
+          latencyMs: 0,
+          message: 'Chưa cấu hình WEBHOOK_URL',
+          detail: 'Nhập URL webhook và lưu hoặc test sau khi cấu hình.',
+        };
+      }
+      const res = await fetchImpl(effective.webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(4500),
+        body: JSON.stringify({
+          source: 'goodailist-daily-radar',
+          event: 'test_ping',
+          message: 'Kiểm tra kết nối webhook từ GoodAIList Daily Radar.',
+        }),
+      });
+      const latencyMs = Date.now() - start;
+      return {
+        ok: res.ok,
+        target,
+        latencyMs,
+        message: res.ok ? 'Gửi thử thành công' : `HTTP ${res.status}`,
+        detail: res.ok ? 'Webhook đã nhận payload ping.' : 'Webhook endpoint từ chối yêu cầu.',
+      };
+    }
+
+    return { ok: false, target, latencyMs: 0, message: 'Unknown target', detail: '' };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Connection failed';
+    return {
+      ok: false,
+      target,
+      latencyMs: Date.now() - start,
+      message: 'Không kết nối được',
+      detail: scrubSecretsFromText(rawMsg, effective),
+    };
+  }
+}

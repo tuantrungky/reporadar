@@ -1,0 +1,269 @@
+import { Loader2, RefreshCw, RotateCw } from 'lucide-react';
+import type { HealthResponse, SyncRun } from '../types';
+import { formatDateTime } from '../utils/format';
+
+interface SystemLogsProps {
+  health: HealthResponse | null;
+  syncRuns: SyncRun[];
+  syncing: boolean;
+  onTriggerSync: () => void;
+  onRefreshHealth: () => void;
+}
+
+const CORE_SERVICES: Array<{ key: string; label: string }> = [
+  { key: 'goodailist', label: 'GoodAIList' },
+  { key: 'github', label: 'GitHub API' },
+  { key: 'strata', label: 'Strata (8889)' },
+  { key: 'agent_bridge', label: 'Agent Bridge (8991)' },
+];
+
+const ENGINE_SERVICES: Array<{ key: string; label: string }> = [
+  { key: 'hermes', label: 'hermes' },
+  { key: 'agy', label: 'agy' },
+  { key: 'opencode', label: 'opencode' },
+];
+
+const STATUS_META: Record<
+  'ok' | 'mock' | 'degraded' | 'offline',
+  { label: string; color: string; pill: string }
+> = {
+  ok: {
+    label: 'Hoạt động',
+    color: 'var(--sem-positive)',
+    pill: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
+  },
+  mock: {
+    label: 'Chế độ mock',
+    color: 'var(--sem-warning)',
+    pill: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]',
+  },
+  degraded: {
+    label: 'Suy giảm',
+    color: 'var(--sem-warning)',
+    pill: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]',
+  },
+  offline: {
+    label: 'Ngoại tuyến',
+    color: 'var(--sem-danger)',
+    pill: 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]',
+  },
+};
+
+const RUN_STATUS_META: Record<string, string> = {
+  ok: 'bg-[var(--sem-positive-bg)] text-[var(--sem-positive)] border-[var(--sem-positive-border)]',
+  partial:
+    'bg-[var(--sem-warning-bg)] text-[var(--sem-warning)] border-[var(--sem-warning-border)]',
+  failed: 'bg-[var(--sem-danger-bg)] text-[var(--sem-danger)] border-[var(--sem-danger-border)]',
+  running: 'bg-[var(--accent-subtle)] text-[var(--accent-text)] border-[var(--accent-border)]',
+};
+
+function ServiceCard({
+  label,
+  status,
+  detail,
+  latencyMs,
+}: {
+  label: string;
+  status: 'ok' | 'mock' | 'degraded' | 'offline';
+  detail: string;
+  latencyMs?: number;
+}) {
+  const meta = STATUS_META[status] ?? STATUS_META.offline;
+
+  return (
+    <div className="flex flex-col justify-between rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3">
+      <div>
+        <div className="flex items-center gap-2">
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: meta.color }}
+            aria-hidden="true"
+          />
+          <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-[var(--text-primary)]">
+            {label}
+          </span>
+          {typeof latencyMs === 'number' ? (
+            <span className="num-tabular shrink-0 text-[12px] text-[var(--text-muted)]">
+              {latencyMs} ms
+            </span>
+          ) : null}
+        </div>
+
+        <div className="mt-2">
+          <span className={`inline-block rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${meta.pill}`}>
+            {meta.label}
+          </span>
+        </div>
+      </div>
+
+      <p className="mt-2 text-[12px] leading-[1.45] text-[var(--text-muted)]">
+        {detail || 'Chưa có thông tin'}
+      </p>
+    </div>
+  );
+}
+
+export function SystemLogs({
+  health,
+  syncRuns,
+  syncing,
+  onTriggerSync,
+  onRefreshHealth,
+}: SystemLogsProps) {
+  const services = health?.services ?? [];
+
+  const findService = (key: string, label: string) =>
+    services.find((s) => s.key === key) ??
+    services.find((s) => s.name.toLowerCase() === label.toLowerCase());
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5 px-4 py-5">
+      <header className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">Hệ thống &amp; Logs</h2>
+            <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+              Trạng thái dịch vụ cầu nối và lịch sử các đợt đồng bộ dữ liệu.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onTriggerSync}
+              disabled={syncing}
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+            >
+              {syncing ? (
+                <Loader2 size={15} strokeWidth={1.5} className="animate-spin" />
+              ) : (
+                <RefreshCw size={15} strokeWidth={1.5} />
+              )}
+              <span>{syncing ? 'Đang sync…' : 'Sync ngay'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onRefreshHealth}
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <RotateCw size={15} strokeWidth={1.5} />
+              <span>Làm mới</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2 text-[12px]">
+          <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 py-1 text-[var(--text-secondary)]">
+            Lịch cron: <span className="num-tabular text-[var(--text-primary)]">{health?.sync_cron ?? '—'}</span>
+          </span>
+          <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 py-1 text-[var(--text-secondary)]">
+            Múi giờ: <span className="num-tabular text-[var(--text-primary)]">{health?.tz ?? '—'}</span>
+          </span>
+          <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 py-1 text-[var(--text-secondary)]">
+            Bridge mode: <span className="num-tabular text-[var(--text-primary)]">{health?.bridge_mode ?? '—'}</span>
+          </span>
+        </div>
+      </header>
+
+      <section className="space-y-3">
+        <h3 className="text-[14px] font-medium text-[var(--text-primary)]">Dịch vụ hạ tầng &amp; AI</h3>
+        {!health ? (
+          <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 text-[13px] text-[var(--text-muted)]">
+            Chưa có dữ liệu health. Bấm “Làm mới” để kiểm tra kết nối.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {CORE_SERVICES.map((entry) => {
+                const svc = findService(entry.key, entry.label);
+                return (
+                  <ServiceCard
+                    key={entry.key}
+                    label={entry.label}
+                    status={svc?.status ?? 'offline'}
+                    detail={svc?.detail ?? 'Chưa có thông tin'}
+                    latencyMs={svc?.latency_ms}
+                  />
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {ENGINE_SERVICES.map((entry) => {
+                const svc = findService(entry.key, entry.label);
+                return (
+                  <ServiceCard
+                    key={entry.key}
+                    label={entry.label}
+                    status={svc?.status ?? 'offline'}
+                    detail={svc?.detail ?? 'Chưa có thông tin'}
+                    latencyMs={svc?.latency_ms}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section>
+        <h3 className="text-[14px] font-medium text-[var(--text-primary)]">Lịch sử sync</h3>
+        <div className="mt-2 overflow-x-auto rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
+          {syncRuns.length === 0 ? (
+            <div className="p-4 text-[13px] text-[var(--text-muted)]">
+              Chưa có lần sync nào được ghi nhận.
+            </div>
+          ) : (
+            <table className="w-full min-w-[820px] border-collapse text-left text-[12px]">
+              <thead>
+                <tr className="border-b border-[var(--border-hairline)] text-[var(--text-secondary)]">
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Thời gian</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Nguồn</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Trạng thái</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Quét</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Mới</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Release</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Giữ nguyên</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Lỗi</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Quota GitHub</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody>
+                {syncRuns.map((run) => (
+                  <tr
+                    key={run.id}
+                    className="border-t border-[var(--border-hairline)] align-top text-[var(--text-secondary)]"
+                  >
+                    <td className="num-tabular whitespace-nowrap px-3 py-2.5 text-[var(--text-primary)]">
+                      {formatDateTime(run.started_at)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5">{run.trigger}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5">
+                      <span
+                        className={`inline-block rounded-[4px] border px-2 py-0.5 ${
+                          RUN_STATUS_META[run.status] ?? RUN_STATUS_META.partial
+                        }`}
+                      >
+                        {run.status}
+                      </span>
+                    </td>
+                    <td className="num-tabular px-3 py-2.5 text-right">{run.scanned_count}</td>
+                    <td className="num-tabular px-3 py-2.5 text-right">{run.new_count}</td>
+                    <td className="num-tabular px-3 py-2.5 text-right">{run.new_release_count}</td>
+                    <td className="num-tabular px-3 py-2.5 text-right">{run.unchanged_count}</td>
+                    <td className="num-tabular px-3 py-2.5 text-right">{run.error_count}</td>
+                    <td className="num-tabular px-3 py-2.5 text-right">
+                      {run.github_quota_remaining ?? '—'}
+                    </td>
+                    <td className="max-w-[280px] px-3 py-2.5 text-[var(--text-muted)]">
+                      {run.notes || '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

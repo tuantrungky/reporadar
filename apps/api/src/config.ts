@@ -1,0 +1,102 @@
+import 'dotenv/config';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '../../..');
+
+export type AuthMode = 'none' | 'passcode' | 'basic';
+export type BridgeMode = 'mock' | 'http';
+
+export interface AppConfig {
+  webBindIp: string;
+  webPort: number;
+  authMode: AuthMode;
+  authUser: string;
+  authPass: string;
+  tz: string;
+  syncCron: string;
+  maxAnalysesPerRun: number;
+  databasePath: string;
+  githubToken: string;
+  goodailistMaxPages: number;
+  goodailistIncludeNewOnly: boolean;
+  goodailistMinRepos: number;
+  checkTagsIfNoRelease: boolean;
+  analyzerChain: string[];
+  strataBaseUrl: string;
+  strataModel: string;
+  strataMaxConcurrency: number;
+  strataMaxTokens: number;
+  strataConnectTimeoutMs: number;
+  strataReadTimeoutMs: number;
+  bridgeMode: BridgeMode;
+  agentBridgeUrl: string;
+  agentBridgeToken: string;
+  enableHermesNotify: boolean;
+  webhookUrl: string;
+  vercelPublishUrl: string;
+  vercelPublishToken: string;
+  vercelAutoPublish: boolean;
+}
+
+function parseAuthMode(val: string | undefined): AuthMode {
+  if (val === 'basic' || val === 'passcode') return val;
+  return 'none';
+}
+
+function parseBridgeMode(val: string | undefined): BridgeMode {
+  return val === 'http' ? 'http' : 'mock';
+}
+
+function parseBool(val: string | undefined, fallback: boolean): boolean {
+  if (val === undefined || val === '') return fallback;
+  return val.toLowerCase() === 'true' || val === '1';
+}
+
+function parseIntSafe(val: string | undefined, fallback: number): number {
+  const n = Number.parseInt(val ?? '', 10);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function loadConfig(): AppConfig {
+  const rawDbPath = process.env.DATABASE_PATH || './data/radar.db';
+  const databasePath = path.isAbsolute(rawDbPath)
+    ? rawDbPath
+    : path.resolve(repoRoot, rawDbPath);
+
+  return {
+    webBindIp: process.env.WEB_BIND_IP || '0.0.0.0',
+    webPort: parseIntSafe(process.env.WEB_PORT, 8088),
+    authMode: parseAuthMode(process.env.AUTH_MODE),
+    authUser: process.env.AUTH_USER || 'admin',
+    authPass: process.env.AUTH_PASS || '',
+    tz: process.env.TZ || 'Asia/Ho_Chi_Minh',
+    syncCron: process.env.SYNC_CRON || '30 5 * * *; 1 12 * * *; 1 15 * * *',
+    maxAnalysesPerRun: parseIntSafe(process.env.MAX_ANALYSES_PER_RUN, 10),
+    databasePath,
+    githubToken: process.env.GITHUB_TOKEN || '',
+    goodailistMaxPages: parseIntSafe(process.env.GOODAILIST_MAX_PAGES, 2),
+    goodailistIncludeNewOnly: parseBool(process.env.GOODAILIST_INCLUDE_NEW_ONLY, true),
+    goodailistMinRepos: parseIntSafe(process.env.GOODAILIST_MIN_REPOS, 10),
+    checkTagsIfNoRelease: parseBool(process.env.CHECK_TAGS_IF_NO_RELEASE, false),
+    analyzerChain: (process.env.ANALYZER_CHAIN || 'strata,opencode,agy')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    strataBaseUrl: process.env.STRATA_BASE_URL || 'http://127.0.0.1:8889/v1',
+    strataModel: process.env.STRATA_MODEL || 'local-llm-model',
+    strataMaxConcurrency: parseIntSafe(process.env.STRATA_MAX_CONCURRENCY, 1),
+    strataMaxTokens: parseIntSafe(process.env.STRATA_MAX_TOKENS, 16384),
+    strataConnectTimeoutMs: parseIntSafe(process.env.STRATA_CONNECT_TIMEOUT_MS, 3000),
+    strataReadTimeoutMs: parseIntSafe(process.env.STRATA_READ_TIMEOUT_MS, 240000),
+    bridgeMode: parseBridgeMode(process.env.BRIDGE_MODE),
+    agentBridgeUrl: process.env.AGENT_BRIDGE_URL || 'http://127.0.0.1:8991',
+    agentBridgeToken: process.env.AGENT_BRIDGE_TOKEN || '',
+    enableHermesNotify: parseBool(process.env.ENABLE_HERMES_NOTIFY, false),
+    webhookUrl: process.env.WEBHOOK_URL || '',
+    vercelPublishUrl: process.env.VERCEL_PUBLISH_URL || '',
+    vercelPublishToken: process.env.VERCEL_PUBLISH_TOKEN || '',
+    vercelAutoPublish: parseBool(process.env.VERCEL_AUTO_PUBLISH, false),
+  };
+}

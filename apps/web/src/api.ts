@@ -1,0 +1,196 @@
+import type {
+  AnalysisJob,
+  DigestResponse,
+  DirectoryResponse,
+  HealthResponse,
+  PublicSettingsResponse,
+  RepoDetailResponse,
+  ReposListResponse,
+  SyncRun,
+  TabKey,
+  TestConnectionResult,
+  UserStatus,
+} from './types';
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export function fetchRepos(params: {
+  tab: TabKey;
+  artifactType: string;
+  layer: string;
+  q: string;
+  date: string;
+}): Promise<ReposListResponse> {
+  const qs = new URLSearchParams();
+  qs.set('tab', params.tab);
+  if (params.artifactType) qs.set('artifact_type', params.artifactType);
+  if (params.layer) qs.set('layer', params.layer);
+  if (params.q) qs.set('q', params.q);
+  if (params.date) qs.set('date', params.date);
+  return requestJson<ReposListResponse>(`/api/repos?${qs.toString()}`);
+}
+
+export function fetchRepoDetail(id: string): Promise<RepoDetailResponse> {
+  return requestJson<RepoDetailResponse>(`/api/repos/${encodeURIComponent(id)}`);
+}
+
+export function updateRepoStatus(
+  id: string,
+  status: UserStatus,
+): Promise<{ id: string; user_status: UserStatus }> {
+  return requestJson(`/api/repos/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  });
+}
+
+export function triggerRepoAnalyze(
+  id: string,
+  payload: { engine?: string; mode?: 'full' | 'delta' | 'deep' } = {},
+): Promise<{ job: AnalysisJob }> {
+  return requestJson(`/api/repos/${encodeURIComponent(id)}/analyze`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchJob(jobId: string): Promise<{ job: AnalysisJob }> {
+  return requestJson(`/api/jobs?id=${encodeURIComponent(jobId)}`);
+}
+
+export function fetchHealth(): Promise<HealthResponse> {
+  return requestJson('/api/health');
+}
+
+export function fetchSyncRuns(): Promise<{ items: SyncRun[] }> {
+  return requestJson('/api/sync-runs');
+}
+
+export function triggerManualSync(): Promise<{ sync_run: SyncRun }> {
+  return requestJson('/api/sync', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function fetchDirectory(params: {
+  page: number;
+  limit: number;
+  search: string;
+  artifact_type: string;
+  layer: string;
+  category: string;
+  country: string;
+  is_new: boolean;
+  sort_by: string;
+  sort_order: 'asc' | 'desc';
+  radar_state: 'all' | 'tracked' | 'untracked' | 'analyzed';
+}): Promise<DirectoryResponse> {
+  const qs = new URLSearchParams();
+  qs.set('page', String(params.page));
+  qs.set('limit', String(params.limit));
+  if (params.search) qs.set('search', params.search);
+  if (params.artifact_type) qs.set('artifact_type', params.artifact_type);
+  if (params.layer) qs.set('layer', params.layer);
+  if (params.category) qs.set('category', params.category);
+  if (params.country) qs.set('country', params.country);
+  if (params.is_new) qs.set('is_new', 'true');
+  qs.set('sort_by', params.sort_by);
+  qs.set('sort_order', params.sort_order);
+  qs.set('radar_state', params.radar_state);
+  return requestJson<DirectoryResponse>(`/api/directory?${qs.toString()}`);
+}
+
+export function refreshDirectory(): Promise<{
+  ok: boolean;
+  count: number;
+  source: string;
+  fetchedAt: string;
+  error?: string;
+}> {
+  return requestJson('/api/directory/refresh', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function trackDirectoryRepo(payload: {
+  full_name: string;
+  analyze?: boolean;
+  user_status?: 'unread' | 'watchlist';
+}): Promise<{ repo_id: string; job_id: string | null; already_existed: boolean }> {
+  return requestJson('/api/directory/track', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchSettings(): Promise<PublicSettingsResponse> {
+  return requestJson<PublicSettingsResponse>('/api/settings');
+}
+
+export function saveSettings(
+  payload: Record<string, unknown>,
+): Promise<PublicSettingsResponse> {
+  return requestJson<PublicSettingsResponse>('/api/settings', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function testSettingsConnection(
+  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook',
+): Promise<TestConnectionResult> {
+  return requestJson<TestConnectionResult>('/api/settings/test', {
+    method: 'POST',
+    body: JSON.stringify({ target }),
+  });
+}
+
+export function fetchDigest(): Promise<DigestResponse> {
+  return requestJson<DigestResponse>('/api/digest');
+}
+
+export function refreshDigestImages(): Promise<{
+  ok: boolean;
+  processed: number;
+  heroesFound: number;
+}> {
+  return requestJson('/api/digest/refresh-images', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function publishDigestToVercel(): Promise<{
+  ok: boolean;
+  edition_date?: string;
+  archive_url?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/digest/publish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  return res.json() as Promise<{
+    ok: boolean;
+    edition_date?: string;
+    archive_url?: string;
+    error?: string;
+  }>;
+}

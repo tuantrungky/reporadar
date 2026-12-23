@@ -1,0 +1,572 @@
+import { Hono } from 'hono';
+import type Database from 'better-sqlite3';
+import { z } from 'zod';
+import {
+  RepoFullNameSchema,
+  TriggerAnalyzeSchema,
+  TriggerSyncSchema,
+  UpdateUserStatusSchema,
+} from '../../../worker/schemas.js';
+import { checkBridgeHealth } from '../../../worker/analyzers/bridge.js';
+import { StrataAnalyzer } from '../../../worker/analyzers/strata.js';
+import { runLiveAnalysisJob } from '../../../worker/pipeline/sync.js';
+import {
+  buildPublicDigestSnapshot,
+  publishSnapshotToVercel,
+  renderDigestAsMarkdown,
+} from '../../../worker/publish/exporter.js';
+import type { AppConfig } from './config.js';
+import {
+  ensureDirectoryCachePopulated,
+  queryDirectory,
+  refreshDirectoryFromLive,
+  shouldUseLiveAnalysis,
+  trackDirectoryRepo,
+} from './directory.js';
+import { getDigestPayload } from './digest.js';
+import { refreshDigestImages } from './digest-images.js';
+import { enqueueMockAnalysisJob, getHealthSnapshot } from './mock-bridge.js';
+import {
+  executeSyncRun,
+  startSyncScheduler,
+  toSyncPipelineConfig,
+} from './scheduler.js';
+import {
+  formatCronScheduleTimes,
+  getEffectiveConfig,
+  getPublicSettings,
+  TestConnectionSchema,
+  testSettingConnection,
+  updateSettings,
+  UpdateSettingsSchema,
+} from './settings.js';
+
+interface RepoWithAnalysisRow {
+  id: string;
+  full_name: string;
+  owner: string;
+  name: string;
+  github_url: string;
+  description: string;
+  artifact_type: string;
+  layer: string;
+  category: string;
+  country: string;
+  license: string;
+  latest_release_tag: string | null;
+  release_status: string;
+  user_status: string;
+  rank: number;
+  rank_delta: number;
+  stars: number;
+  stars_1d: number;
+  stars_1d_pct: number;
+  stars_7d: number;
+  stars_7d_pct: number;
+  forks: number;
+  is_new_badge: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  relevance_score: number | null;
+  tldr: string | null;
+  compatibility_tags_json: string | null;
+  risk_flags_json: string | null;
+  latest_analysis_mode: string | null;
+  latest_analysis_engine: string | null;
+  latest_analysis_at: string | null;
+}
+
+function safeJsonArray(raw: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function createApiRouter(db: Database.Database, config: AppConfig): Hono {
+  const api = new Hono();
+
+  api.get('/health', async (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const snap = getHealthSnapshot(effective);
+
+    // Strata runs live independently of BRIDGE_MODE=mock
+    const strata = new StrataAnalyzer({
+      baseUrl: effective.strataBaseUrl,
+      model: effective.strataModel,
+      connectTimeoutMs: effective.strataConnectTimeoutMs,
+    });
+    const strataHealth = await strata.checkHealth();
+    const strataSvc = snap.services.find((s) => s.key === 'strata');
+    if (strataSvc) {
+      strataSvc.status = strataHealth.reachable ? 'ok' : 'offline';
+      strataSvc.detail = strataHealth.detail;
+      strataSvc.latency_ms = strataHealth.latencyMs;
+    }
+
+    if (effective.bridgeMode === 'http') {
+      const lastRun = db
+        .prepare(
+          'SELECT github_quota_remaining FROM sync_runs WHERE github_quota_remaining IS NOT NULL ORDER BY started_at DESC LIMIT 1',
+        )
+        .get() as { github_quota_remaining: number } | undefined;
+      const ghSvc = snap.services.find((s) => s.key === 'github');
+      if (ghSvc && lastRun) {
+        ghSvc.detail = `Quota còn ${lastRun.github_quota_remaining.toLocaleString('en-US')}`;
+      }
+
+      const bridgeHealth = await checkBridgeHealth(
+        effective.agentBridgeUrl,
+        effective.agentBridgeToken,
+      );
+      const bridgeSvc = snap.services.find((s) => s.key === 'agent_bridge');
+      if (bridgeSvc) {
+        bridgeSvc.status = bridgeHealth.reachable ? 'ok' : 'offline';
+        bridgeSvc.detail = bridgeHealth.detail;
+        bridgeSvc.latency_ms = bridgeHealth.latencyMs;
+      }
+
+      for (const engKey of ['hermes', 'agy', 'opencode'] as const) {
+        const engSvc = snap.services.find((s) => s.key === engKey);
+        if (!engSvc) continue;
+        const remoteEng = bridgeHealth.data?.engines?.[engKey];
+        if (!bridgeHealth.reachable) {
+          engSvc.status = 'offline';
+          engSvc.detail = 'Agent Bridge offline';
+        } else if (remoteEng) {
+          engSvc.status = remoteEng.status;
+          engSvc.detail = remoteEng.detail;
+          engSvc.latency_ms = remoteEng.latencyMs;
+        }
+      }
+    }
+    return c.json({
+      ...snap,
+      schedule_times: formatCronScheduleTimes(effective.syncCron),
+      max_analyses_per_run: effective.maxAnalysesPerRun,
+    });
+  });
+
+  api.get('/repos', (c) => {
+    const tab = c.req.query('tab') || 'all';
+    const artifactType = c.req.query('artifact_type') || '';
+    const layer = c.req.query('layer') || '';
+    const q = (c.req.query('q') || '').trim().toLowerCase();
+    const date = (c.req.query('date') || '').trim();
+
+    const rows = db
+      .prepare(`
+        SELECT
+          r.*,
+          a.relevance_score,
+          a.tldr,
+          a.compatibility_tags_json,
+          a.risk_flags_json,
+          a.mode AS latest_analysis_mode,
+          a.engine AS latest_analysis_engine,
+          a.created_at AS latest_analysis_at
+        FROM repos r
+        LEFT JOIN repo_analyses a ON a.id = (
+          SELECT ra.id FROM repo_analyses ra
+          WHERE ra.repo_id = r.id
+          ORDER BY ra.created_at DESC
+          LIMIT 1
+        )
+        ORDER BY r.rank ASC, r.stars DESC
+      `)
+      .all() as RepoWithAnalysisRow[];
+
+    const mapped = rows.map((row) => ({
+      id: row.id,
+      full_name: row.full_name,
+      owner: row.owner,
+      name: row.name,
+      github_url: row.github_url,
+      description: row.description,
+      artifact_type: row.artifact_type,
+      layer: row.layer,
+      category: row.category,
+      country: row.country,
+      license: row.license,
+      latest_release_tag: row.latest_release_tag,
+      release_status: row.release_status,
+      user_status: row.user_status,
+      rank: row.rank,
+      rank_delta: row.rank_delta,
+      stars: row.stars,
+      stars_1d: row.stars_1d,
+      stars_1d_pct: row.stars_1d_pct,
+      stars_7d: row.stars_7d,
+      stars_7d_pct: row.stars_7d_pct,
+      forks: row.forks,
+      is_new_badge: Boolean(row.is_new_badge),
+      first_seen_at: row.first_seen_at,
+      last_seen_at: row.last_seen_at,
+      relevance_score: row.relevance_score ?? 0,
+      tldr: row.tldr ?? row.description,
+      compatibility_tags: safeJsonArray(row.compatibility_tags_json),
+      risk_flags: safeJsonArray(row.risk_flags_json),
+      latest_analysis_mode: row.latest_analysis_mode,
+      latest_analysis_engine: row.latest_analysis_engine,
+      latest_analysis_at: row.latest_analysis_at,
+    }));
+
+    const dateFiltered = date
+      ? mapped.filter((item) => item.last_seen_at.slice(0, 10) === date)
+      : mapped;
+
+    const counts = {
+      new_today: dateFiltered.filter((r) => r.release_status === 'new' && r.user_status !== 'ignored').length,
+      new_release: dateFiltered.filter((r) => r.release_status === 'new_release' && r.user_status !== 'ignored').length,
+      fit_high: dateFiltered.filter((r) => r.relevance_score >= 70 && r.user_status !== 'ignored').length,
+      unread: dateFiltered.filter((r) => r.user_status === 'unread').length,
+      watchlist: dateFiltered.filter((r) => r.user_status === 'watchlist').length,
+      all: dateFiltered.filter((r) => r.user_status !== 'ignored').length,
+      ignored: dateFiltered.filter((r) => r.user_status === 'ignored').length,
+    };
+
+    const filtered = dateFiltered.filter((item) => {
+      if (tab === 'new_today' && (item.release_status !== 'new' || item.user_status === 'ignored')) return false;
+      if (tab === 'new_release' && (item.release_status !== 'new_release' || item.user_status === 'ignored')) return false;
+      if (tab === 'fit_high' && (item.relevance_score < 70 || item.user_status === 'ignored')) return false;
+      if (tab === 'unread' && item.user_status !== 'unread') return false;
+      if (tab === 'watchlist' && item.user_status !== 'watchlist') return false;
+      if (tab === 'all' && item.user_status === 'ignored') return false;
+      if (tab === 'ignored' && item.user_status !== 'ignored') return false;
+
+      if (artifactType && item.artifact_type !== artifactType) return false;
+      if (layer && item.layer !== layer) return false;
+
+      if (q) {
+        const hay = `${item.full_name} ${item.description} ${item.tldr} ${item.category} ${item.artifact_type}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const artifact_types = Array.from(new Set(mapped.map((r) => r.artifact_type))).sort();
+    const layers = Array.from(new Set(mapped.map((r) => r.layer))).sort();
+    const dates = Array.from(
+      new Set(
+        (
+          db
+            .prepare('SELECT DISTINCT substr(captured_at, 1, 10) AS d FROM repo_snapshots ORDER BY d DESC')
+            .all() as Array<{ d: string }>
+        ).map((x) => x.d),
+      ),
+    );
+
+    return c.json({
+      items: filtered,
+      counts,
+      filter_options: { artifact_types, layers, dates },
+    });
+  });
+
+  api.get('/repos/:id', (c) => {
+    const id = c.req.param('id');
+    const repo = db.prepare('SELECT * FROM repos WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+
+    if (!repo) {
+      return c.json({ error: 'Repository not found' }, 404);
+    }
+
+    const analysesRaw = db
+      .prepare('SELECT * FROM repo_analyses WHERE repo_id = ? ORDER BY created_at DESC')
+      .all(id) as Array<Record<string, unknown>>;
+
+    const analyses = analysesRaw.map((a) => ({
+      id: a.id,
+      repo_id: a.repo_id,
+      mode: a.mode,
+      engine: a.engine,
+      release_tag: a.release_tag,
+      relevance_score: a.relevance_score,
+      tldr: a.tldr,
+      compatibility_tags: safeJsonArray(a.compatibility_tags_json as string | null),
+      risk_flags: safeJsonArray(a.risk_flags_json as string | null),
+      structured: JSON.parse(a.structured_json as string),
+      markdown_vi: a.markdown_vi,
+      created_at: a.created_at,
+    }));
+
+    const snapshots = db
+      .prepare('SELECT * FROM repo_snapshots WHERE repo_id = ? ORDER BY captured_at ASC')
+      .all(id);
+
+    const jobs = db
+      .prepare('SELECT * FROM analysis_jobs WHERE repo_id = ? ORDER BY created_at DESC LIMIT 10')
+      .all(id);
+
+    return c.json({
+      repo: {
+        ...repo,
+        is_new_badge: Boolean(repo.is_new_badge),
+      },
+      analyses,
+      snapshots,
+      jobs,
+    });
+  });
+
+  api.patch('/repos/:id/status', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => null);
+    const parsed = UpdateUserStatusSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid status payload', details: parsed.error.flatten() }, 400);
+    }
+
+    const result = db
+      .prepare('UPDATE repos SET user_status = ? WHERE id = ?')
+      .run(parsed.data.status, id);
+
+    if (result.changes === 0) {
+      return c.json({ error: 'Repository not found' }, 404);
+    }
+
+    return c.json({ id, user_status: parsed.data.status });
+  });
+
+  api.post('/repos/:id/analyze', async (c) => {
+    const id = c.req.param('id');
+    const existing = db.prepare('SELECT id FROM repos WHERE id = ?').get(id);
+    if (!existing) {
+      return c.json({ error: 'Repository not found' }, 404);
+    }
+
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = TriggerAnalyzeSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid analyze payload', details: parsed.error.flatten() }, 400);
+    }
+
+    const effective = getEffectiveConfig(db, config);
+    const defaultEngine = (effective.analyzerChain[0] as
+      | 'strata'
+      | 'opencode'
+      | 'agy'
+      | 'hermes'
+      | 'mock'
+      | undefined) ?? 'strata';
+    const engine = parsed.data.engine ?? defaultEngine;
+    const mode = parsed.data.mode ?? 'deep';
+    const job = shouldUseLiveAnalysis(effective, engine)
+      ? await runLiveAnalysisJob(db, toSyncPipelineConfig(effective), id, engine, mode)
+      : enqueueMockAnalysisJob(db, id, engine, mode);
+    return c.json({ job }, 202);
+  });
+
+  api.get('/jobs', (c) => {
+    const repoId = c.req.query('repo_id');
+    const jobId = c.req.query('id');
+
+    if (jobId) {
+      const job = db.prepare('SELECT * FROM analysis_jobs WHERE id = ?').get(jobId);
+      if (!job) return c.json({ error: 'Job not found' }, 404);
+      return c.json({ job });
+    }
+
+    const items = repoId
+      ? db
+          .prepare('SELECT * FROM analysis_jobs WHERE repo_id = ? ORDER BY created_at DESC LIMIT 20')
+          .all(repoId)
+      : db.prepare('SELECT * FROM analysis_jobs ORDER BY created_at DESC LIMIT 30').all();
+
+    return c.json({ items });
+  });
+
+  api.get('/sync-runs', (c) => {
+    const items = db
+      .prepare('SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT 30')
+      .all();
+    return c.json({ items });
+  });
+
+  api.post('/sync', async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = TriggerSyncSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid sync payload', details: parsed.error.flatten() }, 400);
+    }
+
+    try {
+      const syncRun = await executeSyncRun(db, config, 'manual');
+      return c.json({ sync_run: syncRun }, 201);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sync failed';
+      return c.json({ error: msg }, msg.includes('in progress') ? 409 : 500);
+    }
+  });
+
+  // --- Digest (Báo sáng Bento) ---
+  api.get('/digest', (c) => {
+    return c.json(getDigestPayload(db, config));
+  });
+
+  api.post('/digest/refresh-images', async (c) => {
+    const res = await refreshDigestImages(db);
+    return c.json({ ok: true, ...res });
+  });
+
+  api.get('/digest/export', (c) => {
+    ensureDirectoryCachePopulated(db);
+    const effective = getEffectiveConfig(db, config);
+    const format = c.req.query('format') === 'md' ? 'md' : 'json';
+    const snapshot = buildPublicDigestSnapshot(db, {
+      tz: effective.tz,
+      scheduleTimes: formatCronScheduleTimes(effective.syncCron),
+      extraSecrets: [
+        effective.githubToken,
+        effective.agentBridgeToken,
+        effective.webhookUrl,
+        effective.authPass,
+        effective.vercelPublishToken,
+      ],
+    });
+
+    if (format === 'md') {
+      const md = renderDigestAsMarkdown(snapshot);
+      c.header('Content-Type', 'text/markdown; charset=utf-8');
+      c.header(
+        'Content-Disposition',
+        `attachment; filename="bao-sang-${snapshot.edition_date}.md"`,
+      );
+      return c.body(md);
+    }
+
+    c.header('Content-Type', 'application/json; charset=utf-8');
+    c.header(
+      'Content-Disposition',
+      `attachment; filename="bao-sang-${snapshot.edition_date}.json"`,
+    );
+    return c.body(JSON.stringify(snapshot, null, 2));
+  });
+
+  api.post('/digest/publish', async (c) => {
+    ensureDirectoryCachePopulated(db);
+    const effective = getEffectiveConfig(db, config);
+    if (!effective.vercelPublishUrl || !effective.vercelPublishToken) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Chưa cấu hình VERCEL_PUBLISH_URL và VERCEL_PUBLISH_TOKEN trong Cài đặt.',
+        },
+        400,
+      );
+    }
+
+    const snapshot = buildPublicDigestSnapshot(db, {
+      tz: effective.tz,
+      scheduleTimes: formatCronScheduleTimes(effective.syncCron),
+      extraSecrets: [
+        effective.githubToken,
+        effective.agentBridgeToken,
+        effective.webhookUrl,
+        effective.authPass,
+        effective.vercelPublishToken,
+      ],
+    });
+    const res = await publishSnapshotToVercel(
+      snapshot,
+      effective.vercelPublishUrl,
+      effective.vercelPublishToken,
+    );
+    return c.json(res, res.ok ? 200 : 502);
+  });
+
+  // --- Directory (Kho GoodAIList) ---
+  api.get('/directory', (c) => {
+    const page = Number.parseInt(c.req.query('page') || '1', 10) || 1;
+    const limit = Number.parseInt(c.req.query('limit') || '50', 10) || 50;
+    const sortOrder = c.req.query('sort_order') === 'asc' ? 'asc' : 'desc';
+    const radarStateRaw = c.req.query('radar_state') || 'all';
+    const radar_state =
+      radarStateRaw === 'tracked' || radarStateRaw === 'untracked' || radarStateRaw === 'analyzed'
+        ? radarStateRaw
+        : 'all';
+
+    return c.json(
+      queryDirectory(db, {
+        page,
+        limit,
+        search: c.req.query('search') || '',
+        artifact_type: c.req.query('artifact_type') || '',
+        layer: c.req.query('layer') || '',
+        category: c.req.query('category') || '',
+        country: c.req.query('country') || '',
+        is_new: c.req.query('is_new') || '',
+        sort_by: c.req.query('sort_by') || 'rank',
+        sort_order: sortOrder,
+        radar_state,
+      }),
+    );
+  });
+
+  api.post('/directory/refresh', async (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const res = await refreshDirectoryFromLive(db, effective);
+    return c.json(res, res.ok ? 200 : 200);
+  });
+
+  const TrackDirectorySchema = z.object({
+    full_name: RepoFullNameSchema,
+    analyze: z.boolean().optional(),
+    user_status: z.enum(['unread', 'watchlist']).optional(),
+  });
+
+  api.post('/directory/track', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = TrackDirectorySchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid directory track payload', details: parsed.error.flatten() }, 400);
+    }
+
+    try {
+      const effective = getEffectiveConfig(db, config);
+      const res = await trackDirectoryRepo(db, effective, parsed.data.full_name, {
+        analyze: parsed.data.analyze,
+        userStatus: parsed.data.user_status,
+      });
+      return c.json(res, 201);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Track failed' }, 404);
+    }
+  });
+
+  // --- Settings (Cài đặt) ---
+  api.get('/settings', (c) => {
+    return c.json(getPublicSettings(db, config));
+  });
+
+  api.put('/settings', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = UpdateSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid settings payload', details: parsed.error.flatten() }, 400);
+    }
+
+    const updated = updateSettings(db, config, parsed.data);
+    if (parsed.data.SYNC_CRON !== undefined || parsed.data.TZ !== undefined) {
+      startSyncScheduler(db, config);
+    }
+    return c.json(updated);
+  });
+
+  api.post('/settings/test', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = TestConnectionSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid test target', details: parsed.error.flatten() }, 400);
+    }
+    const result = await testSettingConnection(db, config, parsed.data.target);
+    return c.json(result);
+  });
+
+  return api;
+}

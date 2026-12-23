@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+apps/*/node_modules/
+
+# Build outputs
+dist/
+apps/*/dist/
+*.tsbuildinfo
+
+# Local secrets & environment
+.env
+.env.local
+.env.*.local
+apps/*/.env
+apps/*/.env.local
+
+# Local SQLite database, WAL files, backups & crawler debug dumps
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Vercel / tooling / IDE
+.vercel/
+apps/*/.vercel/
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,24 @@
+{
+  "_comment": "Tách riêng lệnh CLI để chỉnh theo kết quả chạy scripts/probe-agents.sh trên Linux server. Placeholder {prompt} và {mode} được thay trực tiếp vào mảng tham số (KHÔNG dùng shell).",
+  "opencode": {
+    "command": "opencode",
+    "versionArgs": ["--version"],
+    "analyzeArgs": ["run", "{prompt}"],
+    "inputMode": "arg",
+    "timeoutMs": 180000
+  },
+  "agy": {
+    "command": "agy",
+    "versionArgs": ["--version"],
+    "analyzeArgs": ["chat", "--prompt", "{prompt}"],
+    "inputMode": "arg",
+    "timeoutMs": 180000
+  },
+  "hermes": {
+    "command": "hermes",
+    "versionArgs": ["--version"],
+    "analyzeArgs": ["chat", "-q", "{prompt}"],
+    "inputMode": "arg",
+    "timeoutMs": 240000
+  }
+}
