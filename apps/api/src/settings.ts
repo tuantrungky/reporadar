@@ -14,6 +14,7 @@ export function toSyncPipelineConfig(config: AppConfig): SyncPipelineConfig {
     strataMaxTokens: config.strataMaxTokens,
     strataConnectTimeoutMs: config.strataConnectTimeoutMs,
     strataReadTimeoutMs: config.strataReadTimeoutMs,
+    enableAiFactcheck: config.enableAiFactcheck,
     agentBridgeUrl: config.agentBridgeUrl,
     agentBridgeToken: config.agentBridgeToken,
     githubToken: config.githubToken,
@@ -68,6 +69,7 @@ export interface PublicSettingsResponse {
     STRATA_MAX_TOKENS: number;
     STRATA_CONNECT_TIMEOUT_MS: number;
     STRATA_READ_TIMEOUT_MS: number;
+    ENABLE_AI_FACTCHECK: boolean;
     BRIDGE_MODE: BridgeMode;
     AGENT_BRIDGE_URL: string;
     ENABLE_HERMES_NOTIFY: boolean;
@@ -131,6 +133,7 @@ export const UpdateSettingsSchema = z.object({
   STRATA_MAX_TOKENS: z.number().int().min(1024).max(65536).optional(),
   STRATA_CONNECT_TIMEOUT_MS: z.number().int().min(500).max(30000).optional(),
   STRATA_READ_TIMEOUT_MS: z.number().int().min(5000).max(600000).optional(),
+  ENABLE_AI_FACTCHECK: z.boolean().optional(),
   BRIDGE_MODE: z.enum(['mock', 'http']).optional(),
   AGENT_BRIDGE_URL: z.string().url().optional(),
   ENABLE_HERMES_NOTIFY: z.boolean().optional(),
@@ -236,6 +239,7 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     strataMaxTokens: getInt('STRATA_MAX_TOKENS', base.strataMaxTokens),
     strataConnectTimeoutMs: getInt('STRATA_CONNECT_TIMEOUT_MS', base.strataConnectTimeoutMs),
     strataReadTimeoutMs: getInt('STRATA_READ_TIMEOUT_MS', base.strataReadTimeoutMs),
+    enableAiFactcheck: getBool('ENABLE_AI_FACTCHECK', Boolean(base.enableAiFactcheck)),
     bridgeMode: bridgeVal === 'http' ? 'http' : 'mock',
     agentBridgeUrl: getStr('AGENT_BRIDGE_URL', base.agentBridgeUrl),
     enableHermesNotify: getBool('ENABLE_HERMES_NOTIFY', base.enableHermesNotify),
@@ -275,6 +279,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       STRATA_MAX_TOKENS: effective.strataMaxTokens,
       STRATA_CONNECT_TIMEOUT_MS: effective.strataConnectTimeoutMs,
       STRATA_READ_TIMEOUT_MS: effective.strataReadTimeoutMs,
+      ENABLE_AI_FACTCHECK: Boolean(effective.enableAiFactcheck),
       BRIDGE_MODE: effective.bridgeMode,
       AGENT_BRIDGE_URL: effective.agentBridgeUrl,
       ENABLE_HERMES_NOTIFY: effective.enableHermesNotify,
@@ -305,6 +310,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       STRATA_MAX_TOKENS: src('STRATA_MAX_TOKENS'),
       STRATA_CONNECT_TIMEOUT_MS: src('STRATA_CONNECT_TIMEOUT_MS'),
       STRATA_READ_TIMEOUT_MS: src('STRATA_READ_TIMEOUT_MS'),
+      ENABLE_AI_FACTCHECK: src('ENABLE_AI_FACTCHECK'),
       BRIDGE_MODE: src('BRIDGE_MODE'),
       AGENT_BRIDGE_URL: src('AGENT_BRIDGE_URL'),
       ENABLE_HERMES_NOTIFY: src('ENABLE_HERMES_NOTIFY'),
@@ -344,6 +350,7 @@ export function updateSettings(
       ['STRATA_MAX_TOKENS', input.STRATA_MAX_TOKENS],
       ['STRATA_CONNECT_TIMEOUT_MS', input.STRATA_CONNECT_TIMEOUT_MS],
       ['STRATA_READ_TIMEOUT_MS', input.STRATA_READ_TIMEOUT_MS],
+      ['ENABLE_AI_FACTCHECK', input.ENABLE_AI_FACTCHECK],
       ['BRIDGE_MODE', input.BRIDGE_MODE],
       ['AGENT_BRIDGE_URL', input.AGENT_BRIDGE_URL?.trim()],
       ['ENABLE_HERMES_NOTIFY', input.ENABLE_HERMES_NOTIFY],

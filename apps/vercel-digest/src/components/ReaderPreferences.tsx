@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 export type ReaderFontSize = 'sm' | 'md' | 'lg';
-export type ReaderFontFamily = 'sans' | 'serif' | 'mono';
+export type ReaderFontFamily = 'sans' | 'serif';
 
 const SIZE_STORAGE_KEY = 'radar-font-size';
 const FAMILY_STORAGE_KEY = 'radar-font-family';
@@ -19,7 +19,7 @@ function readStoredSize(): ReaderFontSize {
 function readStoredFamily(): ReaderFontFamily {
   try {
     const val = localStorage.getItem(FAMILY_STORAGE_KEY);
-    if (val === 'sans' || val === 'serif' || val === 'mono') return val;
+    if (val === 'sans' || val === 'serif') return val;
   } catch {
     // ignore storage errors
   }
@@ -97,13 +97,13 @@ export function ReaderPreferences() {
             <div className="text-[12px] font-medium text-[var(--text-secondary)]">Cỡ chữ bài đọc</div>
             <div className="flex items-center gap-1.5">
               <button type="button" onClick={() => setFontSize('sm')} className={optCls(fontSize === 'sm')}>
-                Nhỏ (14px)
+                14px
               </button>
               <button type="button" onClick={() => setFontSize('md')} className={optCls(fontSize === 'md')}>
-                Vừa (16px)
+                16px
               </button>
               <button type="button" onClick={() => setFontSize('lg')} className={optCls(fontSize === 'lg')}>
-                Lớn (18px)
+                18px
               </button>
             </div>
           </div>
@@ -123,14 +123,7 @@ export function ReaderPreferences() {
                 onClick={() => setFontFamily('serif')}
                 className={optCls(fontFamily === 'serif')}
               >
-                Serif
-              </button>
-              <button
-                type="button"
-                onClick={() => setFontFamily('mono')}
-                className={optCls(fontFamily === 'mono')}
-              >
-                Mono
+                Serif báo chí
               </button>
             </div>
           </div>

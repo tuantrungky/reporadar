@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronRight,
   Copy,
   ExternalLink,
+  Flag,
   Layers,
   Share2,
   Star,
   Terminal,
   TriangleAlert,
-  X,
 } from 'lucide-react';
+import {
+  buildReportIssueUrl,
+  noveltyLabelVi,
+  translateArtifactType,
+  useEditorialV2,
+} from '../editorial';
 import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { PublicDigestRepoCard } from '../types';
 import { RepoThumbnail } from './RepoThumbnail';
@@ -18,33 +25,9 @@ import { RepoThumbnail } from './RepoThumbnail';
 interface ArticleDrawerProps {
   card: PublicDigestRepoCard | null;
   editionDate?: string;
+  isArchiveEdition?: boolean;
   isDeepLink?: boolean;
   onClose: () => void;
-}
-
-export function truncateAtWordBoundary(
-  text: string,
-  maxWords = 100,
-): { text: string; truncated: boolean } {
-  const clean = text.trim();
-  if (!clean) return { text: '', truncated: false };
-  const words = clean.split(/\s+/);
-  if (words.length <= maxWords) {
-    return { text: clean, truncated: false };
-  }
-  return { text: words.slice(0, maxWords).join(' '), truncated: true };
-}
-
-function stripMarkdownToPlain(markdown: string): string {
-  return markdown
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/[*_~>-]{1,3}/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function CopyCmdButton({ text, label }: { text: string; label: string }) {
@@ -71,19 +54,30 @@ function CopyCmdButton({ text, label }: { text: string; label: string }) {
       ) : (
         <Copy size={13} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
       )}
-      <span>{copied ? 'Đã copy' : label}</span>
+      <span>{copied ? 'Đã chép' : label}</span>
     </button>
   );
 }
 
-function ShareLinkButton({ fullName, editionDate }: { fullName: string; editionDate?: string }) {
+function ShareLinkButton({
+  owner,
+  name,
+  editionDate,
+  isArchiveEdition,
+}: {
+  owner: string;
+  name: string;
+  editionDate?: string;
+  isArchiveEdition?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
 
   const handleShare = async () => {
-    const qs = new URLSearchParams();
-    qs.set('repo', fullName);
-    if (editionDate) qs.set('date', editionDate);
-    const shareUrl = `${window.location.origin}/?${qs.toString()}`;
+    const basePath = `${window.location.origin}/r/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+    const shareUrl =
+      isArchiveEdition && editionDate
+        ? `${basePath}?date=${encodeURIComponent(editionDate)}`
+        : basePath;
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
@@ -97,21 +91,50 @@ function ShareLinkButton({ fullName, editionDate }: { fullName: string; editionD
     <button
       type="button"
       onClick={() => void handleShare()}
-      className="radar-transition-surface inline-flex h-10 sm:h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+      aria-label="Sao chép liên kết chia sẻ"
+      title={copied ? 'Đã sao chép liên kết' : 'Chia sẻ bài viết'}
+      className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
     >
       {copied ? (
         <Check size={14} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
       ) : (
         <Share2 size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
       )}
-      <span>{copied ? 'Đã copy link' : 'Chia sẻ'}</span>
+      <span className="hidden sm:inline">{copied ? 'Đã chép' : 'Chia sẻ'}</span>
     </button>
   );
+}
+
+function riskBorderTone(muc: 'cao' | 'vua' | 'thap'): {
+  borderCls: string;
+  iconCls: string;
+  label: string;
+} {
+  if (muc === 'cao') {
+    return {
+      borderCls: 'border-[var(--sem-danger-border)]',
+      iconCls: 'text-[var(--sem-danger)]',
+      label: 'Cao',
+    };
+  }
+  if (muc === 'vua') {
+    return {
+      borderCls: 'border-[var(--sem-warning-border)]',
+      iconCls: 'text-[var(--sem-warning)]',
+      label: 'Vừa',
+    };
+  }
+  return {
+    borderCls: 'border-[var(--border-strong)]',
+    iconCls: 'text-[var(--text-muted)]',
+    label: 'Thấp',
+  };
 }
 
 export function ArticleDrawer({
   card,
   editionDate,
+  isArchiveEdition = false,
   isDeepLink = false,
   onClose,
 }: ArticleDrawerProps) {
@@ -121,13 +144,7 @@ export function ArticleDrawer({
   const [isDesktopDefault] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   );
-  const [usefulnessExpanded, setUsefulnessExpanded] = useState(isDesktopDefault);
-  const [articleExpanded, setArticleExpanded] = useState(isDesktopDefault);
-
-  useEffect(() => {
-    setUsefulnessExpanded(typeof window !== 'undefined' ? window.innerWidth >= 640 : true);
-    setArticleExpanded(typeof window !== 'undefined' ? window.innerWidth >= 640 : true);
-  }, [card?.full_name]);
+  const editorial = useEditorialV2(card);
 
   // Body scroll-lock preserving exact scroll position on iOS/Android
   useEffect(() => {
@@ -157,7 +174,7 @@ export function ArticleDrawer({
     };
   }, [card]);
 
-  // PWA-safe Back-button trap: only push & pop if opened interactively (never pop past root)
+  // PWA-safe Back-button trap: only push & pop if opened interactively
   useEffect(() => {
     if (!card) return;
     let pushed = false;
@@ -190,7 +207,7 @@ export function ArticleDrawer({
     };
   }, [card, isDeepLink]);
 
-  if (!card) return null;
+  if (!card || !editorial) return null;
 
   const requestClose = () => {
     const state = window.history.state as { radarDrawer?: string } | null;
@@ -202,27 +219,14 @@ export function ArticleDrawer({
   };
 
   const article = card.article;
-  const winCmd = article?.setup_and_structure?.windows_antigravity_cmd ?? null;
-  const linuxCmd = article?.setup_and_structure?.linux_cli_cmd ?? null;
   const meta = article?.raw_metadata_snapshot;
-  const rec = article?.workflow_fit?.recommendation ?? 'watch';
+  const novelty = noveltyLabelVi(card);
   const recCls =
-    rec === 'install'
+    editorial.recommendation === 'install'
       ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
-      : rec === 'skip'
+      : editorial.recommendation === 'skip'
         ? 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
         : 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]';
-
-  const recLabel =
-    rec === 'install' ? 'Nên cài thử' : rec === 'skip' ? 'Khuyên bỏ qua' : 'Theo dõi thêm';
-
-  const usefulnessCombined = article?.usefulness_summary
-    ? `${article.usefulness_summary.what_it_does} ${article.usefulness_summary.why_useful}`.trim()
-    : '';
-  const usefulnessPreview = truncateAtWordBoundary(usefulnessCombined, 100);
-  const articlePlainPreview = article?.markdown_vi
-    ? truncateAtWordBoundary(stripMarkdownToPlain(article.markdown_vi), 100)
-    : { text: '', truncated: false };
 
   return (
     <div
@@ -235,39 +239,308 @@ export function ArticleDrawer({
       }}
     >
       <div className="flex h-[100dvh] w-full min-w-0 max-w-3xl flex-col overflow-x-hidden border-l border-[var(--border-strong)] bg-[var(--bg-surface)]">
-        {/* Drawer Header */}
-        <header className="flex min-w-0 shrink-0 items-start justify-between gap-3 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-3 sm:px-5 sm:py-4">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              {card.rank > 0 && (
-                <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                  #{card.rank}
-                </span>
-              )}
-              <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                {card.artifact_type}
+        {/* Single Top Fixed Header with ONE close button */}
+        <header className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-2.5 sm:px-5">
+          <button
+            type="button"
+            onClick={requestClose}
+            aria-label="Quay lại danh sách"
+            className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <ArrowLeft size={16} strokeWidth={1.5} />
+            <span>Quay lại</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <ShareLinkButton
+              owner={card.owner}
+              name={card.name}
+              editionDate={editionDate}
+              isArchiveEdition={isArchiveEdition}
+            />
+            <a
+              href={card.github_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Mở repository trên GitHub"
+              title="Mở trên GitHub"
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <ExternalLink size={14} strokeWidth={1.5} />
+              <span className="hidden sm:inline">GitHub</span>
+            </a>
+          </div>
+        </header>
+
+        {/* Scrollable Editorial Body */}
+        <div className="drawer-scroll min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
+          {/* 1. Title + owner/repo + 2-sentence summary + verdict badge with 1-line reason */}
+          <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[var(--text-muted)]">
+              <span className="font-medium text-[var(--text-secondary)]">{card.full_name}</span>
+              <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                {translateArtifactType(card.artifact_type)}
               </span>
-              {card.fit_score !== null && (
-                <span className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${recCls}`}>
-                  Fit {card.fit_score}/100 · {recLabel}
-                </span>
+              <span>{novelty.label}</span>
+              {card.rank > 0 && (
+                <span className="num-tabular">Hạng #{card.rank} GoodAIList</span>
               )}
-              {card.analyzed_date && (
-                <span className="num-tabular text-[11px] text-[var(--text-muted)]">
-                  Phân tích {card.analyzed_date}
-                </span>
+              <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                <Star size={12} strokeWidth={1.5} />
+                {card.stars.toLocaleString('en-US')} (+{card.stars_1d})
+              </span>
+            </div>
+
+            <h2 className="break-words text-[20px] sm:text-[22px] font-semibold leading-snug tracking-[-0.015em] text-[var(--text-primary)]">
+              {editorial.headline}
+            </h2>
+
+            <p
+              className="radar-inline-prose leading-[1.65] text-[var(--text-secondary)]"
+              dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
+            />
+
+            <div className="space-y-1.5 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {card.fit_score !== null && (
+                  <span className={`num-tabular rounded-[4px] border px-2 py-0.5 text-[12px] font-medium ${recCls}`}>
+                    Độ phù hợp {card.fit_score}/100 · {editorial.verdictLabel}
+                  </span>
+                )}
+                {card.analyzed_date && (
+                  <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+                    Cập nhật {card.analyzed_date}
+                  </span>
+                )}
+              </div>
+
+              {editorial.verdictReason && (
+                <p className="text-[13px] leading-[1.55] text-[var(--text-primary)]">
+                  {editorial.verdictReason}
+                </p>
+              )}
+              {editorial.secondaryReason && (
+                <p className="text-[13px] leading-[1.55] text-[var(--text-muted)]">
+                  {editorial.secondaryReason}
+                </p>
               )}
             </div>
 
-            <h2 className="mt-1.5 break-words text-[18px] font-semibold text-[var(--text-primary)]">
-              {card.full_name}
-            </h2>
+            {card.compatibility_tags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[12px] text-[var(--text-muted)]">Tương thích:</span>
+                {card.compatibility_tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
 
-            <div className="mt-1.5 flex flex-wrap items-center gap-2.5 text-[12px] text-[var(--text-muted)]">
-              <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                <Star size={12} strokeWidth={1.5} />
-                {card.stars.toLocaleString('en-US')} (+{card.stars_1d} 1d)
-              </span>
+          {/* 2. Product image (object-contain, zero edge clipping) */}
+          {card.is_hero_image && (
+            <section aria-label="Ảnh minh họa sản phẩm">
+              <RepoThumbnail
+                variant="hero"
+                aspectClass="aspect-[16/9]"
+                primaryUrl={card.preview_image_url}
+                fallbackAvatarUrl={card.owner_avatar_url}
+                fullName={card.full_name}
+                priority
+              />
+            </section>
+          )}
+
+          {/* 3. Dùng để làm gì (3-4 practical bullet points, no architecture jargon) */}
+          {editorial.useCases.length > 0 && (
+            <section className="space-y-2.5 border-b border-[var(--border-hairline)] pb-5">
+              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">Dùng để làm gì</h3>
+              <ul className="radar-inline-prose list-disc space-y-1.5 pl-5 text-[var(--text-secondary)]">
+                {editorial.useCases.map((item, idx) => (
+                  <li
+                    key={idx}
+                    dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(item) }}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* 4. Rủi ro & lưu ý (sorted cao -> vua -> thap, neutral bg + thin border/icon, 1 line per risk) */}
+          {editorial.risks.length > 0 && (
+            <section className="space-y-2.5 border-b border-[var(--border-hairline)] pb-5">
+              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">Rủi ro &amp; lưu ý</h3>
+              <div className="space-y-2">
+                {editorial.risks.map((risk, idx) => {
+                  const tone = riskBorderTone(risk.muc);
+                  return (
+                    <details
+                      key={`${risk.ten}-${idx}`}
+                      className={`rounded-[8px] border bg-[var(--bg-card)] px-3.5 py-2.5 ${tone.borderCls}`}
+                    >
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[13px]">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <TriangleAlert
+                            size={14}
+                            strokeWidth={1.5}
+                            className={`shrink-0 ${tone.iconCls}`}
+                          />
+                          <span className="font-medium text-[var(--text-primary)]">{risk.ten}:</span>
+                          <span className="truncate text-[var(--text-secondary)]">{risk.tom_tat}</span>
+                        </span>
+                        <span className="shrink-0 text-[11px] text-[var(--text-muted)]">{tone.label}</span>
+                      </summary>
+
+                      <div className="mt-2.5 space-y-1.5 border-t border-[var(--border-hairline)] pt-2.5 text-[13px] leading-[1.6] text-[var(--text-secondary)]">
+                        <p>{risk.chi_tiet}</p>
+                        {risk.bang_chung && (
+                          <p className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[12px] text-[var(--text-muted)]">
+                            <span className="font-medium text-[var(--text-secondary)]">Bằng chứng: </span>
+                            {risk.bang_chung}
+                          </p>
+                        )}
+                      </div>
+                    </details>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* 5. Cài đặt (separate <pre><code> blocks with copy button + source verification note) */}
+          {editorial.installs.length > 0 && (
+            <section className="space-y-2.5 border-b border-[var(--border-hairline)] pb-5">
+              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">Cài đặt</h3>
+              <div className="space-y-3">
+                {editorial.installs.map((inst, idx) => (
+                  <div
+                    key={`${inst.he_dieu_hanh}-${idx}`}
+                    className="min-w-0 max-w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
+                        <Terminal size={14} strokeWidth={1.5} />
+                        <span>{inst.he_dieu_hanh}</span>
+                      </span>
+                      <CopyCmdButton text={inst.lenh} label="Sao chép" />
+                    </div>
+                    <pre className="min-w-0 max-w-full overflow-x-auto rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 text-[12px] text-[var(--text-primary)]">
+                      <code>{inst.lenh}</code>
+                    </pre>
+                    {inst.verified_in_source === false && (
+                      <p className="mt-1.5 text-[12px] text-[var(--sem-warning)]">
+                        Lệnh chưa đối chiếu khớp nguyên văn trong README, nên kiểm tra lại trước khi chạy.
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 6. Phân tích kỹ thuật (single <details> pattern everywhere, collapsed on mobile) */}
+          {(editorial.techAnalysis || article?.markdown_vi || article?.ecosystem_relation || meta) && (
+            <section className="border-b border-[var(--border-hairline)] pb-5">
+              <details
+                open={isDesktopDefault}
+                className="min-w-0 max-w-full rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4"
+              >
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[14px] font-semibold text-[var(--text-primary)]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ChevronRight size={15} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
+                    <span>Phân tích kỹ thuật</span>
+                  </span>
+                  <span className="text-[12px] font-normal text-[var(--text-muted)]">
+                    Mở rộng / thu gọn
+                  </span>
+                </summary>
+
+                <div className="mt-4 space-y-4 border-t border-[var(--border-hairline)] pt-4">
+                  {editorial.techAnalysis && (
+                    <div className="radar-inline-prose whitespace-pre-line leading-[1.65] text-[var(--text-secondary)]">
+                      {editorial.techAnalysis}
+                    </div>
+                  )}
+
+                  {article?.ecosystem_relation && (
+                    <div className="space-y-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-[13px] text-[var(--text-secondary)]">
+                      <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                        <Layers size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                        <span>Liên hệ hệ sinh thái</span>
+                      </div>
+                      {article.ecosystem_relation.duplicates_or_overlaps.map((d, i) => (
+                        <div key={i} className="min-w-0 break-words">
+                          <span className="font-medium text-[var(--text-primary)]">{d.repo}</span>: {d.reason}
+                        </div>
+                      ))}
+                      {article.ecosystem_relation.combine_with.map((c, i) => (
+                        <div key={i} className="min-w-0 break-words">
+                          <span className="font-medium text-[var(--accent-text)]">{c.target}</span>: {c.how}
+                        </div>
+                      ))}
+                      {article.ecosystem_relation.upgrade_opportunity && (
+                        <p className="min-w-0 break-words">
+                          <strong className="text-[var(--text-primary)]">Khả năng thay thế: </strong>
+                          {article.ecosystem_relation.upgrade_opportunity}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {article?.markdown_vi && (
+                    <div
+                      className="radar-prose"
+                      dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(article.markdown_vi) }}
+                    />
+                  )}
+
+                  {meta && (
+                    <div className="grid grid-cols-1 gap-2 border-t border-[var(--border-hairline)] pt-3 text-[13px] sm:grid-cols-2">
+                      {meta.language && (
+                        <div>
+                          <span className="text-[var(--text-muted)]">Ngôn ngữ: </span>
+                          <span className="text-[var(--text-primary)]">{meta.language}</span>
+                        </div>
+                      )}
+                      {meta.default_branch && (
+                        <div>
+                          <span className="text-[var(--text-muted)]">Nhánh chính: </span>
+                          <span className="text-[var(--text-primary)]">{meta.default_branch}</span>
+                        </div>
+                      )}
+                      {meta.manifest_name && (
+                        <div>
+                          <span className="text-[var(--text-muted)]">Manifest: </span>
+                          <span className="text-[var(--text-primary)]">{meta.manifest_name}</span>
+                        </div>
+                      )}
+                      {typeof meta.open_issues === 'number' && (
+                        <div>
+                          <span className="text-[var(--text-muted)]">Open issues: </span>
+                          <span className="num-tabular text-[var(--text-primary)]">{meta.open_issues}</span>
+                        </div>
+                      )}
+                      {meta.topics && meta.topics.length > 0 && (
+                        <div className="min-w-0 break-words sm:col-span-2">
+                          <span className="text-[var(--text-muted)]">Chủ đề: </span>
+                          <span className="text-[var(--text-primary)]">{meta.topics.join(', ')}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </details>
+            </section>
+          )}
+
+          {/* Trust Footer */}
+          <footer className="flex flex-wrap items-center justify-between gap-3 pb-4 text-[12px] text-[var(--text-muted)]">
+            <span>Bài tóm tắt do AI biên tập từ README/release gốc.</span>
+            <div className="flex items-center gap-3">
               <a
                 href={card.github_url}
                 target="_blank"
@@ -275,300 +548,20 @@ export function ArticleDrawer({
                 className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
               >
                 <ExternalLink size={12} strokeWidth={1.5} />
-                <span>Mở GitHub</span>
+                <span>Nguồn GitHub</span>
               </a>
-              <span className="hidden sm:inline-flex">
-                <ShareLinkButton fullName={card.full_name} editionDate={editionDate} />
-              </span>
+              <a
+                href={buildReportIssueUrl(card, editionDate)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+              >
+                <Flag size={12} strokeWidth={1.5} />
+                <span>Báo sai</span>
+              </a>
             </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={requestClose}
-            aria-label="Đóng bài phân tích"
-            className="radar-transition-surface inline-flex h-10 w-10 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X size={16} strokeWidth={1.5} />
-          </button>
-        </header>
-
-        {/* Scrollable Content */}
-        <div className="min-w-0 max-w-full flex-1 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 sm:space-y-4 sm:px-5 sm:py-5">
-          {card.is_hero_image && (
-            <RepoThumbnail
-              variant="hero"
-              aspectClass="aspect-[16/9]"
-              primaryUrl={card.preview_image_url}
-              fallbackAvatarUrl={card.owner_avatar_url}
-              fullName={card.full_name}
-              priority
-            />
-          )}
-
-          {/* Usefulness summary with mobile ~100 word progressive disclosure */}
-          {article?.usefulness_summary && (
-            <section className="min-w-0 max-w-full space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-              <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                Giá trị &amp; ứng dụng thực tế
-              </h3>
-              {!usefulnessExpanded ? (
-                <div className="space-y-2">
-                  <p className="radar-inline-prose text-[var(--text-secondary)]">
-                    {usefulnessPreview.text}
-                    {(usefulnessPreview.truncated ||
-                      article.usefulness_summary.practical_use_cases.length > 0) &&
-                      '…'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setUsefulnessExpanded(true)}
-                    className="radar-transition-surface text-[13px] font-medium text-[var(--accent-text)] hover:underline"
-                  >
-                    … Xem thêm
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <p
-                    className="radar-inline-prose text-[var(--text-secondary)]"
-                    dangerouslySetInnerHTML={{
-                      __html: renderSafeInlineMarkdown(
-                        `**Công dụng:** ${article.usefulness_summary.what_it_does}`,
-                      ),
-                    }}
-                  />
-                  <p
-                    className="radar-inline-prose text-[var(--text-secondary)]"
-                    dangerouslySetInnerHTML={{
-                      __html: renderSafeInlineMarkdown(
-                        `**Điểm đáng giá:** ${article.usefulness_summary.why_useful}`,
-                      ),
-                    }}
-                  />
-                  {article.usefulness_summary.practical_use_cases.length > 0 && (
-                    <ul className="radar-inline-prose list-disc space-y-1 pl-5 text-[var(--text-secondary)]">
-                      {article.usefulness_summary.practical_use_cases.map((u, idx) => (
-                        <li
-                          key={idx}
-                          dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(u) }}
-                        />
-                      ))}
-                    </ul>
-                  )}
-                </>
-              )}
-            </section>
-          )}
-
-          {/* Ecosystem overlap & combine */}
-          {article?.ecosystem_relation && (
-            <details
-              open={isDesktopDefault}
-              className="min-w-0 max-w-full rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4"
-            >
-              <summary className="flex cursor-pointer items-center gap-1.5 text-[14px] font-semibold text-[var(--text-primary)]">
-                <ChevronRight size={15} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
-                <Layers size={15} strokeWidth={1.5} className="shrink-0 text-[var(--accent-text)]" />
-                <span>Kết hợp, trùng lặp &amp; nâng cấp</span>
-              </summary>
-
-              <div className="mt-3 space-y-2 border-t border-[var(--border-hairline)] pt-3">
-                {article.ecosystem_relation.duplicates_or_overlaps.length > 0 && (
-                  <div className="space-y-1 text-[13px] text-[var(--text-secondary)]">
-                    <div className="font-medium text-[var(--text-primary)]">Trùng lặp / giao thoa:</div>
-                    {article.ecosystem_relation.duplicates_or_overlaps.map((d, i) => (
-                      <div key={i} className="min-w-0 break-words">
-                        <span className="num-tabular font-medium text-[var(--text-primary)]">{d.repo}</span>:{' '}
-                        {d.reason}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {article.ecosystem_relation.combine_with.length > 0 && (
-                  <div className="space-y-1 text-[13px] text-[var(--text-secondary)]">
-                    <div className="font-medium text-[var(--text-primary)]">Kết hợp với stack:</div>
-                    {article.ecosystem_relation.combine_with.map((c, i) => (
-                      <div key={i} className="min-w-0 break-words">
-                        <span className="font-medium text-[var(--accent-text)]">{c.target}</span>: {c.how}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <p className="min-w-0 break-words text-[13px] text-[var(--text-secondary)]">
-                  <strong className="text-[var(--text-primary)]">Nâng cấp: </strong>
-                  {article.ecosystem_relation.upgrade_opportunity}
-                </p>
-              </div>
-            </details>
-          )}
-
-          {/* Risk Banner */}
-          {article?.risks_and_trust && article.risks_and_trust.flags.length > 0 && (
-            <section className="min-w-0 max-w-full space-y-1.5 rounded-[10px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] p-4">
-              <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--sem-danger)]">
-                <TriangleAlert size={15} strokeWidth={1.5} />
-                <span>Lưu ý rủi ro: {article.risks_and_trust.flags.join(', ')}</span>
-              </div>
-              <ul className="space-y-1 text-[var(--text-primary)]">
-                {article.risks_and_trust.details.map((d, i) => (
-                  <li
-                    key={i}
-                    className="radar-inline-prose"
-                    dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(d) }}
-                  />
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* Install Commands */}
-          {(winCmd || linuxCmd) && (
-            <details
-              open={isDesktopDefault}
-              className="min-w-0 max-w-full rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4"
-            >
-              <summary className="flex cursor-pointer items-center gap-1.5 text-[14px] font-semibold text-[var(--text-primary)]">
-                <ChevronRight size={15} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
-                <Terminal size={15} strokeWidth={1.5} className="shrink-0 text-[var(--accent-text)]" />
-                <span>Lệnh cài đặt nhanh</span>
-              </summary>
-
-              <div className={`mt-3 grid min-w-0 max-w-full gap-3 border-t border-[var(--border-hairline)] pt-3 ${winCmd && linuxCmd ? 'md:grid-cols-2' : 'grid-cols-1'}`}>
-                {winCmd && (
-                  <div className="min-w-0 max-w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[var(--text-secondary)]">
-                        <Terminal size={14} strokeWidth={1.5} />
-                        <span>Windows / AGY</span>
-                      </span>
-                      <CopyCmdButton text={winCmd} label="Copy" />
-                    </div>
-                    <pre className="num-tabular min-w-0 max-w-full whitespace-pre-wrap break-all rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 text-[12px] text-[var(--text-primary)] sm:overflow-x-auto sm:whitespace-pre sm:break-normal">
-                      <code>{winCmd}</code>
-                    </pre>
-                  </div>
-                )}
-
-                {linuxCmd && (
-                  <div className="min-w-0 max-w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[var(--text-secondary)]">
-                        <Terminal size={14} strokeWidth={1.5} />
-                        <span>Linux CLI</span>
-                      </span>
-                      <CopyCmdButton text={linuxCmd} label="Copy" />
-                    </div>
-                    <pre className="num-tabular min-w-0 max-w-full whitespace-pre-wrap break-all rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 text-[12px] text-[var(--text-primary)] sm:overflow-x-auto sm:whitespace-pre sm:break-normal">
-                      <code>{linuxCmd}</code>
-                    </pre>
-                  </div>
-                )}
-              </div>
-            </details>
-          )}
-
-          {/* Full 7-Section Markdown with mobile ~100 word progressive disclosure */}
-          {article?.markdown_vi && (
-            <details
-              open={articleExpanded}
-              onToggle={(e) => setArticleExpanded((e.currentTarget as HTMLDetailsElement).open)}
-              className="min-w-0 max-w-full overflow-x-hidden rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 sm:p-5"
-            >
-              <summary className="cursor-pointer list-none space-y-2">
-                <div className="flex items-center justify-between gap-2 text-[14px] font-semibold text-[var(--text-primary)]">
-                  <span className="inline-flex items-center gap-1.5">
-                    <ChevronRight size={15} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
-                    <span>Bài phân tích chi tiết 7 mục</span>
-                  </span>
-                  {!articleExpanded && (
-                    <span className="text-[12px] font-medium text-[var(--accent-text)]">
-                      … Xem thêm
-                    </span>
-                  )}
-                </div>
-                {!articleExpanded && articlePlainPreview.text && (
-                  <p className="radar-inline-prose pl-5 text-[var(--text-secondary)]">
-                    {articlePlainPreview.text}
-                    {articlePlainPreview.truncated ? '…' : ''}
-                  </p>
-                )}
-              </summary>
-              <div
-                className="radar-prose mt-4 border-t border-[var(--border-hairline)] pt-4"
-                dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(article.markdown_vi) }}
-              />
-            </details>
-          )}
-
-          {/* Collapsible GitHub Metadata (collapsed by default on both mobile & desktop) */}
-          {meta && (
-            <details className="min-w-0 max-w-full rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3.5 text-[13px]">
-              <summary className="flex cursor-pointer items-center gap-1.5 font-medium text-[var(--text-secondary)]">
-                <ChevronRight size={15} strokeWidth={1.5} />
-                <span>Thông tin cơ bản &amp; đầy đủ từ GitHub</span>
-              </summary>
-              <div className="mt-3 grid grid-cols-1 gap-2 border-t border-[var(--border-hairline)] pt-3 sm:grid-cols-2">
-                {meta.language && (
-                  <div>
-                    <span className="text-[var(--text-muted)]">Ngôn ngữ: </span>
-                    <span className="num-tabular text-[var(--text-primary)]">{meta.language}</span>
-                  </div>
-                )}
-                {meta.default_branch && (
-                  <div>
-                    <span className="text-[var(--text-muted)]">Nhánh chính: </span>
-                    <span className="num-tabular text-[var(--text-primary)]">{meta.default_branch}</span>
-                  </div>
-                )}
-                {meta.manifest_name && (
-                  <div>
-                    <span className="text-[var(--text-muted)]">Manifest: </span>
-                    <span className="num-tabular text-[var(--text-primary)]">{meta.manifest_name}</span>
-                  </div>
-                )}
-                {typeof meta.open_issues === 'number' && (
-                  <div>
-                    <span className="text-[var(--text-muted)]">Open issues: </span>
-                    <span className="num-tabular text-[var(--text-primary)]">{meta.open_issues}</span>
-                  </div>
-                )}
-                {meta.topics && meta.topics.length > 0 && (
-                  <div className="min-w-0 break-words sm:col-span-2">
-                    <span className="text-[var(--text-muted)]">Topics: </span>
-                    <span className="text-[var(--text-primary)]">{meta.topics.join(', ')}</span>
-                  </div>
-                )}
-              </div>
-            </details>
-          )}
+          </footer>
         </div>
-
-        {/* Mobile Sticky Footer */}
-        <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-2.5 sm:hidden">
-          <button
-            type="button"
-            onClick={requestClose}
-            className="radar-transition-surface inline-flex h-10 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)]"
-          >
-            <X size={14} strokeWidth={1.5} />
-            <span>Đóng</span>
-          </button>
-
-          <ShareLinkButton fullName={card.full_name} editionDate={editionDate} />
-
-          <a
-            href={card.github_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="radar-transition-surface inline-flex h-10 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)]"
-          >
-            <ExternalLink size={14} strokeWidth={1.5} />
-            <span>GitHub</span>
-          </a>
-        </footer>
       </div>
     </div>
   );

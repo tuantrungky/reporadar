@@ -352,6 +352,7 @@ describe('Public Digest Snapshot Scrubbing, Novelty & Vercel Publisher', () => {
     expect(okRes.status).toBe(200);
     expect(writtenPaths.sort()).toEqual([
       `digest/archive/${snapshot.edition_date}.json`,
+      'digest/feed.xml',
       'digest/index.json',
       'digest/latest.json',
     ]);

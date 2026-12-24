@@ -13,7 +13,9 @@
     }
   ],
   "rewrites": [
+    { "source": "/feed.xml", "destination": "/api/feed" },
+    { "source": "/r/:owner/:repo", "destination": "/api/share?repo=:owner/:repo" },
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/((?!api/|manifest\\.webmanifest$|icon\\.svg$|icon-.*\\.png$|apple-touch-icon\\.png$|assets/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|r/|feed\\.xml$|manifest\\.webmanifest$|icon\\.svg$|icon-.*\\.png$|apple-touch-icon\\.png$|assets/).*)", "destination": "/index.html" }
   ]
 }

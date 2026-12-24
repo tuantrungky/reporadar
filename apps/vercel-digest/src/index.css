@@ -6,7 +6,7 @@
   color-scheme: dark;
 
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif: Georgia, "Times New Roman", "Noto Serif", serif;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", "Noto Serif", serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --reader-font-size: 16px;
@@ -112,10 +112,6 @@
   --reader-font-family: var(--font-serif);
 }
 
-[data-font-family="mono"] {
-  --reader-font-family: var(--font-mono);
-}
-
 html,
 body {
   overflow-x: clip;
@@ -152,8 +148,17 @@ a[href]:active {
 }
 
 .num-tabular {
-  font-family: var(--font-mono);
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }
 
 .drawer-scroll {

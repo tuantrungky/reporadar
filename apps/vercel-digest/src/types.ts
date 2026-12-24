@@ -45,6 +45,30 @@ export interface PublicArticle {
     preview_image_url?: string | null;
     is_hero_image?: boolean;
   };
+  editorial_v2?: {
+    tieu_de: string;
+    tom_tat: string;
+    nen_thu_neu: string;
+    bo_qua_neu: string;
+    dung_de_lam_gi: string[];
+    rui_ro: Array<{
+      muc: 'cao' | 'vua' | 'thap';
+      ten: string;
+      tom_tat: string;
+      chi_tiet: string;
+      bang_chung?: string | null;
+    }>;
+    cai_dat: Array<{
+      he_dieu_hanh: string;
+      lenh: string;
+      verified_in_source?: boolean;
+    }>;
+    ky_thuat: string;
+    factcheck?: {
+      dat: boolean;
+      loi: Array<{ truong: string; ly_do: string }>;
+    };
+  };
 }
 
 export interface PublicDigestRepoCard {

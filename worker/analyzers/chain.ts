@@ -5,10 +5,12 @@ import {
 } from '../schemas.js';
 import { analyzeViaAgentBridge } from './bridge.js';
 import {
+  runEditorialFactCheck,
   StrataAnalyzer,
   StrataOfflineError,
   type AnalyzeRepoPromptInput,
 } from './strata.js';
+import { verifyEditorialV2AgainstSource } from './verify.js';
 
 export interface AnalyzerChainConfig {
   chain: string[];
@@ -19,6 +21,7 @@ export interface AnalyzerChainConfig {
   strataMaxTokens?: number;
   strataConnectTimeoutMs: number;
   strataReadTimeoutMs: number;
+  enableAiFactcheck?: boolean;
   agentBridgeUrl?: string;
   agentBridgeToken?: string;
   fetchImpl?: typeof fetch;
@@ -135,6 +138,43 @@ export function buildDeterministicMockAnalysis(
     compatibility_tags: isMcpOrSkill
       ? ['AGY', 'Hermes', 'OpenCode', 'Win', 'Linux', input.artifactType === 'MCP server' ? 'MCP' : 'Skill']
       : ['AGY', 'Win', 'Linux'],
+    editorial_v2: {
+      tieu_de: input.description
+        ? `${input.fullName.split('/')[1] ?? input.fullName}: ${input.description}`.slice(0, 70)
+        : input.fullName,
+      tom_tat:
+        input.description ||
+        `${input.fullName} là ${input.artifactType} thuộc nhóm ${input.layer}, hỗ trợ kiểm thử trong workflow agent.`,
+      nen_thu_neu:
+        recommendation === 'install'
+          ? `Nên thử nếu bạn đang tìm ${input.artifactType} cho quy trình ${input.layer}.`
+          : 'Nên theo dõi nếu bạn đang quan tâm nhóm công cụ này.',
+      bo_qua_neu:
+        recommendation === 'skip'
+          ? 'Bỏ qua nếu không khớp quy trình làm việc hằng ngày.'
+          : 'Bỏ qua nếu bạn đã có công cụ tương tự đang chạy ổn định.',
+      dung_de_lam_gi: [
+        input.description || `Cung cấp thành phần ${input.artifactType} thuộc lớp ${input.layer}.`,
+        'Kiểm tra mã nguồn và cấu trúc lệnh cài đặt trước khi tích hợp.',
+      ],
+      rui_ro: flags.map((f) => ({
+        muc: f === 'Curl script' ? ('cao' as const) : ('vua' as const),
+        ten: f,
+        tom_tat: `Phát hiện tín hiệu rủi ro ${f} khi rà soát nhanh.`,
+        chi_tiet: `Về bảo mật: phát hiện tín hiệu ${f} từ dữ liệu nguồn của ${input.fullName}.`,
+        bang_chung: null,
+      })),
+      cai_dat: [
+        {
+          he_dieu_hanh: 'Chung',
+          lenh: `git clone https://github.com/${input.fullName}.git`,
+        },
+      ],
+      ky_thuat:
+        input.rootEntries.length > 0
+          ? `Các tệp gốc ghi nhận: ${input.rootEntries.slice(0, 6).join(', ')}.`
+          : 'Chưa ghi nhận cây thư mục chi tiết từ nguồn.',
+    },
     markdown_vi: [
       `### 1. TL;DR`,
       `${input.fullName} là ${input.artifactType} thuộc lớp ${input.layer}. ${input.description}`,
@@ -180,9 +220,11 @@ export async function runAnalyzerChain(
     const engine = rawEngine.trim().toLowerCase();
 
     if (engine === 'mock') {
+      const mockRes = buildDeterministicMockAnalysis(input, 'mock');
+      const verified = verifyEditorialV2AgainstSource(mockRes, input);
       return {
         engine: 'mock',
-        structured: buildDeterministicMockAnalysis(input, 'mock'),
+        structured: verified.structured,
         warnings,
       };
     }
@@ -199,8 +241,28 @@ export async function runAnalyzerChain(
       });
 
       try {
-        const structured = await strata.analyze(input);
-        return { engine: 'strata', structured, warnings };
+        const rawStructured = await strata.analyze(input);
+        const verified = verifyEditorialV2AgainstSource(rawStructured, input);
+        for (const w of verified.diagnostics.warnings) {
+          warnings.push(w);
+        }
+        let finalStructured = verified.structured;
+        if (
+          config.enableAiFactcheck &&
+          finalStructured.editorial_v2 &&
+          finalStructured.workflow_fit.score >= 75
+        ) {
+          finalStructured = await runEditorialFactCheck(input, finalStructured, {
+            baseUrl: config.strataBaseUrl,
+            model: config.strataModel,
+            maxConcurrency: config.strataMaxConcurrency,
+            maxTokens: config.strataMaxTokens,
+            connectTimeoutMs: config.strataConnectTimeoutMs,
+            readTimeoutMs: config.strataReadTimeoutMs,
+            fetchImpl: config.fetchImpl,
+          });
+        }
+        return { engine: 'strata', structured: finalStructured, warnings };
       } catch (err) {
         if (err instanceof StrataOfflineError) {
           sawStrataOffline = true;
@@ -225,14 +287,15 @@ export async function runAnalyzerChain(
       }
 
       try {
-        const structured = await analyzeViaAgentBridge({
+        const rawStructured = await analyzeViaAgentBridge({
           bridgeUrl: config.agentBridgeUrl,
           token: config.agentBridgeToken ?? '',
           engine,
           input,
           fetchImpl: config.fetchImpl,
         });
-        return { engine, structured, warnings };
+        const verified = verifyEditorialV2AgainstSource(rawStructured, input);
+        return { engine, structured: verified.structured, warnings };
       } catch (err) {
         warnings.push(
           `${engine} bridge error: ${err instanceof Error ? err.message : 'offline'}`,

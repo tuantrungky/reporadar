@@ -265,7 +265,7 @@ export function DirectoryView({
             )}
           </div>
           <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            Khám phá bảng xếp hạng GoodAIList, đối chiếu trạng thái đã phân tích và đưa thẳng vào RepoRadar.
+            Duyệt bảng xếp hạng GoodAIList và đưa vào RepoRadar.
           </p>
         </div>
 

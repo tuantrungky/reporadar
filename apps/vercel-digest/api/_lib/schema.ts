@@ -103,6 +103,38 @@ export const PublicDigestRepoCardSchema = z.object({
           is_hero_image: z.boolean().optional(),
         })
         .optional(),
+      editorial_v2: z
+        .object({
+          tieu_de: z.string().max(120),
+          tom_tat: z.string().max(320),
+          nen_thu_neu: z.string(),
+          bo_qua_neu: z.string(),
+          dung_de_lam_gi: z.array(z.string()).max(6),
+          rui_ro: z.array(
+            z.object({
+              muc: z.enum(['cao', 'vua', 'thap']),
+              ten: z.string(),
+              tom_tat: z.string(),
+              chi_tiet: z.string(),
+              bang_chung: z.string().nullable().optional(),
+            }),
+          ),
+          cai_dat: z.array(
+            z.object({
+              he_dieu_hanh: z.string(),
+              lenh: z.string(),
+              verified_in_source: z.boolean().optional(),
+            }),
+          ),
+          ky_thuat: z.string(),
+          factcheck: z
+            .object({
+              dat: z.boolean(),
+              loi: z.array(z.object({ truong: z.string(), ly_do: z.string() })),
+            })
+            .optional(),
+        })
+        .optional(),
     })
     .optional(),
 });

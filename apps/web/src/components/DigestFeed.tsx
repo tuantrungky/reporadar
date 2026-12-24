@@ -489,7 +489,7 @@ export function DigestFeed({
               Báo sáng Công nghệ
             </h1>
             <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-              Ấn bản chọn lọc repo AI thịnh hành từ GoodAIList, được tóm tắt và chấm độ hợp stack bởi Strata.
+              Repo AI thịnh hành từ GoodAIList, tóm tắt bởi Strata.
             </p>
           </div>
 

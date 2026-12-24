@@ -140,4 +140,8 @@
      - Bật **`Tự động xuất bản lên Vercel`** nếu muốn mỗi lượt cron tự đẩy số báo mới nhất lên Vercel.
    - Bấm **Lưu cài đặt**, sau đó quay lại tab **Báo sáng** bấm **Xuất bản Vercel** (hoặc **Xuất JSON** / **Xuất MD**).
 
-> **Nguyên tắc an toàn:** Bản snapshot gửi lên Vercel được lọc bỏ toàn bộ secret, IP nội bộ (RFC 1918), ETag và đường dẫn máy chủ. Endpoint `POST /api/publish` kiểm tra Bearer token bằng `crypto.timingSafeEqual`, giới hạn payload 2MB, validate qua Zod và chỉ ghi vào 3 đường dẫn cho phép trên Blob (`digest/latest.json`, `digest/archive/YYYY-MM-DD.json`, `digest/index.json`).
+> **Nguyên tắc an toàn:** Bản snapshot gửi lên Vercel được lọc bỏ toàn bộ secret, IP nội bộ (RFC 1918), ETag và đường dẫn máy chủ. Endpoint `POST /api/publish` kiểm tra Bearer token bằng `crypto.timingSafeEqual`, giới hạn payload 2MB, validate qua Zod và chỉ ghi vào các đường dẫn cho phép trên Blob (`digest/latest.json`, `digest/archive/YYYY-MM-DD.json`, `digest/index.json`, `digest/feed.xml`).
+>
+> **Chia sẻ & RSS công khai:**
+> - **RSS 2.0 Feed:** `/feed.xml` (tự động cập nhật sau mỗi lượt xuất bản, phục vụ Feedly / Inoreader / Telegram RSS bot).
+> - **Rich Open Graph Preview:** `/r/<owner>/<repo>` (hỗ trợ `?date=YYYY-MM-DD` cho số báo cũ) trả HTML tĩnh chứa `og:title`, `og:description`, `og:image` cho Zalo / Facebook / Telegram rồi chuyển hướng về đúng bài trong giao diện đọc.

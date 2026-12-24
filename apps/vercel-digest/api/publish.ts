@@ -1,5 +1,6 @@
 import { list, put } from '@vercel/blob';
 import { safeCompareBearerToken } from './_lib/auth.js';
+import { renderRssFeedXml } from './_lib/rss.js';
 import {
   PublicDigestEditionIndexSchema,
   PublicDigestSnapshotSchema,
@@ -71,22 +72,39 @@ export async function handlePublishRequest(
   const archivePath = `digest/archive/${snapshot.edition_date}.json`;
   const latestPath = 'digest/latest.json';
   const indexPath = 'digest/index.json';
+  const feedPath = 'digest/feed.xml';
 
   const putFn = deps.putBlob ?? put;
   const listFn = deps.listBlobs ?? list;
   const fetchFn = deps.fetchImpl ?? fetch;
 
+  let baseUrl = 'https://reporadar.vercel.app';
+  try {
+    const reqUrl = new URL(request.url);
+    const proto = request.headers.get('x-forwarded-proto') || reqUrl.protocol.replace(/:$/, '') || 'https';
+    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || reqUrl.host;
+    if (host) baseUrl = `${proto}://${host}`;
+  } catch {
+    // keep default baseUrl
+  }
+
   const serializedSnapshot = JSON.stringify(snapshot);
+  const rssXml = renderRssFeedXml(snapshot, baseUrl);
   const putOpts = {
     access: 'public' as const,
     allowOverwrite: true,
     addRandomSuffix: false,
     contentType: 'application/json; charset=utf-8',
   };
+  const feedPutOpts = {
+    ...putOpts,
+    contentType: 'application/rss+xml; charset=utf-8',
+  };
 
   const [archiveBlob] = await Promise.all([
     putFn(archivePath, serializedSnapshot, putOpts),
     putFn(latestPath, serializedSnapshot, putOpts),
+    putFn(feedPath, rssXml, feedPutOpts),
   ]);
 
   let existingEditions: PublicDigestEditionSummary[] = [];

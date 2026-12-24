@@ -166,6 +166,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [strataMaxTokens, setStrataMaxTokens] = useState(16384);
   const [strataConnectMs, setStrataConnectMs] = useState(3000);
   const [strataReadMs, setStrataReadMs] = useState(240000);
+  const [enableAiFactcheck, setEnableAiFactcheck] = useState(false);
 
   const [bridgeMode, setBridgeMode] = useState<'mock' | 'http'>('mock');
   const [bridgeUrl, setBridgeUrl] = useState('');
@@ -199,6 +200,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setStrataMaxTokens(res.values.STRATA_MAX_TOKENS ?? 16384);
     setStrataConnectMs(res.values.STRATA_CONNECT_TIMEOUT_MS);
     setStrataReadMs(res.values.STRATA_READ_TIMEOUT_MS);
+    setEnableAiFactcheck(Boolean(res.values.ENABLE_AI_FACTCHECK));
     setBridgeMode(res.values.BRIDGE_MODE);
     setBridgeUrl(res.values.AGENT_BRIDGE_URL);
     setEnableNotify(res.values.ENABLE_HERMES_NOTIFY);
@@ -288,6 +290,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         STRATA_MAX_TOKENS: Number(strataMaxTokens),
         STRATA_CONNECT_TIMEOUT_MS: Number(strataConnectMs),
         STRATA_READ_TIMEOUT_MS: Number(strataReadMs),
+        ENABLE_AI_FACTCHECK: enableAiFactcheck,
         BRIDGE_MODE: bridgeMode,
         AGENT_BRIDGE_URL: bridgeUrl.trim(),
         ENABLE_HERMES_NOTIFY: enableNotify,
@@ -368,7 +371,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             )}
           </div>
           <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            Cấu hình nguồn dữ liệu, Strata LLM, Agent Bridge và kiểm tra kết nối trực tiếp.
+            Cấu hình nguồn dữ liệu, Strata LLM và Agent Bridge.
           </p>
         </div>
 
@@ -758,6 +761,19 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             ))}
           </div>
         </div>
+
+        <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={enableAiFactcheck}
+            onChange={(e) => {
+              setEnableAiFactcheck(e.target.checked);
+              markDirty();
+            }}
+            className="h-4 w-4 rounded border-[var(--border-strong)]"
+          />
+          <span>Bật lượt tự kiểm chứng AI (ENABLE_AI_FACTCHECK) cho bài Fit từ 75 trở lên</span>
+        </label>
 
         <TestButtonWithResult
           target="strata"

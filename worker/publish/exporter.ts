@@ -110,6 +110,7 @@ function parsePublicArticle(
       risks_and_trust: parsed.risks_and_trust as PublicArticle['risks_and_trust'],
       workflow_fit: parsed.workflow_fit as PublicArticle['workflow_fit'],
       raw_metadata_snapshot: parsed.raw_metadata_snapshot as PublicArticle['raw_metadata_snapshot'],
+      editorial_v2: parsed.editorial_v2 as PublicArticle['editorial_v2'],
     };
     return scrubUnknownDeep(article, extraSecrets);
   } catch {

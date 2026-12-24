@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   EcosystemRelationSchema,
+  EditorialV2Schema,
   RawMetadataSnapshotSchema,
   ReleaseDeltaSchema,
   RisksAndTrustSchema,
@@ -26,6 +27,7 @@ export const PublicArticleSchema = z.object({
   risks_and_trust: RisksAndTrustSchema.optional(),
   workflow_fit: WorkflowFitSchema.optional(),
   raw_metadata_snapshot: RawMetadataSnapshotSchema.optional(),
+  editorial_v2: EditorialV2Schema.optional(),
 });
 export type PublicArticle = z.infer<typeof PublicArticleSchema>;
 

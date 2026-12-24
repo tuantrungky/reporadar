@@ -290,6 +290,7 @@ export interface PublicSettingsResponse {
     STRATA_MAX_TOKENS: number;
     STRATA_CONNECT_TIMEOUT_MS: number;
     STRATA_READ_TIMEOUT_MS: number;
+    ENABLE_AI_FACTCHECK: boolean;
     BRIDGE_MODE: 'mock' | 'http';
     AGENT_BRIDGE_URL: string;
     ENABLE_HERMES_NOTIFY: boolean;

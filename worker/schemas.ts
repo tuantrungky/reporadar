@@ -186,6 +186,44 @@ export const RawMetadataSnapshotSchema = z.object({
 });
 export type RawMetadataSnapshot = z.infer<typeof RawMetadataSnapshotSchema>;
 
+export const EditorialV2RiskLevelSchema = z.enum(['cao', 'vua', 'thap']);
+export type EditorialV2RiskLevel = z.infer<typeof EditorialV2RiskLevelSchema>;
+
+export const EditorialV2RiskSchema = z.object({
+  muc: EditorialV2RiskLevelSchema,
+  ten: z.string(),
+  tom_tat: z.string(),
+  chi_tiet: z.string(),
+  bang_chung: z.string().nullable().optional(),
+});
+export type EditorialV2Risk = z.infer<typeof EditorialV2RiskSchema>;
+
+export const EditorialV2InstallSchema = z.object({
+  he_dieu_hanh: z.string(),
+  lenh: z.string(),
+  verified_in_source: z.boolean().optional(),
+});
+export type EditorialV2Install = z.infer<typeof EditorialV2InstallSchema>;
+
+export const EditorialV2FactCheckSchema = z.object({
+  dat: z.boolean(),
+  loi: z.array(z.object({ truong: z.string(), ly_do: z.string() })),
+});
+export type EditorialV2FactCheck = z.infer<typeof EditorialV2FactCheckSchema>;
+
+export const EditorialV2Schema = z.object({
+  tieu_de: z.string().max(120),
+  tom_tat: z.string().max(320),
+  nen_thu_neu: z.string(),
+  bo_qua_neu: z.string(),
+  dung_de_lam_gi: z.array(z.string()).max(6),
+  rui_ro: z.array(EditorialV2RiskSchema),
+  cai_dat: z.array(EditorialV2InstallSchema),
+  ky_thuat: z.string(),
+  factcheck: EditorialV2FactCheckSchema.optional(),
+});
+export type EditorialV2 = z.infer<typeof EditorialV2Schema>;
+
 export const RepoAnalysisStructuredSchema = z.object({
   tldr: z.string().min(10),
   quick_info: QuickInfoSchema,
@@ -198,6 +236,7 @@ export const RepoAnalysisStructuredSchema = z.object({
   usefulness_summary: UsefulnessSummarySchema.optional(),
   ecosystem_relation: EcosystemRelationSchema.optional(),
   raw_metadata_snapshot: RawMetadataSnapshotSchema.optional(),
+  editorial_v2: EditorialV2Schema.optional(),
   markdown_vi: z.string().min(30),
 });
 export type RepoAnalysisStructured = z.infer<typeof RepoAnalysisStructuredSchema>;

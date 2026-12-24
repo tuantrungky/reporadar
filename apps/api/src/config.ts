@@ -30,6 +30,7 @@ export interface AppConfig {
   strataMaxTokens: number;
   strataConnectTimeoutMs: number;
   strataReadTimeoutMs: number;
+  enableAiFactcheck?: boolean;
   bridgeMode: BridgeMode;
   agentBridgeUrl: string;
   agentBridgeToken: string;
@@ -131,6 +132,7 @@ export function loadConfig(): AppConfig {
     strataMaxTokens: parseIntSafe(process.env.STRATA_MAX_TOKENS, 16384),
     strataConnectTimeoutMs: parseIntSafe(process.env.STRATA_CONNECT_TIMEOUT_MS, 3000),
     strataReadTimeoutMs: parseIntSafe(process.env.STRATA_READ_TIMEOUT_MS, 240000),
+    enableAiFactcheck: parseBool(process.env.ENABLE_AI_FACTCHECK, false),
     bridgeMode: parseBridgeMode(process.env.BRIDGE_MODE),
     agentBridgeUrl: process.env.AGENT_BRIDGE_URL || 'http://127.0.0.1:8991',
     agentBridgeToken: process.env.AGENT_BRIDGE_TOKEN || '',
