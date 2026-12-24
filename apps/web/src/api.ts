@@ -8,6 +8,7 @@ import type {
   NewsClusterItem,
   NewsClusterStatus,
   NewsClustersResponse,
+  NewsBulkTaskStatus,
   NewsDeepAnalysis,
   NewsRegion,
   NewsSourceItem,
@@ -486,5 +487,26 @@ export function resummarizeNewsCluster(
     method: 'POST',
     body: JSON.stringify({}),
     signal,
+  });
+}
+
+export function fetchNewsBulkTaskStatus(): Promise<NewsBulkTaskStatus> {
+  return requestJson<NewsBulkTaskStatus>('/api/news/bulk-task/status');
+}
+
+export function startNewsBulkTask(payload: {
+  kind: 'resummarize' | 'deep_dive';
+  ids: string[];
+}): Promise<{ ok: boolean; status: NewsBulkTaskStatus }> {
+  return requestJson<{ ok: boolean; status: NewsBulkTaskStatus }>('/api/news/bulk-task/start', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function stopNewsBulkTask(): Promise<{ ok: boolean; wasRunning: boolean }> {
+  return requestJson<{ ok: boolean; wasRunning: boolean }>('/api/news/bulk-task/stop', {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
 }

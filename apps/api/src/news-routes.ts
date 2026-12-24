@@ -6,6 +6,7 @@ import {
   fetchNewsSource,
   type DispatchFetchOptions,
 } from '../../../worker/news/fetchers/index.js';
+import { decodeXmlEntities } from '../../../worker/news/fetchers/rss.js';
 import { ingestManualNewsLink, type ManualIngestDeps } from '../../../worker/news/ingest.js';
 import {
   NewsDeepAnalysisSchema,
@@ -104,6 +105,70 @@ const bulkClusterStatusSchema = z.object({
   status: clusterStatusSchema,
 });
 
+const startBulkTaskSchema = z.object({
+  kind: z.enum(['resummarize', 'deep_dive']),
+  ids: z.array(z.string().min(1)).min(1).max(500),
+});
+
+export interface NewsBulkTaskStatus {
+  running: boolean;
+  kind: 'idle' | 'resummarize' | 'deep_dive';
+  currentIndex: number;
+  total: number;
+  currentClusterId: string;
+  currentTitle: string;
+  succeeded: number;
+  fallbackCount: number;
+  failed: number;
+  skipped: number;
+  cancelled: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastError: string | null;
+  recentLogs: string[];
+}
+
+const INITIAL_BULK_TASK_STATUS: NewsBulkTaskStatus = {
+  running: false,
+  kind: 'idle',
+  currentIndex: 0,
+  total: 0,
+  currentClusterId: '',
+  currentTitle: '',
+  succeeded: 0,
+  fallbackCount: 0,
+  failed: 0,
+  skipped: 0,
+  cancelled: false,
+  startedAt: null,
+  finishedAt: null,
+  lastError: null,
+  recentLogs: [],
+};
+
+let bulkTaskStatus: NewsBulkTaskStatus = { ...INITIAL_BULK_TASK_STATUS, recentLogs: [] };
+let bulkTaskAbortController: AbortController | null = null;
+
+export function getNewsBulkTaskStatus(): NewsBulkTaskStatus {
+  return {
+    ...bulkTaskStatus,
+    recentLogs: [...bulkTaskStatus.recentLogs],
+  };
+}
+
+export function requestNewsBulkTaskStop(): { ok: boolean; wasRunning: boolean } {
+  if (!bulkTaskStatus.running || !bulkTaskAbortController) {
+    return { ok: true, wasRunning: false };
+  }
+  bulkTaskAbortController.abort('user_stop');
+  bulkTaskStatus = {
+    ...bulkTaskStatus,
+    cancelled: true,
+    recentLogs: [...bulkTaskStatus.recentLogs, 'Đang gửi yêu cầu dừng tác vụ hàng loạt…'].slice(-15),
+  };
+  return { ok: true, wasRunning: true };
+}
+
 function toBoolean(value: unknown): boolean {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return value !== 0;
@@ -149,10 +214,10 @@ function mapClusterRow(row: Row | undefined) {
   return {
     id: String(row.id),
     region: (row.region === 'vn' ? 'vn' : 'intl') as NewsRegion,
-    headline_vi: String(row.headline_vi ?? ''),
-    summary_vi: String(row.summary_vi ?? ''),
-    detail_vi: String(row.detail_vi ?? ''),
-    takeaway_vi: String(row.takeaway_vi ?? ''),
+    headline_vi: decodeXmlEntities(String(row.headline_vi ?? '')),
+    summary_vi: decodeXmlEntities(String(row.summary_vi ?? '')),
+    detail_vi: decodeXmlEntities(String(row.detail_vi ?? '')),
+    takeaway_vi: decodeXmlEntities(String(row.takeaway_vi ?? '')),
     category: String(row.category ?? 'AI'),
     trust_level: (row.trust_level ?? 'multi_source') as NewsTrustLevel,
     importance_score: Number(row.importance_score ?? 0),
@@ -479,184 +544,447 @@ export function createNewsRouter(
     }
   });
 
+  const executeClusterResummarize = async (id: string, signal?: AbortSignal) => {
+    const clusterRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as
+      | Row
+      | undefined;
+    if (!clusterRow) {
+      return { notFound: true as const };
+    }
+
+    const itemRows = db
+      .prepare(
+        `SELECT ni.*, COALESCE(ns.name, ni.source_id) AS source_name,
+                COALESCE(ns.kind, 'rss') AS source_kind,
+                COALESCE(ns.weight, 1.0) AS source_weight
+           FROM news_items ni
+           LEFT JOIN news_sources ns ON ns.id = ni.source_id
+          WHERE ni.cluster_id = ?
+          ORDER BY ni.engagement_score DESC, ni.published_at DESC`,
+      )
+      .all(id) as Row[];
+
+    const existingLinks = parseSourceLinks(clusterRow.source_links_json)
+      .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'));
+
+    const sourceRows = db
+      .prepare('SELECT id, name, kind, region FROM news_sources')
+      .all() as Array<{ id: string; name: string; kind: NewsSourceKind; region: NewsRegion }>;
+    const sourceById = new Map(sourceRows.map((s) => [s.id, s]));
+
+    const enrichedLinks = existingLinks.map((entry) => {
+      const srcId = String(entry.source_id ?? '');
+      const srcMeta = sourceById.get(srcId);
+      const linkUrl = String(entry.url ?? '').trim().replace(/\/+$/, '');
+      const matched = itemRows.find((it) => {
+        const u1 = String(it.url ?? '').trim().replace(/\/+$/, '');
+        const u2 = String(it.canonical_url ?? '').trim().replace(/\/+$/, '');
+        return (linkUrl && (u1 === linkUrl || u2 === linkUrl)) || (srcId && String(it.source_id) === srcId);
+      });
+      return {
+        title: String(entry.title ?? matched?.title ?? srcMeta?.name ?? 'Nguồn'),
+        url: String(entry.url ?? matched?.url ?? ''),
+        source_id: srcId,
+        kind: String(entry.kind ?? srcMeta?.kind ?? matched?.source_kind ?? 'rss') as NewsSourceKind,
+        ...(srcMeta?.name || matched?.source_name
+          ? { source_name: String(srcMeta?.name ?? matched?.source_name) }
+          : {}),
+        region: (srcMeta?.region ?? matched?.region ?? (clusterRow.region === 'vn' ? 'vn' : 'intl')) as NewsRegion,
+        ...(entry.author || matched?.author
+          ? { author: String(entry.author ?? matched?.author) }
+          : {}),
+      };
+    });
+
+    const region: NewsRegion =
+      clusterRow.region === 'vn' ||
+      id.startsWith('clu-vn-') ||
+      (itemRows.length > 0 && itemRows.every((r) => r.region === 'vn'))
+        ? 'vn'
+        : 'intl';
+
+    const draftItems =
+      itemRows.length > 0
+        ? itemRows.map((r) => ({
+            id: String(r.id),
+            source_id: String(r.source_id),
+            source_name: String(r.source_name ?? r.source_id),
+            source_kind: String(r.source_kind ?? 'rss') as NewsSourceKind,
+            source_weight: Number(r.source_weight ?? 1),
+            external_id: r.external_id ? String(r.external_id) : null,
+            url: String(r.url),
+            canonical_url: String(r.canonical_url || r.url),
+            title: String(r.title),
+            summary_raw: String(r.summary_raw ?? ''),
+            author: r.author ? String(r.author) : null,
+            media_type: (r.media_type ?? 'article') as NewsMediaType,
+            thumbnail_url: r.thumbnail_url ? String(r.thumbnail_url) : null,
+            embed_url: r.embed_url ? String(r.embed_url) : null,
+            engagement_score: Number(r.engagement_score ?? 0),
+            region: (r.region === 'vn' ? 'vn' : 'intl') as NewsRegion,
+            published_at: r.published_at ? String(r.published_at) : null,
+          }))
+        : enrichedLinks.map((link, idx) => ({
+            source_id: link.source_id || `src-${idx}`,
+            source_name: link.source_name,
+            source_kind: link.kind,
+            source_weight: 1,
+            external_id: null,
+            url: link.url,
+            canonical_url: link.url,
+            title: link.title || String(clusterRow.headline_vi ?? ''),
+            summary_raw: String(clusterRow.summary_vi ?? ''),
+            author: link.author ?? null,
+            media_type: (clusterRow.primary_media_type ?? 'article') as NewsMediaType,
+            thumbnail_url: null,
+            embed_url: null,
+            engagement_score: Number(clusterRow.importance_score ?? 0),
+            region,
+            published_at: null,
+          }));
+
+    const primaryTitle = String(draftItems[0]?.title ?? clusterRow.headline_vi ?? 'Cập nhật AI');
+    const draft: NewsClusterDraft = {
+      id,
+      region,
+      primary_title: primaryTitle,
+      primary_media_type: (clusterRow.primary_media_type ?? 'article') as NewsMediaType,
+      hero_image_url: clusterRow.hero_image_url ? String(clusterRow.hero_image_url) : null,
+      video_embed_url: clusterRow.video_embed_url ? String(clusterRow.video_embed_url) : null,
+      items: draftItems,
+      vn_matches: [],
+      vn_match_count: 0,
+      intl_heat_score: Number(clusterRow.importance_score ?? 50),
+      vn_gap_estimate: clusterRow.vn_gap_estimate == null ? 0 : Number(clusterRow.vn_gap_estimate),
+      trust_level: (clusterRow.trust_level ?? 'multi_source') as NewsTrustLevel,
+      is_ai_slop_media: toBoolean(clusterRow.is_ai_slop_media),
+      has_manual_item: itemRows.some((r) => Number(r.is_manual ?? 0) === 1),
+      source_links: enrichedLinks,
+    };
+
+    const effective = getEffectiveConfig(db, config);
+    if (!deps.clusterSummarizer || deps.fetchImpl) {
+      await enrichClusterDraftFromWeb(db, draft, {
+        fetchImpl: deps.fetchImpl,
+        dnsLookup: deps.dnsLookup,
+        signal,
+      }).catch(() => {});
+    }
+    const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
+    const sumRes = await summarizer(draft, {
+      baseUrl: effective.strataBaseUrl,
+      model: effective.strataModel,
+      readTimeoutMs: effective.strataReadTimeoutMs,
+      maxTokens: effective.strataMaxTokens,
+      signal,
+    });
+    if (signal?.aborted) {
+      return { notFound: false as const, cancelled: true as const };
+    }
+    const summary: NewsClusterSummary = sumRes.summary;
+    const nowIso = new Date().toISOString();
+
+    db.prepare(
+      `UPDATE news_clusters
+       SET region = ?,
+           headline_vi = ?,
+           summary_vi = ?,
+           detail_vi = ?,
+           takeaway_vi = ?,
+           category = ?,
+           trust_level = ?,
+           importance_score = ?,
+           safety_ok = ?,
+           hero_image_url = COALESCE(?, hero_image_url),
+           source_links_json = ?,
+           updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      region,
+      summary.headline_vi,
+      summary.summary_vi,
+      region === 'vn' ? summary.detail_vi : summary.detail_vi || summary.summary_vi,
+      summary.takeaway_vi,
+      summary.category,
+      summary.trust_level,
+      summary.importance_score,
+      summary.safety_ok ? 1 : 0,
+      draft.hero_image_url,
+      JSON.stringify(enrichedLinks),
+      nowIso,
+      id,
+    );
+
+    const updatedRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    return {
+      notFound: false as const,
+      cancelled: false as const,
+      usedFallback: sumRes.usedFallback,
+      error: sumRes.error,
+      item: mapClusterRow(updatedRow),
+    };
+  };
+
+  const executeClusterDeepDive = async (id: string) => {
+    const clusterRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as
+      | Row
+      | undefined;
+    if (!clusterRow) {
+      return { notFound: true as const };
+    }
+
+    const itemRows = db
+      .prepare(
+        `SELECT title, url, summary_raw, media_type, source_id, published_at
+         FROM news_items
+         WHERE cluster_id = ?
+         ORDER BY engagement_score DESC, published_at DESC`,
+      )
+      .all(id) as Array<{
+      title: string;
+      url: string;
+      summary_raw: string;
+      media_type: string;
+      source_id: string;
+      published_at: string | null;
+    }>;
+
+    const sourceLinks = parseSourceLinks(clusterRow.source_links_json)
+      .filter((entry): entry is Record<string, unknown> =>
+        Boolean(entry && typeof entry === 'object'),
+      )
+      .map((entry) => ({
+        title: String(entry.title ?? ''),
+        url: String(entry.url ?? ''),
+        source_id: entry.source_id ? String(entry.source_id) : undefined,
+        kind: entry.kind ? String(entry.kind) : undefined,
+      }))
+      .filter((entry) => entry.url.length > 0);
+
+    const effective = getEffectiveConfig(db, config);
+    const runner = deps.deepDiveRunner ?? runNewsDeepDive;
+    const fetchOptions: DispatchFetchOptions = {};
+    if (deps.fetchImpl) fetchOptions.fetchImpl = deps.fetchImpl;
+    if (deps.dnsLookup) fetchOptions.dnsLookup = deps.dnsLookup;
+
+    const deepAnalysis = await runner(
+      {
+        cluster: {
+          id,
+          headline_vi: String(clusterRow.headline_vi ?? ''),
+          summary_vi: String(clusterRow.summary_vi ?? ''),
+          detail_vi: String(clusterRow.detail_vi ?? ''),
+          takeaway_vi: String(clusterRow.takeaway_vi ?? ''),
+          category: String(clusterRow.category ?? 'AI'),
+          trust_level: (clusterRow.trust_level ?? 'multi_source') as NewsTrustLevel,
+          importance_score: Number(clusterRow.importance_score ?? 0),
+          vn_gap_estimate:
+            clusterRow.vn_gap_estimate == null ? null : Number(clusterRow.vn_gap_estimate),
+          primary_media_type: String(clusterRow.primary_media_type ?? 'article'),
+          source_links: sourceLinks,
+        },
+        items: itemRows,
+        readerProfile: effective.readerProfile ?? '',
+      },
+      {
+        baseUrl: effective.strataBaseUrl,
+        model: effective.strataModel,
+        maxTokens: effective.strataMaxTokens,
+        readTimeoutMs: effective.strataReadTimeoutMs,
+        fetchImpl: deps.fetchImpl,
+        fetchOptions,
+      },
+    );
+
+    db.prepare(
+      `UPDATE news_clusters
+       SET deep_analysis_json = ?, deep_analyzed_at = ?, deep_engine = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(
+      JSON.stringify(deepAnalysis),
+      deepAnalysis.analyzed_at,
+      deepAnalysis.engine,
+      deepAnalysis.analyzed_at,
+      id,
+    );
+
+    return {
+      notFound: false as const,
+      deepAnalysis,
+    };
+  };
+
+  router.get('/bulk-task/status', (c) => {
+    return c.json(getNewsBulkTaskStatus());
+  });
+
+  router.post('/bulk-task/stop', (c) => {
+    return c.json(requestNewsBulkTaskStop());
+  });
+
+  router.post('/bulk-task/start', async (c) => {
+    if (bulkTaskStatus.running) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Đang có tác vụ hàng loạt khác đang chạy trên server. Vui lòng đợi hoặc bấm Dừng ngay.',
+          status: getNewsBulkTaskStatus(),
+        },
+        409,
+      );
+    }
+
+    let payload: unknown;
+    try {
+      payload = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON body', code: 'INVALID_BODY' }, 400);
+    }
+
+    const parsed = startBulkTaskSchema.safeParse(payload);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error:
+            parsed.error.issues.map((i) => i.message).join(', ') || 'Invalid bulk task payload',
+          code: 'INVALID_BODY',
+        },
+        400,
+      );
+    }
+
+    const uniqueIds = Array.from(new Set(parsed.data.ids));
+    const kind = parsed.data.kind;
+    const ac = new AbortController();
+    bulkTaskAbortController = ac;
+    const startedAt = new Date().toISOString();
+    bulkTaskStatus = {
+      ...INITIAL_BULK_TASK_STATUS,
+      running: true,
+      kind,
+      total: uniqueIds.length,
+      startedAt,
+      recentLogs: [
+        `Bắt đầu ${kind === 'resummarize' ? 'Tóm tắt lại AI' : 'Tìm hiểu sâu'} ${uniqueIds.length} bài (tuần tự FIFO trên server).`,
+      ],
+    };
+
+    const pushBulkLog = (line: string) => {
+      bulkTaskStatus = {
+        ...bulkTaskStatus,
+        recentLogs: [...bulkTaskStatus.recentLogs, line].slice(-15),
+      };
+    };
+
+    void (async () => {
+      try {
+        for (let i = 0; i < uniqueIds.length; i += 1) {
+          if (ac.signal.aborted) break;
+          const clusterId = uniqueIds[i]!;
+          let headline = clusterId;
+          try {
+            const titleRow = db
+              .prepare('SELECT headline_vi FROM news_clusters WHERE id = ?')
+              .get(clusterId) as { headline_vi?: string } | undefined;
+            if (titleRow?.headline_vi) headline = decodeXmlEntities(titleRow.headline_vi);
+          } catch {
+            // DB may have closed during tests
+            break;
+          }
+
+          bulkTaskStatus = {
+            ...bulkTaskStatus,
+            currentIndex: i + 1,
+            currentClusterId: clusterId,
+            currentTitle: headline,
+          };
+
+          try {
+            if (kind === 'resummarize') {
+              const res = await executeClusterResummarize(clusterId, ac.signal);
+              if (res.notFound) {
+                bulkTaskStatus = { ...bulkTaskStatus, skipped: bulkTaskStatus.skipped + 1 };
+              } else if (res.cancelled || ac.signal.aborted) {
+                break;
+              } else if (res.usedFallback) {
+                bulkTaskStatus = {
+                  ...bulkTaskStatus,
+                  fallbackCount: bulkTaskStatus.fallbackCount + 1,
+                  lastError: res.error ?? null,
+                };
+                pushBulkLog(`Dự phòng (${i + 1}/${uniqueIds.length}): ${headline.slice(0, 60)}`);
+              } else {
+                bulkTaskStatus = { ...bulkTaskStatus, succeeded: bulkTaskStatus.succeeded + 1 };
+                pushBulkLog(`Xong (${i + 1}/${uniqueIds.length}): ${headline.slice(0, 60)}`);
+              }
+            } else {
+              const res = await executeClusterDeepDive(clusterId);
+              if (res.notFound) {
+                bulkTaskStatus = { ...bulkTaskStatus, skipped: bulkTaskStatus.skipped + 1 };
+              } else if (ac.signal.aborted) {
+                break;
+              } else if (res.deepAnalysis.engine === 'fallback') {
+                bulkTaskStatus = {
+                  ...bulkTaskStatus,
+                  fallbackCount: bulkTaskStatus.fallbackCount + 1,
+                };
+                pushBulkLog(`Dự phòng SWOT (${i + 1}/${uniqueIds.length}): ${headline.slice(0, 60)}`);
+              } else {
+                bulkTaskStatus = { ...bulkTaskStatus, succeeded: bulkTaskStatus.succeeded + 1 };
+                pushBulkLog(`Xong SWOT (${i + 1}/${uniqueIds.length}): ${headline.slice(0, 60)}`);
+              }
+            }
+          } catch (err) {
+            if (ac.signal.aborted) break;
+            const msg = errorMessage(err);
+            bulkTaskStatus = {
+              ...bulkTaskStatus,
+              failed: bulkTaskStatus.failed + 1,
+              lastError: msg,
+            };
+            pushBulkLog(`Lỗi (${i + 1}/${uniqueIds.length}): ${msg.slice(0, 80)}`);
+          }
+        }
+      } finally {
+        const wasCancelled = ac.signal.aborted;
+        pushBulkLog(
+          wasCancelled
+            ? `Đã dừng: ${bulkTaskStatus.succeeded}/${bulkTaskStatus.total} bài xong.`
+            : `Hoàn tất: ${bulkTaskStatus.succeeded}/${bulkTaskStatus.total} thành công, ${bulkTaskStatus.fallbackCount} dự phòng, ${bulkTaskStatus.failed} lỗi.`,
+        );
+        bulkTaskStatus = {
+          ...bulkTaskStatus,
+          running: false,
+          cancelled: wasCancelled,
+          currentClusterId: '',
+          currentTitle: '',
+          finishedAt: new Date().toISOString(),
+        };
+        if (bulkTaskAbortController === ac) {
+          bulkTaskAbortController = null;
+        }
+      }
+    })();
+
+    return c.json({ ok: true, status: getNewsBulkTaskStatus() }, 202);
+  });
+
   router.post('/clusters/:id/resummarize', async (c) => {
     const id = c.req.param('id');
     try {
-      const clusterRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as
-        | Row
-        | undefined;
-      if (!clusterRow) {
+      const res = await executeClusterResummarize(id, c.req.raw.signal);
+      if (res.notFound) {
         return c.json({ ok: false, error: 'Cluster not found' }, 404);
       }
-
-      const itemRows = db
-        .prepare(
-          `SELECT ni.*, COALESCE(ns.name, ni.source_id) AS source_name,
-                  COALESCE(ns.kind, 'rss') AS source_kind,
-                  COALESCE(ns.weight, 1.0) AS source_weight
-             FROM news_items ni
-             LEFT JOIN news_sources ns ON ns.id = ni.source_id
-            WHERE ni.cluster_id = ?
-            ORDER BY ni.engagement_score DESC, ni.published_at DESC`,
-        )
-        .all(id) as Row[];
-
-      const existingLinks = parseSourceLinks(clusterRow.source_links_json)
-        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'));
-
-      const sourceRows = db
-        .prepare('SELECT id, name, kind, region FROM news_sources')
-        .all() as Array<{ id: string; name: string; kind: NewsSourceKind; region: NewsRegion }>;
-      const sourceById = new Map(sourceRows.map((s) => [s.id, s]));
-
-      const enrichedLinks = existingLinks.map((entry) => {
-        const srcId = String(entry.source_id ?? '');
-        const srcMeta = sourceById.get(srcId);
-        const linkUrl = String(entry.url ?? '').trim().replace(/\/+$/, '');
-        const matched = itemRows.find((it) => {
-          const u1 = String(it.url ?? '').trim().replace(/\/+$/, '');
-          const u2 = String(it.canonical_url ?? '').trim().replace(/\/+$/, '');
-          return (linkUrl && (u1 === linkUrl || u2 === linkUrl)) || (srcId && String(it.source_id) === srcId);
-        });
-        return {
-          title: String(entry.title ?? matched?.title ?? srcMeta?.name ?? 'Nguồn'),
-          url: String(entry.url ?? matched?.url ?? ''),
-          source_id: srcId,
-          kind: String(entry.kind ?? srcMeta?.kind ?? matched?.source_kind ?? 'rss') as NewsSourceKind,
-          ...(srcMeta?.name || matched?.source_name
-            ? { source_name: String(srcMeta?.name ?? matched?.source_name) }
-            : {}),
-          region: (srcMeta?.region ?? matched?.region ?? (clusterRow.region === 'vn' ? 'vn' : 'intl')) as NewsRegion,
-          ...(entry.author || matched?.author
-            ? { author: String(entry.author ?? matched?.author) }
-            : {}),
-        };
-      });
-
-      const region: NewsRegion =
-        clusterRow.region === 'vn' ||
-        id.startsWith('clu-vn-') ||
-        (itemRows.length > 0 && itemRows.every((r) => r.region === 'vn'))
-          ? 'vn'
-          : 'intl';
-
-      const draftItems =
-        itemRows.length > 0
-          ? itemRows.map((r) => ({
-              id: String(r.id),
-              source_id: String(r.source_id),
-              source_name: String(r.source_name ?? r.source_id),
-              source_kind: String(r.source_kind ?? 'rss') as NewsSourceKind,
-              source_weight: Number(r.source_weight ?? 1),
-              external_id: r.external_id ? String(r.external_id) : null,
-              url: String(r.url),
-              canonical_url: String(r.canonical_url || r.url),
-              title: String(r.title),
-              summary_raw: String(r.summary_raw ?? ''),
-              author: r.author ? String(r.author) : null,
-              media_type: (r.media_type ?? 'article') as NewsMediaType,
-              thumbnail_url: r.thumbnail_url ? String(r.thumbnail_url) : null,
-              embed_url: r.embed_url ? String(r.embed_url) : null,
-              engagement_score: Number(r.engagement_score ?? 0),
-              region: (r.region === 'vn' ? 'vn' : 'intl') as NewsRegion,
-              published_at: r.published_at ? String(r.published_at) : null,
-            }))
-          : enrichedLinks.map((link, idx) => ({
-              source_id: link.source_id || `src-${idx}`,
-              source_name: link.source_name,
-              source_kind: link.kind,
-              source_weight: 1,
-              external_id: null,
-              url: link.url,
-              canonical_url: link.url,
-              title: link.title || String(clusterRow.headline_vi ?? ''),
-              summary_raw: String(clusterRow.summary_vi ?? ''),
-              author: link.author ?? null,
-              media_type: (clusterRow.primary_media_type ?? 'article') as NewsMediaType,
-              thumbnail_url: null,
-              embed_url: null,
-              engagement_score: Number(clusterRow.importance_score ?? 0),
-              region,
-              published_at: null,
-            }));
-
-      const primaryTitle =
-        String(draftItems[0]?.title ?? clusterRow.headline_vi ?? 'Cập nhật AI');
-      const draft: NewsClusterDraft = {
-        id,
-        region,
-        primary_title: primaryTitle,
-        primary_media_type: (clusterRow.primary_media_type ?? 'article') as NewsMediaType,
-        hero_image_url: clusterRow.hero_image_url ? String(clusterRow.hero_image_url) : null,
-        video_embed_url: clusterRow.video_embed_url ? String(clusterRow.video_embed_url) : null,
-        items: draftItems,
-        vn_matches: [],
-        vn_match_count: 0,
-        intl_heat_score: Number(clusterRow.importance_score ?? 50),
-        vn_gap_estimate: clusterRow.vn_gap_estimate == null ? 0 : Number(clusterRow.vn_gap_estimate),
-        trust_level: (clusterRow.trust_level ?? 'multi_source') as NewsTrustLevel,
-        is_ai_slop_media: toBoolean(clusterRow.is_ai_slop_media),
-        has_manual_item: itemRows.some((r) => Number(r.is_manual ?? 0) === 1),
-        source_links: enrichedLinks,
-      };
-
-      const effective = getEffectiveConfig(db, config);
-      if (!deps.clusterSummarizer || deps.fetchImpl) {
-        await enrichClusterDraftFromWeb(db, draft, {
-          fetchImpl: deps.fetchImpl,
-          dnsLookup: deps.dnsLookup,
-          signal: c.req.raw.signal,
-        }).catch(() => {});
+      if (res.cancelled) {
+        return c.json({ ok: false, error: 'Đã dừng bởi người dùng', cancelled: true }, 409);
       }
-      const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
-      const sumRes = await summarizer(draft, {
-        baseUrl: effective.strataBaseUrl,
-        model: effective.strataModel,
-        readTimeoutMs: effective.strataReadTimeoutMs,
-        maxTokens: effective.strataMaxTokens,
-        signal: c.req.raw.signal,
-      });
-      const summary: NewsClusterSummary = sumRes.summary;
-      const nowIso = new Date().toISOString();
-
-      // Keep existing moderation `status` and existing `deep_analysis_json` untouched!
-      db.prepare(
-        `UPDATE news_clusters
-         SET region = ?,
-             headline_vi = ?,
-             summary_vi = ?,
-             detail_vi = ?,
-             takeaway_vi = ?,
-             category = ?,
-             trust_level = ?,
-             importance_score = ?,
-             safety_ok = ?,
-             hero_image_url = COALESCE(?, hero_image_url),
-             source_links_json = ?,
-             updated_at = ?
-         WHERE id = ?`,
-      ).run(
-        region,
-        summary.headline_vi,
-        summary.summary_vi,
-        region === 'vn' ? summary.detail_vi : summary.detail_vi || summary.summary_vi,
-        summary.takeaway_vi,
-        summary.category,
-        summary.trust_level,
-        summary.importance_score,
-        summary.safety_ok ? 1 : 0,
-        draft.hero_image_url,
-        JSON.stringify(enrichedLinks),
-        nowIso,
-        id,
-      );
-
-      const updatedRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
       return c.json({
         ok: true,
-        usedFallback: sumRes.usedFallback,
-        ...(sumRes.error ? { error: sumRes.error } : {}),
-        item: mapClusterRow(updatedRow),
+        usedFallback: res.usedFallback,
+        ...(res.error ? { error: res.error } : {}),
+        item: res.item,
       });
     } catch (err) {
       return c.json({ ok: false, error: errorMessage(err) }, 500);

@@ -24,6 +24,7 @@ import {
 import {
   backfillNewsMetadata,
   bulkUpdateNewsClusterStatus,
+  fetchNewsBulkTaskStatus,
   fetchNewsClusters,
   fetchNewsSources,
   fetchNewsStatus,
@@ -31,12 +32,15 @@ import {
   promoteRawNewsItems,
   publishNewsToVercel,
   resummarizeNewsCluster,
+  startNewsBulkTask,
+  stopNewsBulkTask,
   stopNewsSync,
   triggerNewsDeepDive,
   triggerNewsSync,
   updateNewsClusterStatus,
 } from '../api';
 import type {
+  NewsBulkTaskStatus,
   NewsClusterItem,
   NewsClusterStatus,
   NewsRegion,
@@ -196,14 +200,11 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
   const [onlyNeedsRefresh, setOnlyNeedsRefresh] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
   const [resummarizeBusyId, setResummarizeBusyId] = useState<string | null>(null);
-  const [bulkResummarizeProgress, setBulkResummarizeProgress] = useState<{
-    running: boolean;
-    currentIndex: number;
-    total: number;
-    currentTitle: string;
-  } | null>(null);
-  const bulkResummarizeCancelRef = useRef(false);
-  const bulkResummarizeAbortRef = useRef<AbortController | null>(null);
+  const [bulkTaskStatus, setBulkTaskStatus] = useState<NewsBulkTaskStatus | null>(null);
+  const [stoppingBulkTask, setStoppingBulkTask] = useState(false);
+  const [bulkLogsExpanded, setBulkLogsExpanded] = useState(false);
+  const bulkWasRunningRef = useRef(false);
+  const lastBulkDoneCountRef = useRef(0);
 
   const [items, setItems] = useState<NewsClusterItem[]>([]);
   const [counts, setCounts] = useState<{ published: number; pending: number; hidden: number }>({
@@ -234,17 +235,6 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     alreadyAnalyzed: NewsClusterItem[];
     fresh: NewsClusterItem[];
   } | null>(null);
-  const [bulkDeepDiveProgress, setBulkDeepDiveProgress] = useState<{
-    running: boolean;
-    currentIndex: number;
-    total: number;
-    currentTitle: string;
-    succeeded: number;
-    failed: number;
-    skipped: number;
-  } | null>(null);
-  const bulkDeepDiveCancelRef = useRef(false);
-  const bulkDeepDiveAbortRef = useRef<AbortController | null>(null);
   const singleDeepDiveAbortRef = useRef<AbortController | null>(null);
   const singleResummarizeAbortRef = useRef<AbortController | null>(null);
   const [promoteProgress, setPromoteProgress] = useState<RawPromoteProgress | null>(null);
@@ -363,7 +353,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     void pollStatusOnce();
   }, [pollStatusOnce]);
 
-  // Poll every 2000ms while running
+  // Poll every 2000ms while sync running
   const isStatusRunning = Boolean(syncStatus?.running) || syncing;
   useEffect(() => {
     if (!isStatusRunning) return;
@@ -374,6 +364,65 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
       window.clearInterval(timer);
     };
   }, [isStatusRunning, pollStatusOnce]);
+
+  const pollBulkTaskOnce = useCallback(async () => {
+    try {
+      const status = await fetchNewsBulkTaskStatus();
+      setBulkTaskStatus(status);
+      const doneCount = status.succeeded + status.fallbackCount + status.failed;
+      if (status.running && doneCount > lastBulkDoneCountRef.current) {
+        lastBulkDoneCountRef.current = doneCount;
+        void loadClusters();
+      }
+      if (bulkWasRunningRef.current && !status.running) {
+        lastBulkDoneCountRef.current = 0;
+        const label = status.kind === 'deep_dive' ? 'Tìm hiểu sâu hàng loạt' : 'Tóm tắt lại AI hàng loạt';
+        const parts = [`${status.succeeded}/${status.total} thành công`];
+        if (status.fallbackCount > 0) parts.push(`${status.fallbackCount} dự phòng`);
+        if (status.failed > 0) parts.push(`${status.failed} lỗi`);
+        if (status.cancelled) parts.push('đã dừng');
+        setFeedback({
+          kind: status.failed > 0 && status.succeeded === 0 ? 'error' : 'ok',
+          text: `${label}: ${parts.join(', ')}.`,
+        });
+        void loadClusters();
+      }
+      bulkWasRunningRef.current = status.running;
+      return status;
+    } catch {
+      return null;
+    }
+  }, [loadClusters]);
+
+  useEffect(() => {
+    void pollBulkTaskOnce();
+  }, [pollBulkTaskOnce]);
+
+  const isBulkTaskRunning = Boolean(bulkTaskStatus?.running);
+  useEffect(() => {
+    if (!isBulkTaskRunning) return;
+    const timer = window.setInterval(() => {
+      void pollBulkTaskOnce();
+    }, 2000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isBulkTaskRunning, pollBulkTaskOnce]);
+
+  const handleStopBulkTask = async () => {
+    setStoppingBulkTask(true);
+    try {
+      await stopNewsBulkTask();
+      await pollBulkTaskOnce();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không gửi được lệnh dừng tác vụ hàng loạt.',
+      });
+    } finally {
+      setStoppingBulkTask(false);
+    }
+  };
 
   const handleStopNewsSync = async () => {
     setStoppingSync(true);
@@ -577,85 +626,29 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
       return;
     }
 
-    bulkDeepDiveCancelRef.current = false;
     setBulkBusy(true);
     setFeedback(null);
-    let succeeded = 0;
-    let failed = 0;
-
-    setBulkDeepDiveProgress({
-      running: true,
-      currentIndex: 0,
-      total: targets.length,
-      currentTitle: '',
-      succeeded: 0,
-      failed: 0,
-      skipped: skippedCount,
-    });
-
-    for (let i = 0; i < targets.length; i += 1) {
-      if (bulkDeepDiveCancelRef.current) break;
-      const target = targets[i]!;
-      setDeepDiveBusyId(target.id);
-      setBulkDeepDiveProgress({
-        running: true,
-        currentIndex: i + 1,
-        total: targets.length,
-        currentTitle: target.headline_vi,
-        succeeded,
-        failed,
-        skipped: skippedCount,
+    try {
+      const res = await startNewsBulkTask({
+        kind: 'deep_dive',
+        ids: targets.map((t) => t.id),
       });
-
-      try {
-        const ac = new AbortController();
-        bulkDeepDiveAbortRef.current = ac;
-        const res = await triggerNewsDeepDive(target.id, ac.signal);
-        succeeded += 1;
-        setItems((prev) =>
-          prev.map((item) =>
-            item.id === target.id
-              ? {
-                  ...item,
-                  deep_analysis: res.deep_analysis,
-                  deep_analyzed_at: res.deep_analyzed_at,
-                  deep_engine: res.deep_engine,
-                  updated_at: res.deep_analyzed_at,
-                }
-              : item,
-          ),
-        );
-      } catch {
-        if (!bulkDeepDiveCancelRef.current) failed += 1;
-      } finally {
-        bulkDeepDiveAbortRef.current = null;
-        setDeepDiveBusyId(null);
-      }
+      bulkWasRunningRef.current = true;
+      lastBulkDoneCountRef.current = 0;
+      setBulkTaskStatus(res.status);
+      setSelectedIds(new Set());
+      setFeedback({
+        kind: 'ok',
+        text: `Đã xếp hàng chạy nền ${targets.length} bài Tìm hiểu sâu trên server${skippedCount > 0 ? ` (bỏ qua ${skippedCount} bài đã có)` : ''}. Bạn có thể đóng tab hoặc làm việc khác.`,
+      });
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không khởi chạy được Tìm hiểu sâu hàng loạt.',
+      });
+    } finally {
+      setBulkBusy(false);
     }
-
-    const cancelled = bulkDeepDiveCancelRef.current;
-    bulkDeepDiveCancelRef.current = false;
-    setBulkBusy(false);
-    setBulkDeepDiveProgress({
-      running: false,
-      currentIndex: targets.length,
-      total: targets.length,
-      currentTitle: '',
-      succeeded,
-      failed,
-      skipped: skippedCount,
-    });
-    setSelectedIds(new Set());
-
-    const parts: string[] = [`hoàn tất ${succeeded}/${targets.length} bài`];
-    if (skippedCount > 0) parts.push(`bỏ qua ${skippedCount} bài đã có`);
-    if (failed > 0) parts.push(`${failed} lỗi`);
-    if (cancelled) parts.push('đã dừng giữa chừng');
-
-    setFeedback({
-      kind: failed > 0 && succeeded === 0 ? 'error' : 'ok',
-      text: `Tìm hiểu sâu hàng loạt: ${parts.join(', ')}.`,
-    });
   };
 
   const handleBackfillMetadata = async () => {
@@ -714,61 +707,29 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     const targets = items.filter((item) => selectedIds.has(item.id));
     if (targets.length === 0) return;
 
-    bulkResummarizeCancelRef.current = false;
     setBulkBusy(true);
     setFeedback(null);
-    let succeeded = 0;
-    let fallbackCount = 0;
-    let failed = 0;
-
-    setBulkResummarizeProgress({
-      running: true,
-      currentIndex: 0,
-      total: targets.length,
-      currentTitle: '',
-    });
-
-    for (let i = 0; i < targets.length; i += 1) {
-      if (bulkResummarizeCancelRef.current) break;
-      const target = targets[i]!;
-      setResummarizeBusyId(target.id);
-      setBulkResummarizeProgress({
-        running: true,
-        currentIndex: i + 1,
-        total: targets.length,
-        currentTitle: target.headline_vi,
+    try {
+      const res = await startNewsBulkTask({
+        kind: 'resummarize',
+        ids: targets.map((t) => t.id),
       });
-      try {
-        const ac = new AbortController();
-        bulkResummarizeAbortRef.current = ac;
-        const res = await resummarizeNewsCluster(target.id, ac.signal);
-        if (res.item) {
-          setItems((prev) => prev.map((it) => (it.id === target.id ? res.item : it)));
-        }
-        if (res.usedFallback) fallbackCount += 1;
-        else succeeded += 1;
-      } catch {
-        if (!bulkResummarizeCancelRef.current) failed += 1;
-      } finally {
-        bulkResummarizeAbortRef.current = null;
-        setResummarizeBusyId(null);
-      }
+      bulkWasRunningRef.current = true;
+      lastBulkDoneCountRef.current = 0;
+      setBulkTaskStatus(res.status);
+      setSelectedIds(new Set());
+      setFeedback({
+        kind: 'ok',
+        text: `Đã xếp hàng chạy nền ${targets.length} bài Tóm tắt lại AI trên server. Đóng trình duyệt hoặc đổi tab vẫn tiếp tục chạy.`,
+      });
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không khởi chạy được Tóm tắt lại AI hàng loạt.',
+      });
+    } finally {
+      setBulkBusy(false);
     }
-
-    const cancelled = bulkResummarizeCancelRef.current;
-    bulkResummarizeCancelRef.current = false;
-    setBulkBusy(false);
-    setBulkResummarizeProgress(null);
-    setSelectedIds(new Set());
-
-    const parts = [`${succeeded}/${targets.length} bài thành công`];
-    if (fallbackCount > 0) parts.push(`${fallbackCount} dự phòng`);
-    if (failed > 0) parts.push(`${failed} lỗi`);
-    if (cancelled) parts.push('đã dừng');
-    setFeedback({
-      kind: failed > 0 && succeeded === 0 ? 'error' : 'ok',
-      text: `Tóm tắt lại AI hàng loạt: ${parts.join(', ')}.`,
-    });
   };
 
   const handleStopPromoteRawItems = () => {
@@ -1169,31 +1130,54 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         </section>
       )}
 
-      {bulkResummarizeProgress && bulkResummarizeProgress.running && (
+      {bulkTaskStatus && bulkTaskStatus.running && (
         <section
-          aria-label="Tiến độ Tóm tắt lại AI"
+          aria-label="Tiến độ tác vụ hàng loạt chạy nền"
           className="space-y-2 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[12px]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
               <span className="num-tabular font-medium text-[var(--text-primary)]">
-                Đang tóm tắt lại {bulkResummarizeProgress.currentIndex}/{bulkResummarizeProgress.total}:
+                {bulkTaskStatus.kind === 'deep_dive'
+                  ? `Đang tìm hiểu sâu (nền server) ${bulkTaskStatus.currentIndex}/${bulkTaskStatus.total}`
+                  : `Đang tóm tắt lại AI (nền server) ${bulkTaskStatus.currentIndex}/${bulkTaskStatus.total}`}
               </span>
-              <span className="truncate text-[var(--text-secondary)]">
-                {bulkResummarizeProgress.currentTitle}
-              </span>
+              {bulkTaskStatus.currentTitle && (
+                <span className="truncate text-[var(--text-secondary)]">
+                  {bulkTaskStatus.currentTitle}
+                </span>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                bulkResummarizeCancelRef.current = true;
-                bulkResummarizeAbortRef.current?.abort();
-              }}
-              className="rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
-            >
-              Dừng ngay
-            </button>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+                Xong: {bulkTaskStatus.succeeded}
+                {bulkTaskStatus.fallbackCount > 0 ? ` · Dự phòng: ${bulkTaskStatus.fallbackCount}` : ''}
+                {bulkTaskStatus.failed > 0 ? ` · Lỗi: ${bulkTaskStatus.failed}` : ''}
+              </span>
+              {bulkTaskStatus.recentLogs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBulkLogsExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                >
+                  {bulkLogsExpanded ? (
+                    <ChevronDown size={13} strokeWidth={1.5} />
+                  ) : (
+                    <ChevronRight size={13} strokeWidth={1.5} />
+                  )}
+                  <span>Nhật ký ({bulkTaskStatus.recentLogs.length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={stoppingBulkTask}
+                onClick={() => void handleStopBulkTask()}
+                className="rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+              >
+                {stoppingBulkTask ? 'Đang dừng…' : 'Dừng ngay'}
+              </button>
+            </div>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
             <div
@@ -1202,57 +1186,21 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                 width: `${Math.min(
                   100,
                   Math.round(
-                    (bulkResummarizeProgress.currentIndex /
-                      Math.max(1, bulkResummarizeProgress.total)) *
-                      100,
+                    (bulkTaskStatus.currentIndex / Math.max(1, bulkTaskStatus.total)) * 100,
                   ),
                 )}%`,
               }}
             />
           </div>
-        </section>
-      )}
-
-      {/* Live Bulk Deep-Dive Progress Banner */}
-      {bulkDeepDiveProgress && bulkDeepDiveProgress.running && (
-        <section
-          aria-label="Tiến độ Tìm hiểu sâu hàng loạt"
-          className="space-y-2 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[12px]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
-              <span className="num-tabular font-medium text-[var(--text-primary)]">
-                Đang tìm hiểu sâu {bulkDeepDiveProgress.currentIndex}/{bulkDeepDiveProgress.total}:
-              </span>
-              <span className="truncate text-[var(--text-secondary)]">
-                {bulkDeepDiveProgress.currentTitle}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                bulkDeepDiveCancelRef.current = true;
-                bulkDeepDiveAbortRef.current?.abort();
-              }}
-              className="rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
-            >
-              Dừng ngay
-            </button>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
-            <div
-              className="h-full bg-[var(--accent)]"
-              style={{
-                width: `${Math.min(
-                  100,
-                  Math.round(
-                    (bulkDeepDiveProgress.currentIndex / Math.max(1, bulkDeepDiveProgress.total)) * 100,
-                  ),
-                )}%`,
-              }}
-            />
-          </div>
+          {bulkLogsExpanded && bulkTaskStatus.recentLogs.length > 0 && (
+            <ul className="space-y-0.5 border-t border-[var(--border-hairline)] pt-2 text-[11px] text-[var(--text-secondary)]">
+              {bulkTaskStatus.recentLogs.map((line, i) => (
+                <li key={i} className="truncate">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

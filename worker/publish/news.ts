@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { NewsDeepAnalysisSchema, type NewsDeepAnalysis } from '../news/deep-dive.js';
+import { decodeXmlEntities } from '../news/fetchers/rss.js';
 import { scrubPublicText } from './exporter.js';
 import { escapeXml } from './rss.js';
 
@@ -334,12 +335,12 @@ export function buildPublicNewsSnapshot(
     const id = typeof row.id === 'string' ? row.id.trim() : '';
     if (!id) continue;
 
-    const headline = scrubPublicText(stripXmlIllegalChars(row.headline_vi ?? ''), extraSecrets).trim();
-    const summary = scrubPublicText(stripXmlIllegalChars(row.summary_vi ?? ''), extraSecrets).trim();
+    const headline = scrubPublicText(stripXmlIllegalChars(decodeXmlEntities(row.headline_vi ?? '')), extraSecrets).trim();
+    const summary = scrubPublicText(stripXmlIllegalChars(decodeXmlEntities(row.summary_vi ?? '')), extraSecrets).trim();
     if (!headline || !summary) continue;
 
-    const takeaway = scrubPublicText(stripXmlIllegalChars(row.takeaway_vi ?? ''), extraSecrets).trim();
-    const detail = scrubPublicText(stripXmlIllegalChars(row.detail_vi ?? ''), extraSecrets).trim();
+    const takeaway = scrubPublicText(stripXmlIllegalChars(decodeXmlEntities(row.takeaway_vi ?? '')), extraSecrets).trim();
+    const detail = scrubPublicText(stripXmlIllegalChars(decodeXmlEntities(row.detail_vi ?? '')), extraSecrets).trim();
     const category = scrubPublicText(stripXmlIllegalChars(row.category ?? ''), extraSecrets).trim() || 'AI';
     const trustLevel = normalizeTrustLevel(row.trust_level);
     const mediaType = normalizeMediaType(row.primary_media_type);

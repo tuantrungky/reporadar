@@ -26,11 +26,91 @@ const TRACKING_PARAMS: ReadonlySet<string> = new Set([
 ]);
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  // Core XML
   amp: '&',
   lt: '<',
   gt: '>',
   quot: '"',
   apos: "'",
+  // Common typography & punctuation
+  nbsp: ' ',
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
+  shy: '',
+  iexcl: '¡',
+  cent: '¢',
+  pound: '£',
+  curren: '¤',
+  yen: '¥',
+  brvbar: '¦',
+  sect: '§',
+  uml: '¨',
+  copy: '©',
+  ordf: 'ª',
+  laquo: '«',
+  not: '¬',
+  reg: '®',
+  macr: '¯',
+  deg: '°',
+  plusmn: '±',
+  sup2: '²',
+  sup3: '³',
+  acute: '´',
+  micro: 'µ',
+  para: '¶',
+  middot: '·',
+  cedil: '¸',
+  sup1: '¹',
+  ordm: 'º',
+  raquo: '»',
+  frac14: '¼',
+  frac12: '½',
+  frac34: '¾',
+  iquest: '¿',
+  times: '×',
+  divide: '÷',
+  ndash: '–',
+  mdash: '—',
+  lsquo: '‘',
+  rsquo: '’',
+  sbquo: '‚',
+  ldquo: '“',
+  rdquo: '”',
+  bdquo: '„',
+  dagger: '†',
+  Dagger: '‡',
+  bull: '•',
+  hellip: '…',
+  permil: '‰',
+  prime: '′',
+  Prime: '″',
+  lsaquo: '‹',
+  rsaquo: '›',
+  euro: '€',
+  trade: '™',
+  larr: '←',
+  uarr: '↑',
+  rarr: '→',
+  darr: '↓',
+  harr: '↔',
+  // Full Latin-1 accented letters (covers Vietnamese HTML named entities like &aacute;, &ecirc;, &otilde;, ...)
+  Agrave: 'À', Aacute: 'Á', Acirc: 'Â', Atilde: 'Ã', Auml: 'Ä', Aring: 'Å', AElig: 'Æ',
+  Ccedil: 'Ç', Egrave: 'È', Eacute: 'É', Ecirc: 'Ê', Euml: 'Ë', Igrave: 'Ì', Iacute: 'Í',
+  Icirc: 'Î', Iuml: 'Ï', ETH: 'Ð', Ntilde: 'Ñ', Ograve: 'Ò', Oacute: 'Ó', Ocirc: 'Ô',
+  Otilde: 'Õ', Ouml: 'Ö', Oslash: 'Ø', Ugrave: 'Ù', Uacute: 'Ú', Ucirc: 'Û', Uuml: 'Ü',
+  Yacute: 'Ý', THORN: 'Þ', szlig: 'ß',
+  agrave: 'à', aacute: 'á', acirc: 'â', atilde: 'ã', auml: 'ä', aring: 'å', aelig: 'æ',
+  ccedil: 'ç', egrave: 'è', eacute: 'é', ecirc: 'ê', euml: 'ë', igrave: 'ì', iacute: 'í',
+  icirc: 'î', iuml: 'ï', eth: 'ð', ntilde: 'ñ', ograve: 'ò', oacute: 'ó', ocirc: 'ô',
+  otilde: 'õ', ouml: 'ö', oslash: 'ø', ugrave: 'ù', uacute: 'ú', ucirc: 'û', uuml: 'ü',
+  yacute: 'ý', thorn: 'þ', yuml: 'ÿ',
+  OElig: 'Œ', oelig: 'œ', Scaron: 'Š', scaron: 'š', Yuml: 'Ÿ',
+  // Vietnamese Latin Extended-A/B named entities occasionally emitted by editors
+  Abreve: 'Ă', abreve: 'ă',
+  Dstrok: 'Đ', dstrok: 'đ',
+  Ohorn: 'Ơ', ohorn: 'ơ',
+  Uhorn: 'Ư', uhorn: 'ư',
 };
 
 const SUMMARY_TAGS: readonly string[] = [
@@ -104,18 +184,25 @@ function decodeNumericEntity(token: string): string {
   }
 }
 
-/** Decodes XML/HTML entities and unwraps CDATA sections. */
+/** Decodes XML/HTML entities (including Vietnamese named entities & double-encoded feeds) and unwraps CDATA sections. */
 export function decodeXmlEntities(input: string): string {
   if (!input) return '';
-  const withoutCdata = input.replace(/<!\[CDATA\[((?:[\s\S]*?))\]\]>/g, (_m, inner: string) => inner);
-  return withoutCdata.replace(
-    /&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g,
-    (match, token: string) => {
+  let out = input.replace(/<!\[CDATA\[((?:[\s\S]*?))\]\]>/g, (_m, inner: string) => inner);
+  const entityRe = /&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g;
+  // Run up to 2 passes to recover double-encoded feeds like "&amp;aacute;" or "&amp;#225;"
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (!out.includes('&')) break;
+    const next = out.replace(entityRe, (match, token: string) => {
       if (token.startsWith('#')) return decodeNumericEntity(token);
-      const named = NAMED_ENTITIES[token.toLowerCase()];
-      return named === undefined ? match : named;
-    },
-  );
+      const exact = NAMED_ENTITIES[token];
+      if (exact !== undefined) return exact;
+      const lower = NAMED_ENTITIES[token.toLowerCase()];
+      return lower !== undefined ? lower : match;
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return out;
 }
 
 /** Removes markup, collapses whitespace and truncates on a word boundary. */

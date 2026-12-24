@@ -620,6 +620,24 @@ export interface NewsClustersResponse {
   };
 }
 
+export interface NewsBulkTaskStatus {
+  running: boolean;
+  kind: 'idle' | 'resummarize' | 'deep_dive';
+  currentIndex: number;
+  total: number;
+  currentClusterId: string;
+  currentTitle: string;
+  succeeded: number;
+  fallbackCount: number;
+  failed: number;
+  skipped: number;
+  cancelled: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastError: string | null;
+  recentLogs: string[];
+}
+
 export interface IngestNewsLinkResult {
   itemId: string;
   clusterId: string;

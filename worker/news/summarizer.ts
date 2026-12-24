@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { NewsClusterDraft } from './clustering.js';
+import { decodeXmlEntities } from './fetchers/rss.js';
 import type { NewsTrustLevel } from './types.js';
 
 /**
@@ -316,14 +317,7 @@ export function buildVnRawDetailText(cluster: NewsClusterDraft): string {
   const parts: string[] = [];
   for (const item of cluster.items.slice(0, MAX_ITEMS_PER_CLUSTER)) {
     const cleaned = normalizeParagraphWhitespace(
-      String(item.summary_raw ?? '')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/&lt;/gi, '<')
-        .replace(/&gt;/gi, '>')
-        .replace(/&quot;/gi, '"')
-        .replace(/&#39;/gi, "'"),
+      decodeXmlEntities(String(item.summary_raw ?? '').replace(/<[^>]+>/g, ' ')),
     );
     if (cleaned && !parts.includes(cleaned)) {
       parts.push(cleaned);

@@ -148,7 +148,13 @@ export function extractArticleFromHtml(
   let match: RegExpExecArray | null;
   while ((match = BLOCK_ELEMENT_RE.exec(container)) !== null) {
     const tag = (match[1] ?? '').toLowerCase();
-    const text = stripInlineHtml(match[2] ?? '');
+    const rawInner = match[2] ?? '';
+    // Skip pure hyperlink list items (typical "Tin liên quan" / nav link lists)
+    if (tag === 'li') {
+      const strippedLinkless = stripInlineHtml(rawInner.replace(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi, ' '));
+      if (strippedLinkless.length < 15) continue;
+    }
+    const text = stripInlineHtml(rawInner);
     if (!text) continue;
     const isHeading = tag === 'h2' || tag === 'h3';
     if (!isHeading && text.length < MIN_PARAGRAPH_CHARS) continue;
