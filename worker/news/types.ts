@@ -21,6 +21,8 @@ export interface NewsSourceRecord {
   url: string;
   channel_id: string | null;
   weight: number;
+  sort_order?: number;
+  max_items_per_run?: number;
   enabled: number;
   region: NewsRegion;
   last_fetched_at: string | null;
@@ -39,6 +41,7 @@ export interface NormalizedNewsItem {
   canonical_url: string;
   title: string;
   summary_raw: string;
+  author?: string | null;
   media_type: NewsMediaType;
   thumbnail_url: string | null;
   embed_url: string | null;

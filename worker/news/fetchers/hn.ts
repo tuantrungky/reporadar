@@ -15,6 +15,7 @@ export interface HnStoryPayload {
   id: number;
   title?: string;
   url?: string;
+  by?: string;
   score?: number;
   descendants?: number;
   time?: number;
@@ -208,6 +209,7 @@ export function parseHnStoryToNewsItem(
     canonical_url: canonicalizeNewsUrl(url),
     title,
     summary_raw: `HN score: ${story.score ?? 0}, comments: ${story.descendants ?? 0}`,
+    author: typeof story.by === 'string' && story.by.trim() ? story.by.trim().slice(0, 120) : null,
     media_type: 'article',
     thumbnail_url: null,
     embed_url: null,

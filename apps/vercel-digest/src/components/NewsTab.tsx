@@ -25,6 +25,7 @@ import {
 } from './PaginationBar';
 
 interface NewsTabProps {
+  region?: 'intl' | 'vn';
   selectedDate: string;
   initialFocusId: string | null;
   onSelectFocusId?: (id: string) => void;
@@ -192,6 +193,7 @@ function YoutubeLitePlayer({
 }
 
 export function NewsTab({
+  region = 'intl',
   selectedDate,
   initialFocusId,
   onSelectFocusId,
@@ -202,6 +204,8 @@ export function NewsTab({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
+  const [kindFilter, setKindFilter] = useState<string>('all');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
@@ -263,7 +267,7 @@ export function NewsTab({
 
   useEffect(() => {
     setPage(1);
-  }, [mediaFilter, searchQuery, selectedDate, pageSize]);
+  }, [region, mediaFilter, kindFilter, sourceFilter, searchQuery, selectedDate, pageSize]);
 
   const handlePageChange = useCallback((nextPage: number) => {
     setPage(nextPage);
@@ -279,11 +283,34 @@ export function NewsTab({
     setPage(1);
   }, []);
 
-  const filteredClusters = useMemo(() => {
+  const regionClusters = useMemo(() => {
     if (!snapshot) return [];
+    return snapshot.clusters.filter((c) => (c.region ?? 'intl') === region);
+  }, [region, snapshot]);
+
+  const sourceOptions = useMemo(() => {
+    const map = new Map<string, { id: string; label: string; kind: string }>();
+    for (const c of regionClusters) {
+      for (const s of c.source_links) {
+        if (!s.source_id) continue;
+        if (!map.has(s.source_id)) {
+          map.set(s.source_id, {
+            id: s.source_id,
+            label: s.source_name || s.source_id,
+            kind: s.kind,
+          });
+        }
+      }
+    }
+    return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [regionClusters]);
+
+  const filteredClusters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const filtered = snapshot.clusters.filter((c) => {
+    const filtered = regionClusters.filter((c) => {
       if (mediaFilter !== 'all' && c.primary_media_type !== mediaFilter) return false;
+      if (kindFilter !== 'all' && !c.source_links.some((s) => s.kind === kindFilter)) return false;
+      if (sourceFilter !== 'all' && !c.source_links.some((s) => s.source_id === sourceFilter)) return false;
       if (q) {
         const hay = `${c.headline_vi} ${c.summary_vi} ${c.takeaway_vi} ${c.category}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -297,7 +324,7 @@ export function NewsTab({
       if (Number.isFinite(tb) && Number.isFinite(ta) && tb !== ta) return tb - ta;
       return b.importance_score - a.importance_score;
     });
-  }, [snapshot, mediaFilter, searchQuery]);
+  }, [regionClusters, mediaFilter, kindFilter, sourceFilter, searchQuery]);
 
   const focusedCluster = useMemo(() => {
     if (!initialFocusId || !snapshot) return null;
@@ -353,9 +380,13 @@ export function NewsTab({
       <section aria-label="Tin tức AI" className="space-y-3 border-b border-[var(--border-hairline)] pb-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <h1 className="type-h1 font-semibold text-[var(--text-primary)]">Tin tức AI</h1>
+            <h1 className="type-h1 font-semibold text-[var(--text-primary)]">
+              {region === 'vn' ? 'Tin tức Việt Nam' : 'Tin tức Quốc tế'}
+            </h1>
             <p className="type-small mt-0.5 text-[var(--text-secondary)]">
-              Tổng hợp tin công nghệ nổi bật · {formatCompactDateVi(snapshot.edition_date)}
+              {region === 'vn'
+                ? `Tin công nghệ Việt Nam · ${formatCompactDateVi(snapshot.edition_date)}`
+                : `Tổng hợp tin công nghệ quốc tế · ${formatCompactDateVi(snapshot.edition_date)}`}
             </p>
           </div>
           <a
@@ -373,9 +404,17 @@ export function NewsTab({
           <div className="scrollbar-none flex items-center gap-1.5 overflow-x-auto">
             {(
               [
-                { key: 'all', label: 'Tất cả', count: snapshot.stats.total },
-                { key: 'article', label: 'Bài viết', count: snapshot.stats.articles },
-                { key: 'video', label: 'Video', count: snapshot.stats.videos },
+                { key: 'all', label: 'Tất cả', count: regionClusters.length },
+                {
+                  key: 'article',
+                  label: 'Bài viết',
+                  count: regionClusters.filter((c) => c.primary_media_type !== 'video').length,
+                },
+                {
+                  key: 'video',
+                  label: 'Video',
+                  count: regionClusters.filter((c) => c.primary_media_type === 'video').length,
+                },
               ] as const
             ).map((chip) => {
               const active = mediaFilter === chip.key;
@@ -395,6 +434,38 @@ export function NewsTab({
                 </button>
               );
             })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 sm:w-auto">
+            <select
+              aria-label="Lọc loại nguồn"
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value)}
+              className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+            >
+              <option value="all">Mọi loại nguồn</option>
+              <option value="rss">Web RSS</option>
+              <option value="youtube">YouTube</option>
+              <option value="reddit">Reddit</option>
+              <option value="hn">Hacker News</option>
+              <option value="vn_rss">Báo VN</option>
+            </select>
+
+            {sourceOptions.length > 0 && (
+              <select
+                aria-label="Lọc nguồn cụ thể"
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                className="h-10 sm:h-8 max-w-[190px] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+              >
+                <option value="all">Tất cả nguồn</option>
+                {sourceOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="relative w-full sm:min-w-[200px] sm:flex-1">
@@ -467,7 +538,15 @@ export function NewsTab({
                     <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                       {cluster.category}
                     </span>
-                    {cluster.vn_gap_estimate !== null && (
+                    {cluster.source_links[0]?.source_name && (
+                      <span className="font-medium text-[var(--text-secondary)]">
+                        {cluster.source_links[0].source_name}
+                      </span>
+                    )}
+                    {cluster.source_links[0]?.author && (
+                      <span>· Tác giả: {cluster.source_links[0].author}</span>
+                    )}
+                    {cluster.vn_gap_estimate !== null && region !== 'vn' && (
                       <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                         Chưa nóng ở VN (ước lượng {cluster.vn_gap_estimate})
                       </span>

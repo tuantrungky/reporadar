@@ -9,6 +9,9 @@ export const PublicNewsSourceLinkSchema = z.object({
   url: z.string().url(),
   source_id: z.string(),
   kind: z.string(),
+  source_name: z.string().optional(),
+  region: z.enum(['intl', 'vn']).optional(),
+  author: z.string().nullable().optional(),
 });
 
 export const PublicNewsDeepAnalysisSchema = NewsDeepAnalysisSchema;
@@ -16,6 +19,7 @@ export type PublicNewsDeepAnalysis = NewsDeepAnalysis;
 
 export const PublicNewsClusterSchema = z.object({
   id: z.string().min(1),
+  region: z.enum(['intl', 'vn']).optional().default('intl'),
   headline_vi: z.string().min(1),
   summary_vi: z.string().min(1),
   detail_vi: z.string().optional().default(''),
@@ -158,6 +162,7 @@ function formatEditionDate(now: Date, tz: string): string {
 
 interface NewsClusterRow {
   id: string;
+  region?: string | null;
   headline_vi: string | null;
   summary_vi: string | null;
   detail_vi: string | null;
@@ -259,6 +264,9 @@ function parseSourceLinks(raw: unknown, extraSecrets: string[]): PublicNewsSourc
     }
     const rawTitle = typeof record.title === 'string' ? record.title.trim() : '';
     const scrubbed = scrubPublicText(rawTitle || fallbackTitle, extraSecrets).trim();
+    const rawSourceName = typeof record.source_name === 'string' ? record.source_name.trim() : '';
+    const rawAuthor = typeof record.author === 'string' ? record.author.trim() : '';
+    const rawRegion = record.region === 'vn' ? 'vn' : record.region === 'intl' ? 'intl' : undefined;
     out.push({
       title: (scrubbed || fallbackTitle).slice(0, 300),
       url,
@@ -268,6 +276,13 @@ function parseSourceLinks(raw: unknown, extraSecrets: string[]): PublicNewsSourc
         typeof record.kind === 'string' && record.kind.trim()
           ? record.kind.trim().slice(0, 40)
           : 'rss',
+      ...(rawSourceName
+        ? { source_name: scrubPublicText(rawSourceName, extraSecrets).trim().slice(0, 120) }
+        : {}),
+      ...(rawRegion ? { region: rawRegion } : {}),
+      ...(rawAuthor
+        ? { author: scrubPublicText(rawAuthor, extraSecrets).trim().slice(0, 120) }
+        : {}),
     });
   }
   return out;
@@ -297,7 +312,7 @@ export function buildPublicNewsSnapshot(
 
   const rows = db
     .prepare(
-      `SELECT id, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
+      `SELECT id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
               importance_score, vn_gap_estimate, primary_media_type,
               hero_image_url, video_embed_url, source_links_json, deep_analysis_json,
               updated_at, expires_at
@@ -336,6 +351,7 @@ export function buildPublicNewsSnapshot(
 
     clusters.push({
       id,
+      region: row.region === 'vn' ? 'vn' : 'intl',
       headline_vi: headline.slice(0, 300),
       summary_vi: summary.slice(0, 1200),
       detail_vi: detail.slice(0, 12000),

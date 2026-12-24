@@ -21,6 +21,11 @@ import {
   buildPublicNewsSnapshot,
   publishNewsSnapshotToVercel,
 } from '../../../worker/publish/news.js';
+import {
+  summarizeNewsClusterWithStrata,
+  type NewsClusterSummary,
+} from '../../../worker/news/summarizer.js';
+import type { NewsClusterDraft } from '../../../worker/news/clustering.js';
 import type {
   NewsClusterStatus,
   NewsMediaType,
@@ -57,6 +62,8 @@ const createSourceSchema = z.object({
   url: z.string().trim().min(1).max(1000),
   channel_id: z.string().trim().max(120).nullable().optional(),
   weight: z.number().min(0.1).max(5).optional(),
+  sort_order: z.number().int().min(0).max(10000).optional(),
+  max_items_per_run: z.number().int().min(0).max(50).optional(),
   enabled: enabledSchema.optional(),
   region: regionSchema,
 });
@@ -67,8 +74,18 @@ const updateSourceSchema = z.object({
   url: z.string().trim().min(1).max(1000).optional(),
   channel_id: z.string().trim().max(120).nullable().optional(),
   weight: z.number().min(0.1).max(5).optional(),
+  sort_order: z.number().int().min(0).max(10000).optional(),
+  max_items_per_run: z.number().int().min(0).max(50).optional(),
   enabled: enabledSchema.optional(),
   region: regionSchema.optional(),
+});
+
+const reorderSourcesSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(200),
+});
+
+const promoteRawItemsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(20),
 });
 
 const manualIngestSchema = z.object({
@@ -126,6 +143,7 @@ function mapClusterRow(row: Row | undefined) {
     row.deep_engine === 'strata' || row.deep_engine === 'fallback' ? row.deep_engine : null;
   return {
     id: String(row.id),
+    region: (row.region === 'vn' ? 'vn' : 'intl') as NewsRegion,
     headline_vi: String(row.headline_vi ?? ''),
     summary_vi: String(row.summary_vi ?? ''),
     detail_vi: String(row.detail_vi ?? ''),
@@ -160,6 +178,10 @@ function mapSourceRow(row: Row | undefined) {
     url: String(row.url ?? ''),
     channel_id: row.channel_id ? String(row.channel_id) : null,
     weight: Number.isFinite(weight) ? weight : 1,
+    sort_order: Number.isFinite(Number(row.sort_order)) ? Number(row.sort_order) : 100,
+    max_items_per_run: Number.isFinite(Number(row.max_items_per_run))
+      ? Number(row.max_items_per_run)
+      : 10,
     enabled: toBoolean(row.enabled),
     region: (row.region ?? 'intl') as NewsRegion,
     last_fetched_at: row.last_fetched_at ? String(row.last_fetched_at) : null,
@@ -235,6 +257,9 @@ export function createNewsRouter(
       const statusParam = c.req.query('status') ?? 'all';
       const mediaParam = c.req.query('media') ?? 'all';
       const trustParam = c.req.query('trust') ?? 'all';
+      const regionParam = c.req.query('region') ?? 'all';
+      const sourceIdParam = (c.req.query('source_id') ?? '').trim();
+      const sourceKindParam = (c.req.query('kind') ?? '').trim();
       const q = (c.req.query('q') ?? '').trim();
       const sortParam = c.req.query('sort') ?? 'recent';
       const includeExpired = c.req.query('include_expired') === 'true';
@@ -248,6 +273,7 @@ export function createNewsRouter(
       )
         ? (trustParam as NewsTrustLevel)
         : null;
+      const region = regionParam === 'intl' || regionParam === 'vn' ? regionParam : null;
 
       const now = new Date().toISOString();
 
@@ -256,6 +282,10 @@ export function createNewsRouter(
       if (!includeExpired) {
         countWhere.push('(expires_at IS NULL OR expires_at >= ?)');
         countParams.push(now);
+      }
+      if (region) {
+        countWhere.push('COALESCE(region, \'intl\') = ?');
+        countParams.push(region);
       }
       const countSql = `SELECT status, COUNT(*) AS count FROM news_clusters${
         countWhere.length > 0 ? ` WHERE ${countWhere.join(' AND ')}` : ''
@@ -277,6 +307,10 @@ export function createNewsRouter(
         where.push('(expires_at IS NULL OR expires_at >= ?)');
         params.push(now);
       }
+      if (region) {
+        where.push('COALESCE(region, \'intl\') = ?');
+        params.push(region);
+      }
       if (status) {
         where.push('status = ?');
         params.push(status);
@@ -288,6 +322,14 @@ export function createNewsRouter(
       if (trust) {
         where.push('trust_level = ?');
         params.push(trust);
+      }
+      if (sourceIdParam && sourceIdParam !== 'all') {
+        where.push('source_links_json LIKE ?');
+        params.push(`%"source_id":"${sourceIdParam.replace(/[%_\\"]/g, '')}"%`);
+      }
+      if (sourceKindParam && sourceKindParam !== 'all') {
+        where.push('source_links_json LIKE ?');
+        params.push(`%"kind":"${sourceKindParam.replace(/[%_\\"]/g, '')}"%`);
       }
       if (q) {
         where.push(
@@ -573,17 +615,299 @@ export function createNewsRouter(
     }
   });
 
+  router.get('/raw-items', (c) => {
+    try {
+      const sourceId = (c.req.query('source_id') ?? '').trim();
+      const regionParam = (c.req.query('region') ?? 'all').trim();
+      const kindParam = (c.req.query('kind') ?? 'all').trim();
+      const q = (c.req.query('q') ?? '').trim().toLowerCase();
+      const limitRaw = Number.parseInt(c.req.query('limit') ?? '120', 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(300, Math.max(1, limitRaw)) : 120;
+
+      const sourceCounts = db
+        .prepare(
+          `SELECT ni.source_id,
+                  COALESCE(ns.name, ni.source_id) AS source_name,
+                  COALESCE(ns.kind, 'rss') AS kind,
+                  ni.region,
+                  COUNT(*) AS count
+             FROM news_items ni
+             LEFT JOIN news_sources ns ON ns.id = ni.source_id
+            WHERE ni.cluster_id IS NULL
+            GROUP BY ni.source_id, ns.name, ns.kind, ni.region
+            ORDER BY COALESCE(ns.sort_order, 100) ASC, count DESC`,
+        )
+        .all() as Array<{
+        source_id: string;
+        source_name: string;
+        kind: NewsSourceKind;
+        region: NewsRegion;
+        count: number;
+      }>;
+
+      const where: string[] = ['ni.cluster_id IS NULL'];
+      const params: unknown[] = [];
+      if (sourceId && sourceId !== 'all') {
+        where.push('ni.source_id = ?');
+        params.push(sourceId);
+      }
+      if (regionParam === 'intl' || regionParam === 'vn') {
+        where.push('ni.region = ?');
+        params.push(regionParam);
+      }
+      if (kindParam && kindParam !== 'all') {
+        where.push('COALESCE(ns.kind, \'rss\') = ?');
+        params.push(kindParam);
+      }
+      if (q) {
+        where.push("(LOWER(ni.title) LIKE ? OR LOWER(COALESCE(ni.summary_raw, '')) LIKE ?)");
+        const like = `%${q}%`;
+        params.push(like, like);
+      }
+
+      const items = db
+        .prepare(
+          `SELECT ni.id, ni.source_id, COALESCE(ns.name, ni.source_id) AS source_name,
+                  COALESCE(ns.kind, 'rss') AS source_kind, ni.region, ni.title, ni.summary_raw,
+                  ni.author, ni.url, ni.media_type, ni.thumbnail_url, ni.engagement_score,
+                  ni.published_at, ni.fetched_at
+             FROM news_items ni
+             LEFT JOIN news_sources ns ON ns.id = ni.source_id
+            WHERE ${where.join(' AND ')}
+            ORDER BY COALESCE(ni.published_at, ni.fetched_at) DESC
+            LIMIT ?`,
+        )
+        .all(...params, limit) as Row[];
+
+      const total = sourceCounts.reduce((acc, row) => acc + Number(row.count ?? 0), 0);
+      return c.json({ items, source_counts: sourceCounts, total });
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err) }, 500);
+    }
+  });
+
+  router.post('/raw-items/promote', async (c) => {
+    let payload: unknown;
+    try {
+      payload = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON body', code: 'INVALID_BODY' }, 400);
+    }
+
+    const parsed = promoteRawItemsSchema.safeParse(payload);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: parsed.error.issues.map((i) => i.message).join(', ') || 'Invalid ids',
+          code: 'INVALID_BODY',
+        },
+        400,
+      );
+    }
+
+    const effective = getEffectiveConfig(db, config);
+    const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAtIso = new Date(now.getTime() + 7 * 86_400_000).toISOString();
+
+    const uniqueIds = Array.from(new Set(parsed.data.ids));
+    let promoted = 0;
+    let skipped = 0;
+    let failed = 0;
+    const clusterIds: string[] = [];
+
+    for (const rawId of uniqueIds) {
+      const row = db
+        .prepare(
+          `SELECT ni.*, COALESCE(ns.name, ni.source_id) AS source_name,
+                  COALESCE(ns.kind, 'rss') AS source_kind,
+                  COALESCE(ns.weight, 1.0) AS source_weight
+             FROM news_items ni
+             LEFT JOIN news_sources ns ON ns.id = ni.source_id
+            WHERE ni.id = ?`,
+        )
+        .get(rawId) as Row | undefined;
+
+      if (!row || row.cluster_id) {
+        skipped += 1;
+        continue;
+      }
+
+      const region: NewsRegion = row.region === 'vn' ? 'vn' : 'intl';
+      const url = String(row.canonical_url || row.url || '');
+      const hash = crypto.createHash('sha256').update(url || rawId, 'utf8').digest('hex').slice(0, 12);
+      const clusterId = region === 'vn' ? `clu-vn-${hash}` : `clu-${hash}`;
+      const sourceKind = String(row.source_kind ?? 'rss') as NewsSourceKind;
+      const sourceName = String(row.source_name ?? row.source_id ?? '');
+      const author = row.author ? String(row.author) : null;
+
+      const draft: NewsClusterDraft = {
+        id: clusterId,
+        region,
+        primary_title: String(row.title ?? 'Tin tức'),
+        primary_media_type: (row.media_type ?? 'article') as NewsMediaType,
+        hero_image_url: row.thumbnail_url ? String(row.thumbnail_url) : null,
+        video_embed_url: row.embed_url ? String(row.embed_url) : null,
+        items: [
+          {
+            id: rawId,
+            source_id: String(row.source_id),
+            source_name: sourceName,
+            source_kind: sourceKind,
+            source_weight: Number(row.source_weight ?? 1),
+            external_id: row.external_id ? String(row.external_id) : null,
+            url: String(row.url),
+            canonical_url: url,
+            title: String(row.title),
+            summary_raw: String(row.summary_raw ?? ''),
+            author,
+            media_type: (row.media_type ?? 'article') as NewsMediaType,
+            thumbnail_url: row.thumbnail_url ? String(row.thumbnail_url) : null,
+            embed_url: row.embed_url ? String(row.embed_url) : null,
+            engagement_score: Number(row.engagement_score ?? 0),
+            region,
+            published_at: row.published_at ? String(row.published_at) : null,
+            is_manual: true,
+          },
+        ],
+        vn_matches: [],
+        vn_match_count: 0,
+        intl_heat_score: Math.min(100, Math.round(45 + Number(row.source_weight ?? 1) * 15)),
+        vn_gap_estimate: region === 'vn' ? 0 : 50,
+        trust_level: 'multi_source',
+        is_ai_slop_media: false,
+        has_manual_item: true,
+        source_links: [
+          {
+            title: String(row.title ?? sourceName),
+            url: String(row.url),
+            source_id: String(row.source_id),
+            kind: sourceKind,
+            source_name: sourceName,
+            region,
+            ...(author ? { author } : {}),
+          },
+        ],
+      };
+
+      try {
+        const sumRes = await summarizer(draft, {
+          baseUrl: effective.strataBaseUrl,
+          model: effective.strataModel,
+          readTimeoutMs: effective.strataReadTimeoutMs,
+          maxTokens: effective.strataMaxTokens,
+        });
+        const summary: NewsClusterSummary = sumRes.summary;
+
+        db.transaction(() => {
+          db.prepare(
+            `INSERT INTO news_clusters (
+              id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
+              importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
+              primary_media_type, hero_image_url, video_embed_url, source_links_json,
+              status, expires_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              region = excluded.region,
+              headline_vi = excluded.headline_vi,
+              summary_vi = excluded.summary_vi,
+              detail_vi = excluded.detail_vi,
+              takeaway_vi = excluded.takeaway_vi,
+              category = excluded.category,
+              trust_level = excluded.trust_level,
+              importance_score = excluded.importance_score,
+              source_links_json = excluded.source_links_json,
+              status = 'pending',
+              expires_at = excluded.expires_at,
+              updated_at = excluded.updated_at`,
+          ).run(
+            clusterId,
+            region,
+            summary.headline_vi,
+            summary.summary_vi,
+            summary.detail_vi || summary.summary_vi,
+            summary.takeaway_vi,
+            summary.category,
+            summary.trust_level,
+            summary.importance_score,
+            draft.vn_gap_estimate,
+            summary.safety_ok ? 1 : 0,
+            draft.primary_media_type,
+            draft.hero_image_url,
+            draft.video_embed_url,
+            JSON.stringify(draft.source_links),
+            expiresAtIso,
+            nowIso,
+            nowIso,
+          );
+          db.prepare('UPDATE news_items SET cluster_id = ? WHERE id = ?').run(clusterId, rawId);
+        })();
+
+        promoted += 1;
+        clusterIds.push(clusterId);
+      } catch {
+        failed += 1;
+      }
+    }
+
+    return c.json({ ok: true, promoted, skipped, failed, clusterIds });
+  });
+
   router.get('/sources', (c) => {
     try {
       const rows = db
         .prepare(
           `SELECT ns.*, (SELECT COUNT(*) FROM news_items ni WHERE ni.source_id = ns.id) AS item_count
            FROM news_sources ns
-           ORDER BY ns.region ASC, ns.weight DESC, ns.name ASC`,
+           ORDER BY COALESCE(ns.sort_order, 100) ASC, ns.weight DESC, ns.name ASC`,
         )
         .all() as Row[];
       const items = rows.map((row) => mapSourceRow(row));
       return c.json({ items });
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err) }, 500);
+    }
+  });
+
+  router.patch('/sources/reorder', async (c) => {
+    let payload: unknown;
+    try {
+      payload = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON body', code: 'INVALID_BODY' }, 400);
+    }
+
+    const parsed = reorderSourcesSchema.safeParse(payload);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: parsed.error.issues.map((i) => i.message).join(', ') || 'Invalid reorder payload',
+          code: 'INVALID_BODY',
+        },
+        400,
+      );
+    }
+
+    try {
+      const uniqueIds = Array.from(new Set(parsed.data.ids));
+      const updateStmt = db.prepare('UPDATE news_sources SET sort_order = ? WHERE id = ?');
+      db.transaction(() => {
+        uniqueIds.forEach((srcId, idx) => {
+          updateStmt.run((idx + 1) * 10, srcId);
+        });
+      })();
+
+      const rows = db
+        .prepare(
+          `SELECT ns.*, (SELECT COUNT(*) FROM news_items ni WHERE ni.source_id = ns.id) AS item_count
+           FROM news_sources ns
+           ORDER BY COALESCE(ns.sort_order, 100) ASC, ns.weight DESC, ns.name ASC`,
+        )
+        .all() as Row[];
+      return c.json({ ok: true, items: rows.map((row) => mapSourceRow(row)) });
     } catch (err) {
       return c.json({ ok: false, error: errorMessage(err) }, 500);
     }
@@ -623,9 +947,14 @@ export function createNewsRouter(
     try {
       const id = `src-${crypto.randomUUID().slice(0, 8)}`;
       const now = new Date().toISOString();
+      const maxOrder = (
+        db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM news_sources').get() as {
+          max_order: number;
+        }
+      ).max_order;
       db.prepare(
-        `INSERT INTO news_sources (id, name, kind, url, channel_id, weight, enabled, region, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO news_sources (id, name, kind, url, channel_id, weight, sort_order, max_items_per_run, enabled, region, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         id,
         data.name,
@@ -633,6 +962,8 @@ export function createNewsRouter(
         data.url,
         data.channel_id ?? null,
         data.weight ?? 1.0,
+        data.sort_order ?? maxOrder + 10,
+        data.max_items_per_run ?? 10,
         normalizeEnabled(data.enabled),
         data.region,
         now,
@@ -701,6 +1032,8 @@ export function createNewsRouter(
         'url',
         'channel_id',
         'weight',
+        'sort_order',
+        'max_items_per_run',
         'enabled',
         'region',
       ];

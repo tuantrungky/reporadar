@@ -457,12 +457,43 @@ export interface NewsSourceItem {
   url: string;
   channel_id: string | null;
   weight: number;
+  sort_order?: number;
+  max_items_per_run?: number;
   enabled: boolean;
   region: NewsRegion;
   last_fetched_at: string | null;
   last_error: string | null;
   created_at: string;
   item_count?: number;
+}
+
+export interface RawNewsItem {
+  id: string;
+  source_id: string;
+  source_name: string;
+  source_kind: NewsSourceKind;
+  region: NewsRegion;
+  title: string;
+  summary_raw: string;
+  author: string | null;
+  url: string;
+  media_type: NewsMediaType;
+  thumbnail_url: string | null;
+  engagement_score: number;
+  published_at: string | null;
+  fetched_at: string;
+}
+
+export interface RawNewsItemsResponse {
+  items: RawNewsItem[];
+  source_counts: Array<{
+    source_id: string;
+    source_name: string;
+    kind: NewsSourceKind;
+    region: NewsRegion;
+    count: number;
+  }>;
+  total: number;
 }
 
 export interface TestNewsSourceResult {
@@ -517,6 +548,9 @@ export interface NewsSourceLinkItem {
   url: string;
   source_id: string;
   kind: string;
+  source_name?: string;
+  region?: NewsRegion;
+  author?: string | null;
 }
 
 export interface NewsDeepAnalysisAction {
@@ -553,6 +587,7 @@ export interface NewsDeepAnalysis {
 
 export interface NewsClusterItem {
   id: string;
+  region?: NewsRegion;
   headline_vi: string;
   summary_vi: string;
   detail_vi?: string;

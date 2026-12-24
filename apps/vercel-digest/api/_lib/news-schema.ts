@@ -6,6 +6,9 @@ export const PublicNewsSourceLinkSchema = z.object({
   url: z.string().url(),
   source_id: z.string(),
   kind: z.string(),
+  source_name: z.string().optional(),
+  region: z.enum(['intl', 'vn']).optional(),
+  author: z.string().nullable().optional(),
 });
 
 export const PublicNewsDeepAnalysisSchema = z.object({
@@ -45,6 +48,7 @@ export const PublicNewsDeepAnalysisSchema = z.object({
 
 export const PublicNewsClusterSchema = z.object({
   id: z.string().min(1),
+  region: z.enum(['intl', 'vn']).optional().default('intl'),
   headline_vi: z.string().min(1),
   summary_vi: z.string().min(1),
   detail_vi: z.string().optional().default(''),
@@ -129,6 +133,7 @@ function toRfc822(raw: unknown): string {
 export function computeNewsClusterFingerprint(cluster: PublicNewsCluster): string {
   const canonicalPayload = {
     id: cluster.id,
+    region: cluster.region ?? 'intl',
     headline_vi: cluster.headline_vi,
     summary_vi: cluster.summary_vi,
     detail_vi: cluster.detail_vi ?? '',
@@ -146,6 +151,9 @@ export function computeNewsClusterFingerprint(cluster: PublicNewsCluster): strin
         url: s.url,
         source_id: s.source_id,
         kind: s.kind,
+        source_name: s.source_name ?? '',
+        region: s.region ?? 'intl',
+        author: s.author ?? null,
       }))
       .sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0)),
     deep_analysis: cluster.deep_analysis

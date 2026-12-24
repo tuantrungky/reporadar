@@ -39,6 +39,7 @@ function makeDeepAnalysis(overrides: Partial<NewsDeepAnalysis> = {}): NewsDeepAn
 function makeCluster(overrides: Partial<PublicNewsCluster> = {}): PublicNewsCluster {
   return {
     id: 'clu-1',
+    region: 'intl',
     headline_vi: 'Tin tức AI số 1',
     summary_vi: 'Tóm tắt tin tức AI số 1.',
     detail_vi: 'Nội dung chi tiết ban đầu.',

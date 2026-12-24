@@ -153,6 +153,9 @@ export interface PublicNewsSourceLink {
   url: string;
   source_id: string;
   kind: string;
+  source_name?: string;
+  region?: 'intl' | 'vn';
+  author?: string | null;
 }
 
 export interface NewsDeepAnalysisAction {
@@ -189,6 +192,7 @@ export interface NewsDeepAnalysis {
 
 export interface PublicNewsCluster {
   id: string;
+  region?: 'intl' | 'vn';
   headline_vi: string;
   summary_vi: string;
   detail_vi?: string;

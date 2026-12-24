@@ -575,11 +575,11 @@ describe('Chặng 5A-lite Bước 2: End-to-End News Sync Pipeline', () => {
     expect(res.sourcesFailed).toBe(1);
     expect(res.expiredCount).toBe(1);
     expect(res.slopFilteredCount).toBe(1);
-    // 8 articles + 4 non-slop videos summarized by Strata; +1 slop video saved directly as hidden
-    expect(strataCalls).toBe(12);
-    expect(res.clustersCreated).toBe(13);
-    // 8 official blog articles -> published; 4 single-source YT videos stay 'pending' (anti-upgrade guard)
-    expect(res.publishedCount).toBe(8);
+    // 8 intl articles + 4 non-slop videos + 1 standalone VN cluster summarized by Strata; +1 slop video saved directly as hidden
+    expect(strataCalls).toBe(13);
+    expect(res.clustersCreated).toBe(14);
+    // 8 official blog articles + 1 VN cluster -> published; 4 single-source YT videos stay 'pending' (anti-upgrade guard)
+    expect(res.publishedCount).toBe(9);
     expect(res.pendingCount).toBe(4);
     expect(res.hiddenCount).toBe(1);
 

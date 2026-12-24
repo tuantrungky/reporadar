@@ -13,7 +13,7 @@ import { Keycap } from './Keycap';
 import { ReaderPreferences } from './ReaderPreferences';
 import { ThemePicker } from './ThemePicker';
 
-export type ViewMode = 'split' | 'digest' | 'news' | 'directory' | 'system' | 'settings';
+export type ViewMode = 'split' | 'digest' | 'news' | 'vn_news' | 'directory' | 'system' | 'settings';
 
 interface TopBarProps {
   viewMode: ViewMode;
@@ -110,7 +110,15 @@ export function TopBar({
           onClick={() => onChangeView('news')}
         >
           <Rss size={16} strokeWidth={1.5} />
-          <span>Tin tức</span>
+          <span>Quốc tế</span>
+        </button>
+        <button
+          type="button"
+          className={navBtn(viewMode === 'vn_news')}
+          onClick={() => onChangeView('vn_news')}
+        >
+          <Newspaper size={16} strokeWidth={1.5} />
+          <span>Việt Nam</span>
         </button>
         <button
           type="button"

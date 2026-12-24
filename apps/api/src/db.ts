@@ -271,6 +271,39 @@ const MIGRATIONS: Migration[] = [
       ).run();
     },
   },
+  {
+    version: 8,
+    name: '008_news_source_priority_author_and_region',
+    sql: '',
+    run: (db) => {
+      const srcCols = db.prepare('PRAGMA table_info(news_sources)').all() as Array<{ name: string }>;
+      if (!srcCols.some((c) => c.name === 'sort_order')) {
+        db.exec('ALTER TABLE news_sources ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 100;');
+        // Seed initial deterministic priority order from existing weight DESC, name ASC.
+        const existingSources = db
+          .prepare('SELECT id FROM news_sources ORDER BY region ASC, weight DESC, name ASC')
+          .all() as Array<{ id: string }>;
+        const setOrder = db.prepare('UPDATE news_sources SET sort_order = ? WHERE id = ?');
+        existingSources.forEach((row, idx) => {
+          setOrder.run((idx + 1) * 10, row.id);
+        });
+      }
+      if (!srcCols.some((c) => c.name === 'max_items_per_run')) {
+        db.exec('ALTER TABLE news_sources ADD COLUMN max_items_per_run INTEGER NOT NULL DEFAULT 10;');
+      }
+
+      const itemCols = db.prepare('PRAGMA table_info(news_items)').all() as Array<{ name: string }>;
+      if (!itemCols.some((c) => c.name === 'author')) {
+        db.exec('ALTER TABLE news_items ADD COLUMN author TEXT;');
+      }
+
+      const clusterCols = db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>;
+      if (!clusterCols.some((c) => c.name === 'region')) {
+        db.exec("ALTER TABLE news_clusters ADD COLUMN region TEXT NOT NULL DEFAULT 'intl';");
+        db.exec('CREATE INDEX IF NOT EXISTS idx_news_clusters_region_status ON news_clusters(region, status, expires_at);');
+      }
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

@@ -356,6 +356,31 @@ function extractExternalId(item: XmlElement): string | null {
   return null;
 }
 
+function extractAuthor(item: XmlElement): string | null {
+  for (const tag of ['dc:creator', 'author', 'itunes:author', 'media:credit']) {
+    const el = findDirectChild(item, tag) ?? findDescendants(item, tag)[0];
+    if (!el) continue;
+    if (tag === 'author') {
+      const nameEl = findDirectChild(el, 'name');
+      if (nameEl) {
+        const nameText = cleanText(stripHtmlTags(elementText(nameEl), 120));
+        if (nameText) return nameText;
+      }
+    }
+    let raw = cleanText(stripHtmlTags(elementText(el), 120));
+    // Skip email-only RSS <author> values like "noreply@example.com" when cleaner names aren't present.
+    if (!raw) continue;
+    const parenMatch = /\(([^)]+)\)/.exec(raw);
+    if (parenMatch?.[1] && raw.includes('@')) {
+      raw = cleanText(parenMatch[1]);
+    } else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+      continue;
+    }
+    if (raw) return raw.slice(0, 120);
+  }
+  return null;
+}
+
 function extractPublishedAt(item: XmlElement): string | null {
   for (const tag of DATE_TAGS) {
     const el = findDirectChild(item, tag) ?? findDescendants(item, tag)[0];
@@ -458,6 +483,7 @@ export function parseFeedXml(xml: string, source: FeedSource): NormalizedNewsIte
 
     const summaryEl = findSummaryElement(node);
     const summaryRaw = summaryEl ? stripHtmlTags(elementText(summaryEl)) : '';
+    const author = extractAuthor(node);
 
     let mediaType: NewsMediaType = 'article';
     let thumbnailUrl: string | null = null;
@@ -483,6 +509,7 @@ export function parseFeedXml(xml: string, source: FeedSource): NormalizedNewsIte
       canonical_url: canonicalUrl,
       title,
       summary_raw: summaryRaw,
+      author,
       media_type: mediaType,
       thumbnail_url: thumbnailUrl,
       embed_url: embedUrl,

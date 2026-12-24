@@ -42,7 +42,7 @@ const EMPTY_COUNTS: Record<TabKey, number> = {
   ignored: 0,
 };
 
-const VALID_VIEWS: readonly ViewMode[] = ['digest', 'news', 'directory', 'split', 'system', 'settings'];
+const VALID_VIEWS: readonly ViewMode[] = ['digest', 'news', 'vn_news', 'directory', 'split', 'system', 'settings'];
 const VALID_TABS: readonly TabKey[] = [
   'new_today',
   'new_release',
@@ -503,7 +503,13 @@ export function App() {
 
       {viewMode === 'news' && (
         <main>
-          <NewsView />
+          <NewsView key="news-intl" region="intl" />
+        </main>
+      )}
+
+      {viewMode === 'vn_news' && (
+        <main>
+          <NewsView key="news-vn" region="vn" />
         </main>
       )}
 

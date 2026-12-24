@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
+  GripVertical,
   Loader2,
   Newspaper,
   PlugZap,
@@ -14,6 +17,7 @@ import {
   createNewsSource,
   deleteNewsSource,
   fetchNewsSources,
+  reorderNewsSources,
   testNewsSource,
   triggerNewsSync,
   updateNewsSource,
@@ -103,6 +107,8 @@ export function NewsSourcesSettings({
   const [testingSourceId, setTestingSourceId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, TestNewsSourceResult>>({});
   const [sourceError, setSourceError] = useState<string | null>(null);
+  const [dragSourceId, setDragSourceId] = useState<string | null>(null);
+  const [reordering, setReordering] = useState(false);
 
   const loadSources = useCallback(async () => {
     setLoading(true);
@@ -228,6 +234,94 @@ export function NewsSourcesSettings({
       setBusySourceId(null);
     }
   };
+
+  const handleUpdateMaxItems = async (src: NewsSourceItem, nextVal: number) => {
+    const clamped = Math.max(0, Math.min(50, Math.round(Number.isFinite(nextVal) ? nextVal : 10)));
+    if ((src.max_items_per_run ?? 10) === clamped) return;
+    setBusySourceId(src.id);
+    setSourceError(null);
+    try {
+      const res = await updateNewsSource(src.id, { max_items_per_run: clamped });
+      setSources((prev) => prev.map((item) => (item.id === src.id ? res.item : item)));
+    } catch (err) {
+      setSourceError(err instanceof Error ? err.message : 'Không cập nhật được giới hạn tin.');
+    } finally {
+      setBusySourceId(null);
+    }
+  };
+
+  const commitReorder = async (nextOrdered: NewsSourceItem[]) => {
+    setSources(nextOrdered);
+    setReordering(true);
+    setSourceError(null);
+    try {
+      const res = await reorderNewsSources(nextOrdered.map((s) => s.id));
+      setSources(res.items);
+    } catch (err) {
+      setSourceError(err instanceof Error ? err.message : 'Không lưu được thứ tự ưu tiên.');
+      void loadSources();
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const handleMoveSource = (sourceId: string, delta: -1 | 1) => {
+    const idx = sources.findIndex((s) => s.id === sourceId);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= sources.length) return;
+    const copy = [...sources];
+    const [moved] = copy.splice(idx, 1);
+    if (!moved) return;
+    copy.splice(targetIdx, 0, moved);
+    void commitReorder(copy);
+  };
+
+  const handleDropOnSource = (targetId: string) => {
+    const dragId = dragSourceId;
+    setDragSourceId(null);
+    if (!dragId || dragId === targetId) return;
+    const fromIdx = sources.findIndex((s) => s.id === dragId);
+    const toIdx = sources.findIndex((s) => s.id === targetId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const copy = [...sources];
+    const [moved] = copy.splice(fromIdx, 1);
+    if (!moved) return;
+    copy.splice(toIdx, 0, moved);
+    void commitReorder(copy);
+  };
+
+  const timeEstimate = useMemo(() => {
+    const active = sources.filter(
+      (s) => s.enabled && s.kind !== 'manual' && (s.max_items_per_run ?? 10) > 0,
+    );
+    const ytCount = active.filter((s) => s.kind === 'youtube').length;
+    const rdCount = active.filter((s) => s.kind === 'reddit').length;
+    const webCount = active.length - ytCount - rdCount;
+
+    // Parallel lanes: YouTube (5s spacing), Reddit (5s spacing), Web (~1.5s/src)
+    const ytSec = ytCount > 0 ? ytCount * 2 + Math.max(0, ytCount - 1) * 5 : 0;
+    const rdSec = rdCount > 0 ? rdCount * 2 + Math.max(0, rdCount - 1) * 5 : 0;
+    const webSec = webCount * 1.5;
+    const fetchSec = Math.ceil(Math.max(ytSec, rdSec, webSec));
+
+    const totalQuota = active.reduce((acc, s) => acc + (s.max_items_per_run ?? 10), 0);
+    const vnCap = Math.max(2, Math.floor(newsMaxClusters / 2));
+    const maxSummarize = Math.min(totalQuota, newsMaxClusters + videoMaxPerRun + vnCap);
+    const summarizeMinMin = Math.round((maxSummarize * 20) / 60);
+    const summarizeMaxMin = Math.max(summarizeMinMin + 1, Math.round((maxSummarize * 35) / 60));
+    const fetchMin = Math.max(1, Math.ceil(fetchSec / 60));
+
+    return {
+      activeCount: active.length,
+      totalQuota,
+      maxSummarize,
+      fetchSec,
+      fetchMin,
+      summarizeMinMin,
+      summarizeMaxMin,
+      overBudget: totalQuota > newsMaxClusters + videoMaxPerRun + vnCap,
+    };
+  }, [sources, newsMaxClusters, videoMaxPerRun]);
 
   return (
     <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
@@ -582,12 +676,34 @@ export function NewsSourcesSettings({
           <div className="divide-y divide-[var(--border-hairline)] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             {filteredSources.map((src) => {
               const testRes = testResults[src.id];
-              const isBusy = busySourceId === src.id;
+              const isBusy = busySourceId === src.id || reordering;
               const isTesting = testingSourceId === src.id;
+              const globalIdx = sources.findIndex((s) => s.id === src.id);
+              const canMoveUp = globalIdx > 0;
+              const canMoveDown = globalIdx >= 0 && globalIdx < sources.length - 1;
               return (
-                <div key={src.id} className="space-y-1.5 px-3 py-2.5">
+                <div
+                  key={src.id}
+                  draggable
+                  onDragStart={() => setDragSourceId(src.id)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => handleDropOnSource(src.id)}
+                  onDragEnd={() => setDragSourceId(null)}
+                  className={`space-y-1.5 px-3 py-2.5 ${
+                    dragSourceId === src.id ? 'opacity-60' : ''
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span
+                        title="Kéo thả để sắp xếp ưu tiên"
+                        className="hidden cursor-grab text-[var(--text-muted)] sm:inline-flex"
+                      >
+                        <GripVertical size={14} strokeWidth={1.5} />
+                      </span>
+                      <span className="num-tabular w-5 shrink-0 text-center text-[11px] text-[var(--text-muted)]">
+                        {globalIdx + 1}
+                      </span>
                       <input
                         type="checkbox"
                         checked={src.enabled}
@@ -626,7 +742,54 @@ export function NewsSourcesSettings({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {src.kind !== 'manual' && (
+                        <label
+                          title="Số tin tối đa lấy về mỗi lượt cron (0 = bỏ qua quét tự động)"
+                          className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]"
+                        >
+                          <span>Max</span>
+                          <input
+                            key={`${src.id}-${src.max_items_per_run ?? 10}`}
+                            type="number"
+                            min={0}
+                            max={50}
+                            defaultValue={src.max_items_per_run ?? 10}
+                            disabled={isBusy}
+                            onBlur={(e) => void handleUpdateMaxItems(src, Number(e.target.value))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            aria-label={`Số tin tối đa mỗi lượt cho ${src.name}`}
+                            className="num-tabular h-7 w-12 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 text-center text-[12px] text-[var(--text-primary)]"
+                          />
+                        </label>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={!canMoveUp || isBusy}
+                        onClick={() => handleMoveSource(src.id, -1)}
+                        aria-label={`Tăng ưu tiên ${src.name}`}
+                        title="Tăng ưu tiên"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                      >
+                        <ArrowUp size={12} strokeWidth={1.75} />
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!canMoveDown || isBusy}
+                        onClick={() => handleMoveSource(src.id, 1)}
+                        aria-label={`Giảm ưu tiên ${src.name}`}
+                        title="Giảm ưu tiên"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                      >
+                        <ArrowDown size={12} strokeWidth={1.75} />
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => void handleTestSource(src)}
@@ -691,6 +854,30 @@ export function NewsSourcesSettings({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Live Cron Timing Estimate Bar */}
+        {!loading && sources.length > 0 && (
+          <div className="space-y-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 text-[12px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-[var(--text-primary)]">
+                Ước lượng thời gian mỗi lượt quét (3 luồng song song)
+              </span>
+              <span className="num-tabular text-[var(--accent-text)]">
+                ~{timeEstimate.fetchMin} phút tải nguồn + {timeEstimate.summarizeMinMin} đến {timeEstimate.summarizeMaxMin} phút tóm tắt AI
+              </span>
+            </div>
+            <div className="num-tabular flex flex-wrap gap-x-4 gap-y-0.5 text-[var(--text-muted)]">
+              <span>{timeEstimate.activeCount} nguồn bật</span>
+              <span>Tổng quota lưu kho: {timeEstimate.totalQuota} tin/lượt</span>
+              <span>Trần tóm tắt Strata: {timeEstimate.maxSummarize} cụm (round-robin theo ưu tiên)</span>
+            </div>
+            {timeEstimate.overBudget && (
+              <div className="text-[var(--sem-warning)]">
+                Tổng quota ({timeEstimate.totalQuota}) lớn hơn trần tóm tắt mỗi lượt ({timeEstimate.maxSummarize}). Tin còn lại sẽ lưu trong Kho tin thô để bạn chọn thủ công sau khi quét.
+              </div>
+            )}
           </div>
         )}
       </div>

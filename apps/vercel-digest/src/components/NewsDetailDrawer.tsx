@@ -574,7 +574,11 @@ export function NewsDetailDrawer({
                       className="inline-flex max-w-full items-center gap-1.5 break-words text-[var(--accent-text)] hover:underline"
                     >
                       <ExternalLink size={13} strokeWidth={1.5} className="shrink-0" />
-                      <span className="break-words">{link.title || link.url}</span>
+                      <span className="break-words">
+                        {link.source_name ? `[${link.source_name}] ` : ''}
+                        {link.title || link.url}
+                        {link.author ? ` · ${link.author}` : ''}
+                      </span>
                     </a>
                   </li>
                 ))}

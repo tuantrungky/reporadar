@@ -44,7 +44,7 @@ import type {
   PublicDigestSnapshot,
 } from './types';
 
-type RootView = 'repo' | 'news';
+type RootView = 'repo' | 'news' | 'vn';
 type FeedTab = 'morning' | 'watchlist' | 'top10' | 'featured';
 type SortKey = 'editorial' | 'newest' | 'fit' | 'rank' | 'stars' | 'stars_1d' | 'stars_7d';
 
@@ -113,7 +113,9 @@ export function App() {
   const [rootView, setRootView] = useState<RootView>(() => {
     try {
       const v = new URLSearchParams(window.location.search).get('view');
-      return v === 'news' ? 'news' : 'repo';
+      if (v === 'vn') return 'vn';
+      if (v === 'news') return 'news';
+      return 'repo';
     } catch {
       return 'repo';
     }
@@ -179,8 +181,8 @@ export function App() {
   useEffect(() => {
     try {
       const url = new URL(window.location.href);
-      if (rootView === 'news') {
-        url.searchParams.set('view', 'news');
+      if (rootView === 'news' || rootView === 'vn') {
+        url.searchParams.set('view', rootView);
         url.searchParams.delete('filter');
         url.searchParams.delete('repo');
         // Note: `tin` query param is owned exclusively by useDrawerBackTrap.
@@ -707,7 +709,20 @@ export function App() {
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                Tin tức
+                Quốc tế
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rootView === 'vn'}
+                onClick={() => setRootView('vn')}
+                className={`radar-transition-surface whitespace-nowrap rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                  rootView === 'vn'
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Việt Nam
               </button>
             </div>
           </div>
@@ -737,18 +752,18 @@ export function App() {
           </div>
         </div>
 
-        {/* Mobile-only full-width Repo / Tin tức switcher (zero overlap even at 320px) */}
+        {/* Mobile-only full-width Repo / Quốc tế / Việt Nam switcher (zero overlap even at 320px) */}
         <div
           role="tablist"
           aria-label="Chuyển đổi mục Báo sáng"
-          className="mx-auto grid max-w-[960px] grid-cols-2 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
+          className="mx-auto grid max-w-[960px] grid-cols-3 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
         >
           <button
             type="button"
             role="tab"
             aria-selected={rootView === 'repo'}
             onClick={() => setRootView('repo')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center rounded-[6px] border text-[14px] font-medium ${
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border text-[13px] font-medium ${
               rootView === 'repo'
                 ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
@@ -761,13 +776,26 @@ export function App() {
             role="tab"
             aria-selected={rootView === 'news'}
             onClick={() => setRootView('news')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center rounded-[6px] border text-[14px] font-medium ${
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border text-[13px] font-medium ${
               rootView === 'news'
                 ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
             }`}
           >
-            Tin tức
+            Quốc tế
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rootView === 'vn'}
+            onClick={() => setRootView('vn')}
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border text-[13px] font-medium ${
+              rootView === 'vn'
+                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+            }`}
+          >
+            Việt Nam
           </button>
         </div>
 
@@ -941,8 +969,10 @@ export function App() {
       </header>
 
       <main className="safe-bottom mx-auto max-w-[960px] space-y-8 px-3 py-5 sm:px-4">
-        {rootView === 'news' ? (
+        {rootView === 'news' || rootView === 'vn' ? (
           <NewsTab
+            key={`news-tab-${rootView}`}
+            region={rootView === 'vn' ? 'vn' : 'intl'}
             selectedDate={selectedDate}
             initialFocusId={focusNewsId}
             onSelectFocusId={(id) => setFocusNewsId(id)}

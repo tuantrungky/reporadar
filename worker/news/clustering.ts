@@ -8,8 +8,10 @@ import type {
 
 export interface ClusterableNewsItem extends NormalizedNewsItem {
   id?: string;
+  source_name?: string;
   source_kind: NewsSourceKind;
   source_weight: number;
+  source_sort_order?: number;
   is_ai_slop?: boolean;
   is_manual?: boolean;
 }
@@ -19,10 +21,14 @@ export interface ClusterSourceLink {
   url: string;
   source_id: string;
   kind: NewsSourceKind;
+  source_name?: string;
+  region?: 'intl' | 'vn';
+  author?: string | null;
 }
 
 export interface NewsClusterDraft {
   id: string;
+  region?: 'intl' | 'vn';
   primary_title: string;
   primary_media_type: NewsMediaType;
   hero_image_url: string | null;
@@ -275,6 +281,9 @@ function buildSourceLinks(
       url,
       source_id: item.source_id,
       kind: item.source_kind,
+      ...(item.source_name ? { source_name: item.source_name } : {}),
+      region: item.region,
+      ...(item.author ? { author: item.author } : {}),
     });
   }
 
@@ -434,6 +443,7 @@ export function clusterNewsItems(
 
     drafts.push({
       id: `clu-${shortHash(seed)}`,
+      region: primary.region,
       primary_title: primaryTitle,
       primary_media_type: primaryMediaType,
       hero_image_url: heroImageUrl,

@@ -15,6 +15,7 @@ import type {
   NewsSyncStatus,
   NewsSyncSummary,
   PublicSettingsResponse,
+  RawNewsItemsResponse,
   RepoDetailResponse,
   ReposListResponse,
   SyncRun,
@@ -258,6 +259,8 @@ export function updateNewsSource(
     url: string;
     channel_id: string | null;
     weight: number;
+    sort_order?: number;
+    max_items_per_run?: number;
     enabled: boolean;
     region: NewsRegion;
   }>,
@@ -269,6 +272,42 @@ export function updateNewsSource(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export function reorderNewsSources(ids: string[]): Promise<{ ok: boolean; items: NewsSourceItem[] }> {
+  return requestJson<{ ok: boolean; items: NewsSourceItem[] }>('/api/news/sources/reorder', {
+    method: 'PATCH',
+    body: JSON.stringify({ ids }),
+  });
+}
+
+export function fetchRawNewsItems(params: {
+  source_id?: string;
+  region?: 'all' | NewsRegion;
+  kind?: 'all' | NewsSourceKind;
+  q?: string;
+  limit?: number;
+} = {}): Promise<RawNewsItemsResponse> {
+  const qs = new URLSearchParams();
+  if (params.source_id) qs.set('source_id', params.source_id);
+  if (params.region) qs.set('region', params.region);
+  if (params.kind) qs.set('kind', params.kind);
+  if (params.q) qs.set('q', params.q);
+  if (params.limit) qs.set('limit', String(params.limit));
+  return requestJson<RawNewsItemsResponse>(`/api/news/raw-items?${qs.toString()}`);
+}
+
+export function promoteRawNewsItems(ids: string[]): Promise<{
+  ok: boolean;
+  promoted: number;
+  skipped: number;
+  failed: number;
+  clusterIds: string[];
+}> {
+  return requestJson('/api/news/raw-items/promote', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
 }
 
 export function deleteNewsSource(id: string): Promise<{ ok: boolean; id: string }> {
@@ -311,15 +350,21 @@ export function bulkUpdateNewsClusterStatus(
 
 export function fetchNewsClusters(params: {
   status?: NewsClusterStatus | 'all';
+  region?: 'all' | NewsRegion;
   media?: 'all' | 'article' | 'video';
   trust?: 'all' | 'official' | 'multi_source' | 'rumor';
+  source_id?: string;
+  kind?: 'all' | NewsSourceKind;
   q?: string;
   sort?: 'vn_gap' | 'importance' | 'recent';
 }): Promise<NewsClustersResponse> {
   const qs = new URLSearchParams();
   if (params.status) qs.set('status', params.status);
+  if (params.region) qs.set('region', params.region);
   if (params.media) qs.set('media', params.media);
   if (params.trust) qs.set('trust', params.trust);
+  if (params.source_id && params.source_id !== 'all') qs.set('source_id', params.source_id);
+  if (params.kind && params.kind !== 'all') qs.set('kind', params.kind);
   if (params.q) qs.set('q', params.q);
   if (params.sort) qs.set('sort', params.sort);
   return requestJson<NewsClustersResponse>(`/api/news/clusters?${qs.toString()}`);

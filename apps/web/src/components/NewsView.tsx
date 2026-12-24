@@ -8,6 +8,7 @@ import {
   ExternalLink,
   EyeOff,
   FileSearch,
+  Inbox,
   Link2,
   Loader2,
   Play,
@@ -20,6 +21,7 @@ import {
 import {
   bulkUpdateNewsClusterStatus,
   fetchNewsClusters,
+  fetchNewsSources,
   fetchNewsStatus,
   ingestNewsLink,
   publishNewsToVercel,
@@ -30,6 +32,9 @@ import {
 import type {
   NewsClusterItem,
   NewsClusterStatus,
+  NewsRegion,
+  NewsSourceItem,
+  NewsSourceKind,
   NewsSyncStatus,
   NewsTrustLevel,
 } from '../types';
@@ -40,6 +45,7 @@ import {
   readStoredPageSize,
   type PageSizeOption,
 } from './PaginationBar';
+import { RawItemsModal } from './RawItemsModal';
 
 type StatusTabKey = 'published' | 'pending' | 'hidden' | 'all';
 type MediaFilterKey = 'all' | 'article' | 'video';
@@ -167,14 +173,18 @@ function YoutubeLiteFacade({
   );
 }
 
-export function NewsView() {
+export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
   const [statusTab, setStatusTab] = useState<StatusTabKey>('published');
   const [mediaFilter, setMediaFilter] = useState<MediaFilterKey>('all');
   const [trustFilter, setTrustFilter] = useState<TrustFilterKey>('all');
+  const [kindFilter, setKindFilter] = useState<'all' | NewsSourceKind>('all');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [allSources, setAllSources] = useState<NewsSourceItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<SortKey>('vn_gap');
+  const [sortBy, setSortBy] = useState<SortKey>(region === 'vn' ? 'recent' : 'vn_gap');
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
+  const [showRawModal, setShowRawModal] = useState(false);
 
   const [items, setItems] = useState<NewsClusterItem[]>([]);
   const [counts, setCounts] = useState<{ published: number; pending: number; hidden: number }>({
@@ -221,13 +231,27 @@ export function NewsView() {
   const [ingestPastedText, setIngestPastedText] = useState('');
   const [ingesting, setIngesting] = useState(false);
 
+  useEffect(() => {
+    fetchNewsSources()
+      .then((res) => setAllSources(res.items))
+      .catch(() => {});
+  }, []);
+
+  const regionSources = useMemo(
+    () => allSources.filter((s) => s.region === region),
+    [allSources, region],
+  );
+
   const loadClusters = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetchNewsClusters({
         status: statusTab,
+        region,
         media: mediaFilter,
         trust: trustFilter,
+        kind: kindFilter,
+        source_id: sourceFilter,
         q: searchQuery.trim(),
         sort: sortBy,
       });
@@ -250,7 +274,7 @@ export function NewsView() {
     } finally {
       setLoading(false);
     }
-  }, [statusTab, mediaFilter, trustFilter, searchQuery, sortBy]);
+  }, [statusTab, region, mediaFilter, trustFilter, kindFilter, sourceFilter, searchQuery, sortBy]);
 
   useEffect(() => {
     void loadClusters();
@@ -258,7 +282,7 @@ export function NewsView() {
 
   useEffect(() => {
     setPage(1);
-  }, [statusTab, mediaFilter, trustFilter, searchQuery, sortBy, pageSize]);
+  }, [statusTab, region, mediaFilter, trustFilter, kindFilter, sourceFilter, searchQuery, sortBy, pageSize]);
 
   const handlePageChange = useCallback((nextPage: number) => {
     setPage(nextPage);
@@ -323,7 +347,7 @@ export function NewsView() {
       const res = await triggerNewsSync();
       setFeedback({
         kind: 'ok',
-        text: `Đã quét ${res.sourcesScanned} nguồn (${res.sourcesFailed} lỗi), nạp ${res.itemsIngested} tin (bỏ ${res.itemsSkippedOld ?? 0} cũ), tạo ${res.clustersCreated} cụm (${res.publishedCount} đã đăng, ${res.pendingCount} chờ duyệt).`,
+        text: `Đã quét ${res.sourcesScanned} nguồn (${res.sourcesFailed} lỗi), nạp ${res.itemsIngested} tin (bỏ ${res.itemsSkippedOld ?? 0} cũ), tạo ${res.clustersCreated} cụm (${res.publishedCount} đã đăng, ${res.pendingCount} chờ duyệt). Bấm "Kho tin thô" nếu muốn lấy thêm tin thủ công.`,
       });
       await pollStatusOnce();
       await loadClusters();
@@ -626,16 +650,27 @@ export function NewsView() {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Rss size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            <h1 className="text-[18px] font-semibold text-[var(--text-primary)]">
-              Tin tức AI
+            <h1 className="type-h1 font-semibold text-[var(--text-primary)]">
+              {region === 'vn' ? 'Tin tức Việt Nam' : 'Tin tức Quốc tế'}
             </h1>
           </div>
-          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            Tổng hợp đa nguồn, lọc nhiễu và duyệt trước khi xuất bản.
+          <p className="type-small mt-1 text-[var(--text-secondary)]">
+            {region === 'vn'
+              ? 'Tổng hợp từ các báo công nghệ Việt Nam (GenK, Tinh tế, VnExpress, Viblo).'
+              : 'Tổng hợp đa nguồn quốc tế, lọc nhiễu và duyệt trước khi xuất bản.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowRawModal(true)}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+          >
+            <Inbox size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <span>Kho tin thô</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowIngest((v) => !v)}
@@ -917,14 +952,43 @@ export function NewsView() {
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+          <div className="grid grid-cols-2 gap-2 sm:col-span-2 sm:grid-cols-3">
+            <select
+              aria-label="Loại nguồn"
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value as 'all' | NewsSourceKind)}
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+            >
+              <option value="all">Mọi loại nguồn</option>
+              <option value="rss">Web RSS</option>
+              <option value="youtube">YouTube</option>
+              <option value="reddit">Reddit</option>
+              <option value="hn">Hacker News</option>
+              <option value="vn_rss">Báo VN</option>
+              <option value="manual">Nạp tay</option>
+            </select>
+
+            <select
+              aria-label="Nguồn cụ thể"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+            >
+              <option value="all">Tất cả nguồn</option>
+              {regionSources.map((src) => (
+                <option key={src.id} value={src.id}>
+                  {src.name}
+                </option>
+              ))}
+            </select>
+
             <select
               aria-label="Loại nội dung"
               value={mediaFilter}
               onChange={(e) => setMediaFilter(e.target.value as MediaFilterKey)}
               className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
             >
-              <option value="all">Tất cả loại</option>
+              <option value="all">Bài &amp; Video</option>
               <option value="article">Bài viết</option>
               <option value="video">Video</option>
             </select>
@@ -935,7 +999,7 @@ export function NewsView() {
               onChange={(e) => setTrustFilter(e.target.value as TrustFilterKey)}
               className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
             >
-              <option value="all">Mọi nguồn</option>
+              <option value="all">Mọi độ tin cậy</option>
               <option value="official">Chính thức</option>
               <option value="multi_source">Nhiều nguồn</option>
               <option value="rumor">Tin đồn</option>
@@ -947,9 +1011,9 @@ export function NewsView() {
               onChange={(e) => setSortBy(e.target.value as SortKey)}
               className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
             >
+              <option value="recent">Mới nhất</option>
               <option value="vn_gap">Ước lượng VN Gap</option>
               <option value="importance">Quan trọng</option>
-              <option value="recent">Mới nhất</option>
             </select>
           </div>
         </div>
@@ -1058,7 +1122,7 @@ export function NewsView() {
                     />
 
                     <div className="min-w-0 flex-1 space-y-2.5">
-                      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
+                      <div className="type-meta flex flex-wrap items-center gap-1.5 text-[var(--text-muted)]">
                         <span
                           className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
                         >
@@ -1067,7 +1131,15 @@ export function NewsView() {
                         <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                           {item.category}
                         </span>
-                        {item.vn_gap_estimate !== null && (
+                        {item.source_links[0]?.source_name && (
+                          <span className="font-medium text-[var(--text-secondary)]">
+                            {item.source_links[0].source_name}
+                          </span>
+                        )}
+                        {item.source_links[0]?.author && (
+                          <span>· Tác giả: {item.source_links[0].author}</span>
+                        )}
+                        {item.vn_gap_estimate !== null && region !== 'vn' && (
                           <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                             Chưa nóng ở VN (ước lượng {item.vn_gap_estimate})
                           </span>
@@ -1259,6 +1331,20 @@ export function NewsView() {
           </div>
         </div>
       )}
+
+      <RawItemsModal
+        open={showRawModal}
+        defaultRegion={region}
+        onClose={() => setShowRawModal(false)}
+        onPromoted={(res) => {
+          setStatusTab('pending');
+          setFeedback({
+            kind: res.failed > 0 && res.promoted === 0 ? 'error' : 'ok',
+            text: `Đã đưa ${res.promoted} tin từ Kho tin thô vào Chờ duyệt (bỏ qua ${res.skipped}, lỗi ${res.failed}).`,
+          });
+          void loadClusters();
+        }}
+      />
 
       <NewsDetailDrawer
         cluster={drawerCluster}

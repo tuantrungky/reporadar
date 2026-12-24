@@ -7,7 +7,6 @@ import { SafeFetchError } from './safe-fetch.js';
 import { evaluateAiSlopMedia } from './slop-filter.js';
 import {
   buildFallbackClusterSummary,
-  selectClustersForRun,
   summarizeNewsClusterWithStrata,
   type NewsClusterSummary,
   type SummarizeNewsClusterResult,
@@ -98,6 +97,7 @@ interface DbNewsItemWithSource {
   canonical_url: string;
   title: string;
   summary_raw: string;
+  author: string | null;
   media_type: NewsMediaType;
   thumbnail_url: string | null;
   embed_url: string | null;
@@ -107,8 +107,10 @@ interface DbNewsItemWithSource {
   fetched_at: string;
   cluster_id: string | null;
   is_manual: number;
+  source_name: string | null;
   source_kind: NewsSourceKind | null;
   source_weight: number | null;
+  source_sort_order: number | null;
 }
 
 const DEFAULT_MAX_CLUSTERS = 8;
@@ -116,8 +118,116 @@ const DEFAULT_MAX_VIDEOS = 4;
 const DEFAULT_MAX_ITEM_AGE_HOURS = 72;
 const DEFAULT_VN_WINDOW_HOURS = 72;
 const DEFAULT_TTL_DAYS = 7;
+const DEFAULT_RAW_PRUNE_DAYS = 14;
 const DEFAULT_POLITE_DELAY_MS = 5_000;
 const MAX_RECENT_LOGS = 12;
+
+/**
+ * Selects up to `maxArticles` articles + `maxVideos` videos using round-robin
+ * across sources ordered by priority (`source_sort_order`), falling back to
+ * `intl_heat_score DESC` within each source so noisy feeds cannot monopolize
+ * the Strata summarization budget.
+ */
+function selectFairClustersForRun(
+  clusters: NewsClusterDraft[],
+  options: { maxClusters: number; maxVideos: number },
+): NewsClusterDraft[] {
+  const maxArticles = Math.max(0, options.maxClusters);
+  const maxVideos = Math.max(0, options.maxVideos);
+
+  const pickRoundRobin = (pool: NewsClusterDraft[], limit: number): NewsClusterDraft[] => {
+    if (limit <= 0 || pool.length === 0) return [];
+    const bySource = new Map<string, { order: number; items: NewsClusterDraft[] }>();
+    for (const draft of pool) {
+      const primary = draft.items[0];
+      const key = primary?.source_id ?? draft.id;
+      const order = primary?.source_sort_order ?? 100;
+      const bucket = bySource.get(key) ?? { order, items: [] };
+      bucket.order = Math.min(bucket.order, order);
+      bucket.items.push(draft);
+      bySource.set(key, bucket);
+    }
+
+    const orderedBuckets = [...bySource.values()].sort((a, b) => a.order - b.order);
+    for (const bucket of orderedBuckets) {
+      bucket.items.sort((a, b) => b.intl_heat_score - a.intl_heat_score);
+    }
+
+    const picked: NewsClusterDraft[] = [];
+    let round = 0;
+    while (picked.length < limit) {
+      let addedInRound = false;
+      for (const bucket of orderedBuckets) {
+        const candidate = bucket.items[round];
+        if (!candidate) continue;
+        picked.push(candidate);
+        addedInRound = true;
+        if (picked.length >= limit) break;
+      }
+      if (!addedInRound) break;
+      round += 1;
+    }
+    return picked;
+  };
+
+  const videos = pickRoundRobin(
+    clusters.filter((c) => c.primary_media_type === 'video' && !c.is_ai_slop_media),
+    maxVideos,
+  );
+  const articles = pickRoundRobin(
+    clusters.filter((c) => c.primary_media_type !== 'video'),
+    maxArticles,
+  );
+
+  const seen = new Map<string, NewsClusterDraft>();
+  for (const draft of [...articles, ...videos]) {
+    if (!seen.has(draft.id)) seen.set(draft.id, draft);
+  }
+  return [...seen.values()].sort((a, b) => b.intl_heat_score - a.intl_heat_score);
+}
+
+function buildVnClusterDrafts(
+  vnItems: Array<ClusterableNewsItem & { cluster_id_present?: boolean }>,
+): NewsClusterDraft[] {
+  const seen = new Set<string>();
+  const drafts: NewsClusterDraft[] = [];
+  for (const item of vnItems) {
+    if (item.cluster_id_present) continue;
+    const key = (item.canonical_url || item.url || '').trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+
+    const hash = crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 12);
+    drafts.push({
+      id: `clu-vn-${hash}`,
+      region: 'vn',
+      primary_title: item.title.trim() || 'Tin công nghệ Việt Nam',
+      primary_media_type: item.media_type,
+      hero_image_url: item.thumbnail_url,
+      video_embed_url: item.embed_url,
+      items: [item],
+      vn_matches: [],
+      vn_match_count: 0,
+      intl_heat_score: Math.min(100, Math.round(40 + (item.source_weight ?? 1) * 15)),
+      vn_gap_estimate: 0,
+      trust_level: item.is_manual ? 'rumor' : 'multi_source',
+      is_ai_slop_media: false,
+      has_manual_item: Boolean(item.is_manual),
+      source_links: [
+        {
+          title: item.title.trim() || 'Nguồn VN',
+          url: key,
+          source_id: item.source_id,
+          kind: item.source_kind,
+          ...(item.source_name ? { source_name: item.source_name } : {}),
+          region: 'vn',
+          ...(item.author ? { author: item.author } : {}),
+        },
+      ],
+    });
+  }
+  return drafts;
+}
 
 const defaultSleep = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -207,7 +317,7 @@ export async function runNewsSyncPipeline(
   let itemsIngested = 0;
   let itemsSkippedOld = 0;
 
-  // 1. Mark expired clusters hidden
+  // 1. Mark expired clusters hidden & prune stale unclustered raw news_items (>14 days)
   const expiredRes = db
     .prepare(
       `UPDATE news_clusters SET status = 'hidden', updated_at = ? WHERE expires_at < ? AND status != 'hidden'`,
@@ -215,23 +325,40 @@ export async function runNewsSyncPipeline(
     .run(nowIso, nowIso);
   const expiredCount = expiredRes.changes;
 
-  // 2. Poll enabled news_sources with polite per-kind delays, 1 transient retry & error isolation
+  const pruneCutoffIso = new Date(now.getTime() - DEFAULT_RAW_PRUNE_DAYS * 86_400_000).toISOString();
+  const prunedRes = db
+    .prepare(
+      `DELETE FROM news_items WHERE cluster_id IS NULL AND is_manual = 0 AND fetched_at < ?`,
+    )
+    .run(pruneCutoffIso);
+  if (prunedRes.changes > 0) {
+    pushLog(`Đã dọn ${prunedRes.changes} tin thô quá ${DEFAULT_RAW_PRUNE_DAYS} ngày`);
+  }
+
+  // 2. Poll enabled news_sources ordered by priority across parallel kind lanes
   const rawSources = db
-    .prepare(`SELECT * FROM news_sources WHERE enabled = 1 ORDER BY weight DESC, id ASC`)
+    .prepare(
+      `SELECT * FROM news_sources
+       WHERE enabled = 1
+       ORDER BY COALESCE(sort_order, 100) ASC, weight DESC, id ASC`,
+    )
     .all() as NewsSourceRecord[];
-  const sources = rawSources.filter((s) => s.kind !== 'manual');
+  const sources = rawSources.filter(
+    (s) => s.kind !== 'manual' && (s.max_items_per_run === undefined || s.max_items_per_run > 0),
+  );
   progress.sourceTotal = sources.length;
   emitProgress();
 
   const findExistingItem = db.prepare(`SELECT id FROM news_items WHERE url = ?`);
   const insertOrUpdateItem = db.prepare(`
     INSERT INTO news_items (
-      id, source_id, external_id, url, canonical_url, title, summary_raw,
+      id, source_id, external_id, url, canonical_url, title, summary_raw, author,
       media_type, thumbnail_url, embed_url, engagement_score, region,
       published_at, fetched_at, cluster_id, is_manual
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
     ON CONFLICT(url) DO UPDATE SET
       engagement_score = MAX(news_items.engagement_score, excluded.engagement_score),
+      author = COALESCE(news_items.author, excluded.author),
       thumbnail_url = COALESCE(news_items.thumbnail_url, excluded.thumbnail_url),
       embed_url = COALESCE(news_items.embed_url, excluded.embed_url),
       fetched_at = excluded.fetched_at
@@ -243,12 +370,11 @@ export async function runNewsSyncPipeline(
 
   const lastPolledAtByKind: Partial<Record<'youtube' | 'reddit', number>> = {};
   const itemCutoffMs = now.getTime() - maxItemAgeHours * 3_600_000;
+  let completedSources = 0;
 
-  for (let i = 0; i < sources.length; i += 1) {
-    const source = sources[i]!;
+  const pollOneSource = async (source: NewsSourceRecord): Promise<void> => {
     sourcesScanned += 1;
     progress.phase = 'fetching';
-    progress.sourceIndex = i + 1;
     progress.currentSourceName = source.name;
     progress.currentSourceKind = source.kind;
     emitProgress();
@@ -295,16 +421,26 @@ export async function runNewsSyncPipeline(
 
     try {
       const fetched = await fetchWithOneRetry();
+      const sourceCap =
+        typeof source.max_items_per_run === 'number' && source.max_items_per_run > 0
+          ? Math.floor(source.max_items_per_run)
+          : Infinity;
       let keptForSource = 0;
       let skippedForSource = 0;
 
+      const freshItems = fetched.filter((item) => {
+        if (isItemTooOld(item, itemCutoffMs)) {
+          skippedForSource += 1;
+          return false;
+        }
+        return true;
+      });
+      freshItems.sort((a, b) => (b.published_at ?? '').localeCompare(a.published_at ?? ''));
+      const cappedItems = freshItems.slice(0, sourceCap);
+
       const tx = db.transaction(() => {
-        for (const item of fetched) {
-          if (isItemTooOld(item, itemCutoffMs)) {
-            itemsSkippedOld += 1;
-            skippedForSource += 1;
-            continue;
-          }
+        itemsSkippedOld += skippedForSource;
+        for (const item of cappedItems) {
           keptForSource += 1;
           const existing = findExistingItem.get(item.url) as { id: string } | undefined;
           const itemId = existing?.id ?? `ni-${crypto.randomUUID().slice(0, 12)}`;
@@ -316,6 +452,7 @@ export async function runNewsSyncPipeline(
             item.canonical_url,
             item.title,
             item.summary_raw,
+            item.author ?? null,
             item.media_type,
             item.thumbnail_url,
             item.embed_url,
@@ -332,12 +469,16 @@ export async function runNewsSyncPipeline(
       });
       tx();
 
+      completedSources += 1;
+      progress.sourceIndex = completedSources;
       progress.sourcesOk += 1;
       progress.itemsKept += keptForSource;
       progress.itemsSkippedOld = itemsSkippedOld;
       pushLog(`${source.name}: giữ ${keptForSource} tin (bỏ ${skippedForSource} cũ)`);
       emitProgress();
     } catch (err) {
+      completedSources += 1;
+      progress.sourceIndex = completedSources;
       sourcesFailed += 1;
       progress.sourcesFailed = sourcesFailed;
       const errMsg = (err instanceof Error ? err.message : String(err)).slice(0, 400);
@@ -347,7 +488,20 @@ export async function runNewsSyncPipeline(
       pushLog(`Lỗi ${source.name}: ${errMsg.slice(0, 80)}`);
       emitProgress();
     }
-  }
+  };
+
+  // Run independent kind lanes in parallel while strictly preserving 5s spacing inside YouTube and Reddit.
+  const youtubeLane = sources.filter((s) => s.kind === 'youtube');
+  const redditLane = sources.filter((s) => s.kind === 'reddit');
+  const webLane = sources.filter((s) => s.kind !== 'youtube' && s.kind !== 'reddit');
+
+  const runLane = async (lane: NewsSourceRecord[]) => {
+    for (const source of lane) {
+      await pollOneSource(source);
+    }
+  };
+
+  await Promise.all([runLane(youtubeLane), runLane(redditLane), runLane(webLane)]);
 
   // 3. Load unclustered fresh intl items + recent VN items (within vnWindowHours) from DB
   progress.phase = 'clustering';
@@ -359,8 +513,10 @@ export async function runNewsSyncPipeline(
     .prepare(`
       SELECT
         i.*,
+        s.name AS source_name,
         s.kind AS source_kind,
-        s.weight AS source_weight
+        s.weight AS source_weight,
+        COALESCE(s.sort_order, 100) AS source_sort_order
       FROM news_items i
       LEFT JOIN news_sources s ON s.id = i.source_id
       WHERE (
@@ -376,7 +532,7 @@ export async function runNewsSyncPipeline(
     .all(intlCutoffIso, vnCutoffIso, vnCutoffIso) as DbNewsItemWithSource[];
 
   let slopFilteredCount = 0;
-  const clusterable: ClusterableNewsItem[] = dbRows.map((row) => {
+  const clusterable: Array<ClusterableNewsItem & { cluster_id_present?: boolean }> = dbRows.map((row) => {
     const baseItem: NormalizedNewsItem = {
       source_id: row.source_id,
       external_id: row.external_id,
@@ -384,6 +540,7 @@ export async function runNewsSyncPipeline(
       canonical_url: row.canonical_url,
       title: row.title,
       summary_raw: row.summary_raw,
+      author: row.author ?? null,
       media_type: row.media_type,
       thumbnail_url: row.thumbnail_url,
       embed_url: row.embed_url,
@@ -397,28 +554,37 @@ export async function runNewsSyncPipeline(
     return {
       ...baseItem,
       id: row.id,
+      source_name: row.source_name ?? row.source_id,
       source_kind: row.source_kind ?? (row.is_manual ? 'manual' : 'rss'),
       source_weight: row.source_weight ?? 1.0,
+      source_sort_order: row.source_sort_order ?? 100,
       is_ai_slop: isSlop,
       is_manual: row.is_manual === 1,
+      cluster_id_present: Boolean(row.cluster_id),
     };
   });
 
-  // 4. Cluster & select capped candidates
-  const drafts = clusterNewsItems(clusterable, {
+  // 4. Cluster intl + vn separately & select fair capped candidates
+  const intlDrafts = clusterNewsItems(clusterable, {
     similarityThreshold: options.similarityThreshold,
     vnWindowHours,
     now,
   });
+  const vnDrafts = buildVnClusterDrafts(clusterable.filter((i) => i.region === 'vn'));
 
   const existingClusterRows = db
     .prepare(`SELECT id FROM news_clusters`)
     .all() as Array<{ id: string }>;
   const existingClusterIds = new Set(existingClusterRows.map((r) => r.id));
 
-  const freshDrafts = drafts.filter((d) => !existingClusterIds.has(d.id));
-  const selected = selectClustersForRun(freshDrafts, { maxClusters, maxVideos });
-  const slopVideos = freshDrafts.filter(
+  const freshIntlDrafts = intlDrafts.filter((d) => !existingClusterIds.has(d.id));
+  const freshVnDrafts = vnDrafts.filter((d) => !existingClusterIds.has(d.id));
+
+  const selectedIntl = selectFairClustersForRun(freshIntlDrafts, { maxClusters, maxVideos });
+  const vnCap = Math.max(2, Math.floor(maxClusters / 2));
+  const selectedVn = selectFairClustersForRun(freshVnDrafts, { maxClusters: vnCap, maxVideos: 0 });
+  const selected = [...selectedIntl, ...selectedVn];
+  const slopVideos = freshIntlDrafts.filter(
     (d) => d.primary_media_type === 'video' && d.is_ai_slop_media,
   );
 
@@ -430,12 +596,13 @@ export async function runNewsSyncPipeline(
 
   const upsertCluster = db.prepare(`
     INSERT INTO news_clusters (
-      id, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
+      id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
       importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
       primary_media_type, hero_image_url, video_embed_url, source_links_json,
       status, expires_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
+      region = excluded.region,
       headline_vi = excluded.headline_vi,
       summary_vi = excluded.summary_vi,
       detail_vi = excluded.detail_vi,
@@ -471,6 +638,7 @@ export async function runNewsSyncPipeline(
     db.transaction(() => {
       upsertCluster.run(
         draft.id,
+        draft.region ?? 'intl',
         summary.headline_vi,
         summary.summary_vi,
         summary.detail_vi || summary.summary_vi,
