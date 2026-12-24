@@ -61,6 +61,7 @@ export interface NewsSyncPipelineOptions {
   ttlDays?: number;
   rateLimitMs?: number;
   retryDelayMs?: number;
+  maxRetries?: number;
   sleepFn?: (ms: number) => Promise<void>;
   onProgress?: (progress: NewsSyncProgress) => void;
   fetchOptions?: DispatchFetchOptions;
@@ -266,22 +267,29 @@ export async function runNewsSyncPipeline(
       lastPolledAtByKind[source.kind] = Date.now();
     }
 
+    const maxRetries =
+      options.maxRetries ?? (source.kind === 'youtube' ? 2 : 1);
     const fetchWithOneRetry = async (): Promise<NormalizedNewsItem[]> => {
-      try {
-        return await sourceFetcher(source, options.fetchOptions);
-      } catch (firstErr) {
-        if (!isTransientFetchError(firstErr)) {
-          throw firstErr;
+      let attempt = 0;
+      while (true) {
+        try {
+          return await sourceFetcher(source, options.fetchOptions);
+        } catch (err) {
+          if (attempt >= maxRetries || !isTransientFetchError(err)) {
+            throw err;
+          }
+          attempt += 1;
+          pushLog(
+            `${source.name}: gặp lỗi tạm thời, thử lại lần ${attempt}/${maxRetries} sau ${Math.ceil(retryDelayMs / 1000)}s`,
+          );
+          emitProgress();
+          if (retryDelayMs > 0) {
+            await sleepFn(retryDelayMs);
+          }
+          if (isPoliteGroupKind(source.kind)) {
+            lastPolledAtByKind[source.kind] = Date.now();
+          }
         }
-        pushLog(`${source.name}: gặp lỗi tạm thời, thử lại sau 5s`);
-        emitProgress();
-        if (retryDelayMs > 0) {
-          await sleepFn(retryDelayMs);
-        }
-        if (isPoliteGroupKind(source.kind)) {
-          lastPolledAtByKind[source.kind] = Date.now();
-        }
-        return await sourceFetcher(source, options.fetchOptions);
       }
     };
 
@@ -499,6 +507,7 @@ export async function runNewsSyncPipeline(
   progress.clusterTotal = selected.length;
   emitProgress();
 
+  let fallbackCount = 0;
   for (let i = 0; i < selected.length; i += 1) {
     const draft = selected[i]!;
     progress.clusterIndex = i + 1;
@@ -511,8 +520,12 @@ export async function runNewsSyncPipeline(
     } else {
       const res = await clusterSummarizer(draft, options.summarizeOptions);
       summary = res.summary;
-      if (res.usedFallback && res.error) {
-        notes.push(`strata(${draft.id}): ${res.error}`);
+      if (res.usedFallback) {
+        fallbackCount += 1;
+        const reason = (res.error ?? 'lỗi không rõ').slice(0, 120);
+        notes.push(`strata(${draft.id}): ${res.error ?? reason}`);
+        pushLog(`Strata dự phòng (${i + 1}/${selected.length}): ${reason}`);
+        emitProgress();
       }
     }
 
@@ -532,7 +545,10 @@ export async function runNewsSyncPipeline(
   progress.running = false;
   progress.phase = 'done';
   progress.finishedAt = new Date().toISOString();
-  pushLog(`Hoàn tất: ${clustersCreated} cụm (${publishedCount} đã đăng, ${pendingCount} chờ duyệt)`);
+  const fallbackNote = fallbackCount > 0 ? `, ${fallbackCount} dự phòng` : '';
+  pushLog(
+    `Hoàn tất: ${clustersCreated} cụm (${publishedCount} đã đăng, ${pendingCount} chờ duyệt${fallbackNote})`,
+  );
   emitProgress();
 
   return {

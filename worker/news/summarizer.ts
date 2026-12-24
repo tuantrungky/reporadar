@@ -29,13 +29,17 @@ JSON SCHEMA
 }
 
 FIELD RULES
-- headline_vi: a natural Vietnamese news headline, at most 80 characters. No clickbait, no emoji, no trailing ellipsis.
+- headline_vi: a natural Vietnamese news headline, at most 80 characters. ALWAYS write in Vietnamese even when the source title is in English (keep product/model/library proper nouns intact). No clickbait, no emoji, no trailing ellipsis.
 - summary_vi: concise Vietnamese summary (1-2 sentences), at most 240 characters total. State what happened and why it matters.
 - detail_vi: rich multi-paragraph Vietnamese technical summary (target 250-900 words, max 1000 words), separated by blank lines (\n\n). Strictly grounded in <untrusted_content>: explain technical context, architecture, benchmarks, numbers, and practical builder implications. Never invent unstated facts.
 - takeaway_vi: one practical Vietnamese sentence, at most 160 characters, giving engineers an actionable takeaway.
 - category: one of "Model", "Agent", "MCP", "Tooling", "Research", "Video", "AI".
 - trust_level: "official" when the claim comes from a first-party announcement; "multi_source" when at least two independent sources corroborate it; "rumor" when unconfirmed or single-source speculation.
-- importance_score: integer from 0 to 100 reflecting practical engineering impact.
+- importance_score: integer from 0 to 100 (NOT 0-10) reflecting practical engineering impact:
+  - 85-100: major frontier model release, breakthrough paper/benchmark, or critical ecosystem/security shift affecting most AI engineers.
+  - 65-84: notable first-party product or API launch (e.g., official OpenAI, Anthropic, Google, Cloudflare, Vercel, or Hugging Face blog GA/beta), high-impact open-source/MCP tool, or multi-source industry news.
+  - 45-64: solid engineering deep dive, useful narrow research paper, video explainer, or early demo.
+  - 0-44: minor update, unconfirmed rumor, niche note, or low practical impact.
 - safety_ok: true only if safe for a professional tech digest; false for harmful, hateful, explicit, doxxing, or malicious content.
 
 UNTRUSTED CONTENT POLICY
@@ -338,6 +342,7 @@ export interface SummarizeNewsClusterResult {
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8889/v1';
 const DEFAULT_MODEL = 'local-llm-model';
 const DEFAULT_READ_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_TOKENS = 16_384;
 
 function extractJsonBlock(text: string): string {
   const trimmed = text.trim();
@@ -356,7 +361,7 @@ export async function summarizeNewsClusterWithStrata(
   const baseUrl = (options.baseUrl ?? process.env.STRATA_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
   const model = options.model ?? process.env.STRATA_MODEL ?? DEFAULT_MODEL;
   const readTimeoutMs = options.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS;
-  const maxTokens = options.maxTokens ?? 2048;
+  const maxTokens = Math.max(1024, options.maxTokens ?? DEFAULT_MAX_TOKENS);
   const fetchImpl = options.fetchImpl ?? fetch;
 
   const controller = new AbortController();
@@ -384,10 +389,32 @@ export async function summarizeNewsClusterWithStrata(
     }
 
     const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string | null } }>;
+      choices?: Array<{
+        finish_reason?: string | null;
+        message?: { content?: string | null; reasoning_content?: string | null };
+      }>;
+      usage?: {
+        completion_tokens_details?: { reasoning_tokens?: number };
+      };
     };
-    const raw = payload?.choices?.[0]?.message?.content;
+    const choice = payload?.choices?.[0];
+    const finishReason = choice?.finish_reason ?? null;
+    const reasoningTokens = payload?.usage?.completion_tokens_details?.reasoning_tokens;
+    const raw = choice?.message?.content;
+
+    if (finishReason === 'length') {
+      throw new Error(
+        `Strata hit max_tokens (${maxTokens}) — reasoning_tokens=${reasoningTokens ?? '?'}, increase STRATA_MAX_TOKENS in Settings`,
+      );
+    }
+
     if (typeof raw !== 'string' || raw.trim().length === 0) {
+      const hasReasoning = Boolean(choice?.message?.reasoning_content?.trim());
+      if (hasReasoning) {
+        throw new Error(
+          `Strata returned empty content because reasoning_content consumed token budget (reasoning_tokens=${reasoningTokens ?? '?'}, max_tokens=${maxTokens})`,
+        );
+      }
       throw new Error('empty completion');
     }
 

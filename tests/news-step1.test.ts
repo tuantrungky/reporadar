@@ -87,6 +87,7 @@ describe('Chặng 5A-lite Bước 1: Migration v4 & Seed Sources', () => {
       { version: 4, name: '004_news_tables_and_job_priority' },
       { version: 5, name: '005_news_detail_vi' },
       { version: 6, name: '006_news_deep_analysis' },
+      { version: 7, name: '007_fix_yannic_kilcher_channel_id' },
     ]);
 
     const tables = (
@@ -123,7 +124,7 @@ describe('Chặng 5A-lite Bước 1: Migration v4 & Seed Sources', () => {
         version: number;
       }>
     ).map((r) => r.version);
-    expect(legacyVersions).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(legacyVersions).toEqual([1, 2, 3, 4, 5, 6, 7]);
     legacy.close();
   });
 

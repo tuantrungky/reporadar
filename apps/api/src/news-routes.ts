@@ -559,7 +559,7 @@ export function createNewsRouter(
             baseUrl: effective.strataBaseUrl,
             model: effective.strataModel,
             readTimeoutMs: effective.strataReadTimeoutMs,
-            maxTokens: Math.min(effective.strataMaxTokens, 2048),
+            maxTokens: effective.strataMaxTokens,
           },
         },
       );

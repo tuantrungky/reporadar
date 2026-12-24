@@ -100,6 +100,15 @@ export function buildRsshubFeedUrl(
   return null;
 }
 
+const FEED_XML_RE = /<(?:rss|feed|rdf:rdf)\b/i;
+
+function assertFeedXml(xml: string, label: string): string {
+  if (!xml.trim() || !FEED_XML_RE.test(xml)) {
+    throw new Error(`${label} returned empty or non-feed HTML/XML`);
+  }
+  return xml;
+}
+
 export function buildDirectRedditFallbackUrl(
   source: Pick<NewsSourceRecord, 'kind' | 'url'>,
 ): string | null {
@@ -107,6 +116,16 @@ export function buildDirectRedditFallbackUrl(
   const subreddit = extractRedditSubreddit(source);
   return subreddit
     ? `https://old.reddit.com/r/${encodeURIComponent(subreddit)}/hot.rss?limit=15`
+    : null;
+}
+
+export function buildGoogleNewsRedditFallbackUrl(
+  source: Pick<NewsSourceRecord, 'kind' | 'url'>,
+): string | null {
+  if (source.kind !== 'reddit') return null;
+  const subreddit = extractRedditSubreddit(source);
+  return subreddit
+    ? `https://news.google.com/rss/search?q=site%3Areddit.com%2Fr%2F${encodeURIComponent(subreddit)}+when%3A3d&hl=en-US&gl=US&ceid=US:en`
     : null;
 }
 
@@ -161,10 +180,7 @@ async function fetchInternalRsshubText(
       throw new SafeFetchError('RESPONSE_TOO_LARGE', 'RSSHub response exceeds 2MB cap', res.status);
     }
     const text = new TextDecoder('utf-8').decode(buffer);
-    if (!text.trim() || !/<(?:rss|feed)\b/i.test(text)) {
-      throw new Error('RSSHub returned empty or non-feed XML');
-    }
-    return text;
+    return assertFeedXml(text, 'RSSHub');
   } finally {
     clearTimeout(timer);
   }
@@ -199,6 +215,7 @@ export async function fetchNewsSource(
     case 'reddit':
     case 'youtube': {
       const rsshubUrl = buildRsshubFeedUrl(source, options.rsshubBaseUrl);
+      let lastError: unknown = null;
       if (rsshubUrl && options.rsshubBaseUrl) {
         try {
           const xml = await fetchInternalRsshubText(
@@ -206,35 +223,59 @@ export async function fetchNewsSource(
             options.rsshubBaseUrl,
             options.fetchImpl ?? globalThis.fetch,
           );
-          return parseFeedXml(xml, source);
-        } catch {
-          // RSSHub failed, timed out, or returned empty XML: fall back gracefully to direct origin.
+          const items = parseFeedXml(xml, source);
+          if (items.length > 0 || source.kind !== 'reddit') {
+            return items;
+          }
+          lastError = new Error('RSSHub returned 0 items for Reddit source');
+        } catch (err) {
+          lastError = err;
+          // RSSHub failed, timed out, or returned non-feed XML: fall back gracefully.
         }
       }
 
       if (source.kind === 'reddit') {
         const directFallback = buildDirectRedditFallbackUrl(source);
-        const primaryUrl = rsshubUrl && directFallback ? directFallback : source.url;
-        try {
-          const xml = await fetchText(primaryUrl);
-          return parseFeedXml(xml, source);
-        } catch (firstErr) {
-          const secondaryUrl = primaryUrl === source.url ? directFallback : source.url;
-          if (!secondaryUrl || secondaryUrl === primaryUrl) {
-            throw firstErr;
-          }
-          const xml = await fetchText(secondaryUrl);
-          return parseFeedXml(xml, source);
+        const googleNewsFallback = buildGoogleNewsRedditFallbackUrl(source);
+        const candidates: string[] = [];
+        const pushUnique = (u: string | null) => {
+          if (u && !candidates.includes(u)) candidates.push(u);
+        };
+        if (rsshubUrl) {
+          pushUnique(directFallback);
+          pushUnique(source.url);
+        } else {
+          pushUnique(source.url);
+          pushUnique(directFallback);
         }
+        pushUnique(googleNewsFallback);
+
+        let sawEmptyValidFeed = false;
+        for (const candidateUrl of candidates) {
+          try {
+            const xml = assertFeedXml(await fetchText(candidateUrl), candidateUrl);
+            const items = parseFeedXml(xml, source);
+            if (items.length > 0) {
+              return items;
+            }
+            sawEmptyValidFeed = true;
+          } catch (err) {
+            lastError = err;
+          }
+        }
+        if (sawEmptyValidFeed) {
+          return [];
+        }
+        throw lastError ?? new Error(`All Reddit feed candidates failed for ${source.id}`);
       }
 
-      const xml = await fetchText(source.url);
+      const xml = assertFeedXml(await fetchText(source.url), source.url);
       return parseFeedXml(xml, source);
     }
 
     case 'rss':
     case 'vn_rss': {
-      const xml = await fetchText(source.url);
+      const xml = assertFeedXml(await fetchText(source.url), source.url);
       return parseFeedXml(xml, source);
     }
 

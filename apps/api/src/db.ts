@@ -256,6 +256,21 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 7,
+    name: '007_fix_yannic_kilcher_channel_id',
+    sql: '',
+    run: (db) => {
+      db.prepare(
+        `UPDATE news_sources
+         SET channel_id = 'UCZHmQk67mSJgfCCTn7xBfew',
+             url = 'https://www.youtube.com/feeds/videos.xml?channel_id=UCZHmQk67mSJgfCCTn7xBfew',
+             last_error = NULL
+         WHERE id = 'src-yt-yannic-kilcher'
+           AND (channel_id = 'UCZHmQk67mN31gbHey6BVyNw' OR url LIKE '%UCZHmQk67mN31gbHey6BVyNw%')`,
+      ).run();
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {
