@@ -43,12 +43,12 @@ export async function GET(request: Request): Promise<Response> {
         'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
       },
     });
-  } catch (err) {
+  } catch {
     return new Response(
       JSON.stringify({
         empty: true,
         edition: null,
-        error: err instanceof Error ? err.message : 'Failed to load edition',
+        error: 'Failed to load edition',
       }),
       {
         status: 500,

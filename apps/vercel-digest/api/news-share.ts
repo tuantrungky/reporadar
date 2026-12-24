@@ -1,5 +1,6 @@
 import { list } from '@vercel/blob';
 import { PublicNewsSnapshotSchema } from './_lib/news-schema.js';
+import { resolveSafeOrigin } from './_lib/origin.js';
 import { buildSharePreviewHtml } from './share.js';
 
 export interface NewsShareDeps {
@@ -11,15 +12,7 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function getOrigin(request: Request): string {
-  try {
-    const url = new URL(request.url);
-    const proto = request.headers.get('x-forwarded-proto') || url.protocol.replace(/:$/, '') || 'https';
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host;
-    if (host) return `${proto}://${host}`;
-    return url.origin;
-  } catch {
-    return 'https://reporadar.vercel.app';
-  }
+  return resolveSafeOrigin(request);
 }
 
 export async function handleNewsShareRequest(

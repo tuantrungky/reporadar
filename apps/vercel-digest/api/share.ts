@@ -1,4 +1,5 @@
 import { list } from '@vercel/blob';
+import { resolveSafeOrigin } from './_lib/origin.js';
 import { PublicDigestSnapshotSchema } from './_lib/schema.js';
 
 export interface SharePreviewInput {
@@ -69,15 +70,7 @@ export interface ShareHandlerDeps {
 }
 
 function getRequestOrigin(request: Request): string {
-  try {
-    const url = new URL(request.url);
-    const proto = request.headers.get('x-forwarded-proto') || url.protocol.replace(/:$/, '') || 'https';
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host;
-    if (host) return `${proto}://${host}`;
-    return url.origin;
-  } catch {
-    return 'https://reporadar.vercel.app';
-  }
+  return resolveSafeOrigin(request);
 }
 
 export async function handleShareRequest(

@@ -5,6 +5,7 @@ import {
   PublicNewsSnapshotSchema,
   renderNewsRssFeedXml,
 } from './_lib/news-schema.js';
+import { resolveSafeOrigin } from './_lib/origin.js';
 
 export interface NewsHandlerDeps {
   listBlobs?: typeof list;
@@ -16,15 +17,7 @@ const RSS_CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=600';
 const SNAPSHOT_CACHE_CONTROL = 'public, s-maxage=60, stale-while-revalidate=300';
 
 function getOrigin(request: Request): string {
-  try {
-    const url = new URL(request.url);
-    const proto = request.headers.get('x-forwarded-proto') || url.protocol.replace(/:$/, '') || 'https';
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host;
-    if (host) return `${proto}://${host}`;
-    return url.origin;
-  } catch {
-    return 'https://reporadar.vercel.app';
-  }
+  return resolveSafeOrigin(request);
 }
 
 async function readBlobText(
@@ -141,12 +134,12 @@ export async function handleNewsGetRequest(
         'Cache-Control': SNAPSHOT_CACHE_CONTROL,
       },
     });
-  } catch (err) {
+  } catch {
     return new Response(
       JSON.stringify({
         empty: true,
         news: null,
-        error: err instanceof Error ? err.message : 'Failed to load news',
+        error: 'Failed to load news',
       }),
       {
         status: 500,

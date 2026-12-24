@@ -1,5 +1,6 @@
 import { list, put } from '@vercel/blob';
 import { safeCompareBearerToken } from './_lib/auth.js';
+import { resolveSafeOrigin } from './_lib/origin.js';
 import {
   computeNewsClusterFingerprint,
   PublicNewsEditionIndexSchema,
@@ -73,15 +74,7 @@ export async function handlePublishRequest(
   const listFn = deps.listBlobs ?? list;
   const fetchFn = deps.fetchImpl ?? fetch;
 
-  let baseUrl = 'https://reporadar.vercel.app';
-  try {
-    const reqUrl = new URL(request.url);
-    const proto = request.headers.get('x-forwarded-proto') || reqUrl.protocol.replace(/:$/, '') || 'https';
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || reqUrl.host;
-    if (host) baseUrl = `${proto}://${host}`;
-  } catch {
-    // keep default baseUrl
-  }
+  const baseUrl = resolveSafeOrigin(request);
 
   const putOpts = {
     access: 'public' as const,
@@ -105,7 +98,7 @@ export async function handlePublishRequest(
     );
     if (!validatedNews.success) {
       return jsonResponse(
-        { ok: false, error: 'News snapshot validation failed', details: validatedNews.error.flatten() },
+        { ok: false, error: 'News snapshot validation failed' },
         400,
       );
     }

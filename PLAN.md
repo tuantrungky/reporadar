@@ -383,10 +383,16 @@ RepoRadar/
 - [x] **Dừng mọi tác vụ dài & tự phục hồi:** `POST /api/news/sync/stop`, `POST /api/sync/stop`, `POST /api/jobs/stop-all`, `AbortSignal` cho bulk/single AI, `recoverStaleSyncRuns(db)` khi khởi động server, cập nhật `sync_runs.notes` theo từng bước.
 - [x] **UX Mobile/Responsive & Typography:** thanh cỡ chữ đồng nhất toàn app (`13–24px`), phân trang `10/20/30/50`, nút lên đầu trang, bỏ sticky header, sửa triệt để lỗi swipe-back PWA trên iOS và căn chỉnh filter/header desktop.
 
-#### Pha 5B: Nạp link tay (web + Telegram)
+#### Pha 5B: Nạp link tay (web + Telegram) & Bảo mật đăng nhập NAS
 - [x] Ô **Gửi nhanh link** trên NAS (`POST /api/news/ingest`): kiểm tra SSRF, cho dán kèm đoạn trích khi link Facebook/X không đọc được, đưa vào hàng đợi `P1`, kết quả ở trạng thái `pending` chờ duyệt.
 - [x] **Telegram nhận link:** mở rộng bot ở 4.6 bằng long polling (kết nối đi ra, không mở cổng), bắt buộc `TELEGRAM_ALLOWED_USER_ID`, bỏ qua mọi người dùng khác, trả lời vị trí hàng đợi và khi phân tích xong.
 - [x] **Facebook:** không cố tải trang, dùng đoạn trích bạn dán. **X:** dùng nội dung bạn dán, chỉ cân nhắc dịch vụ lấy tweet bên thứ ba sau khi kiểm tra điều khoản và độ ổn định.
+- [ ] **Đăng nhập & siết bảo mật NAS (ưu tiên ngày mai):**
+  - Thêm màn hình đăng nhập Web UI thay cho Basic Auth thô, lưu phiên bằng cookie **`HttpOnly; SameSite=Strict`** (+ `Secure` khi chạy HTTPS), token ký HMAC ngẫu nhiên có hạn dùng (`7–30 ngày`).
+  - Rate-limit chống brute-force đăng nhập theo IP (khóa tạm 5–15 phút sau 5 lần sai liên tiếp).
+  - Kiểm tra `Origin` / CSRF cho các request `POST`/`PATCH`/`DELETE`.
+  - Cảnh báo rõ (hoặc fail-closed) nếu `AUTH_MODE=none` trong khi bind `0.0.0.0` (chỉ cho phép `none` trên `127.0.0.1` khi dev local).
+  - Khuyến nghị triển khai truy cập từ xa qua **Tailscale / Cloudflare Tunnel / Synology Reverse Proxy HTTPS**, tuyệt đối không mở thẳng cổng NAS ra Internet.
 
 #### Pha 5C (chỉ làm khi số liệu ở 4.6 và 5A cho thấy tab Tin tức được đọc)
 - [ ] Tách tab **Hình ảnh & Video** riêng (YouTube lite-facade `youtube-nocookie.com`, chỉ tải iframe khi bấm Play).

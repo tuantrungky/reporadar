@@ -1,7 +1,30 @@
 import { useEffect, useState } from 'react';
-import { Download, HardDrive, Loader2, RefreshCw, RotateCw, Square, X } from 'lucide-react';
-import { fetchNewsStatus, stopAllJobs, stopNewsSync, stopRepoSync } from '../api';
-import type { ActiveQueueSnapshot, HealthResponse, NewsSyncStatus, SyncRun } from '../types';
+import {
+  Download,
+  HardDrive,
+  Loader2,
+  Play,
+  RefreshCw,
+  RotateCw,
+  Square,
+  X,
+} from 'lucide-react';
+import {
+  fetchNewsBulkTaskStatus,
+  fetchNewsStatus,
+  stopAllJobs,
+  stopNewsBulkTask,
+  stopNewsSync,
+  stopRepoSync,
+  triggerNewsSync,
+} from '../api';
+import type {
+  ActiveQueueSnapshot,
+  HealthResponse,
+  NewsBulkTaskStatus,
+  NewsSyncStatus,
+  SyncRun,
+} from '../types';
 import { formatDateTime } from '../utils/format';
 
 interface SystemLogsProps {
@@ -14,11 +37,32 @@ interface SystemLogsProps {
   onCancelQueuedJob?: (jobId: string) => Promise<void> | void;
 }
 
+type LogTabKey = 'news_sync' | 'bulk_ai' | 'repo_jobs';
+
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function newsPhaseVi(phase: NewsSyncStatus['phase']): string {
+  switch (phase) {
+    case 'fetching':
+      return 'Đang tải nguồn tin';
+    case 'clustering':
+      return 'Đang gom cụm';
+    case 'summarizing':
+      return 'Đang tóm tắt AI';
+    case 'publishing':
+      return 'Đang xuất bản Vercel';
+    case 'done':
+      return 'Hoàn tất';
+    case 'error':
+      return 'Gặp lỗi';
+    default:
+      return 'Đang nghỉ';
+  }
 }
 
 const CORE_SERVICES: Array<{ key: string; label: string }> = [
@@ -126,8 +170,13 @@ export function SystemLogs({
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [stoppingAll, setStoppingAll] = useState(false);
   const [stoppingNews, setStoppingNews] = useState(false);
+  const [startingNews, setStartingNews] = useState(false);
   const [stoppingRepo, setStoppingRepo] = useState(false);
+  const [stoppingBulk, setStoppingBulk] = useState(false);
   const [newsStatus, setNewsStatus] = useState<NewsSyncStatus | null>(null);
+  const [bulkStatus, setBulkStatus] = useState<NewsBulkTaskStatus | null>(null);
+  const [logTab, setLogTab] = useState<LogTabKey>('news_sync');
+  const [actionMsg, setActionMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -137,9 +186,14 @@ export function SystemLogs({
           if (alive) setNewsStatus(s);
         })
         .catch(() => {});
+      fetchNewsBulkTaskStatus()
+        .then((b) => {
+          if (alive) setBulkStatus(b);
+        })
+        .catch(() => {});
     };
     poll();
-    const timer = window.setInterval(poll, 3000);
+    const timer = window.setInterval(poll, 2500);
     return () => {
       alive = false;
       window.clearInterval(timer);
@@ -148,20 +202,60 @@ export function SystemLogs({
 
   const handleStopAll = async () => {
     setStoppingAll(true);
+    setActionMsg(null);
     try {
-      await stopAllJobs();
+      const res = await stopAllJobs();
+      setActionMsg({ kind: 'ok', text: `Đã dừng ${res.cancelled} job phân tích trong hàng đợi.` });
       onRefreshHealth();
+    } catch (err) {
+      setActionMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không dừng được hàng đợi.',
+      });
     } finally {
       setStoppingAll(false);
     }
   };
 
+  const handleStartNews = async () => {
+    setStartingNews(true);
+    setActionMsg(null);
+    try {
+      setLogTab('news_sync');
+      void triggerNewsSync()
+        .then(() => fetchNewsStatus().then(setNewsStatus).catch(() => {}))
+        .catch((err) => {
+          setActionMsg({
+            kind: 'error',
+            text: err instanceof Error ? err.message : 'Không khởi chạy được quét tin.',
+          });
+        })
+        .finally(() => setStartingNews(false));
+      setTimeout(() => {
+        void fetchNewsStatus().then(setNewsStatus).catch(() => {});
+      }, 300);
+    } catch (err) {
+      setStartingNews(false);
+      setActionMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không khởi chạy được quét tin.',
+      });
+    }
+  };
+
   const handleStopNews = async () => {
     setStoppingNews(true);
+    setActionMsg(null);
     try {
       await stopNewsSync();
+      setActionMsg({ kind: 'ok', text: 'Đã gửi yêu cầu dừng quét Tin tức AI.' });
       const s = await fetchNewsStatus().catch(() => null);
       if (s) setNewsStatus(s);
+    } catch (err) {
+      setActionMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không dừng được quét tin.',
+      });
     } finally {
       setStoppingNews(false);
     }
@@ -169,19 +263,49 @@ export function SystemLogs({
 
   const handleStopRepo = async () => {
     setStoppingRepo(true);
+    setActionMsg(null);
     try {
       await stopRepoSync();
+      setActionMsg({ kind: 'ok', text: 'Đã gửi yêu cầu dừng đồng bộ Repo.' });
       onRefreshHealth();
+    } catch (err) {
+      setActionMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không dừng được đồng bộ Repo.',
+      });
     } finally {
       setStoppingRepo(false);
     }
   };
+
+  const handleStopBulk = async () => {
+    setStoppingBulk(true);
+    setActionMsg(null);
+    try {
+      await stopNewsBulkTask();
+      setActionMsg({ kind: 'ok', text: 'Đã gửi yêu cầu dừng tác vụ AI hàng loạt.' });
+      const b = await fetchNewsBulkTaskStatus().catch(() => null);
+      if (b) setBulkStatus(b);
+    } catch (err) {
+      setActionMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không dừng được tác vụ AI hàng loạt.',
+      });
+    } finally {
+      setStoppingBulk(false);
+    }
+  };
+
   const services = health?.services ?? [];
   const storage = health?.storage;
   const totalDbBytes = (storage?.db_bytes ?? 0) + (storage?.db_wal_bytes ?? 0);
   const hasActiveQueue = Boolean(
     activeQueue && (activeQueue.running_job || activeQueue.queued_jobs.length > 0),
   );
+  const latestRun = syncRuns[0] ?? null;
+  const newsRunning = Boolean(newsStatus?.running) || startingNews;
+  const bulkRunning = Boolean(bulkStatus?.running);
+  const recentCompleted = activeQueue?.recently_completed ?? [];
 
   const handleCancelClick = async (jobId: string) => {
     if (!onCancelQueuedJob || cancellingId) return;
@@ -197,50 +321,47 @@ export function SystemLogs({
     services.find((s) => s.key === key) ??
     services.find((s) => s.name.toLowerCase() === label.toLowerCase());
 
+  const newsPct =
+    newsStatus && newsStatus.running
+      ? (() => {
+          const total =
+            newsStatus.phase === 'summarizing' ? newsStatus.clusterTotal : newsStatus.sourceTotal;
+          const current =
+            newsStatus.phase === 'summarizing' ? newsStatus.clusterIndex : newsStatus.sourceIndex;
+          return total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+        })()
+      : 0;
+
+  const bulkPct =
+    bulkStatus && bulkStatus.total > 0
+      ? Math.min(100, Math.round((bulkStatus.currentIndex / bulkStatus.total) * 100))
+      : 0;
+
   return (
-    <div className="mx-auto max-w-5xl space-y-5 px-4 py-5">
+    <div className="mx-auto max-w-[1160px] space-y-5 px-4 py-5">
+      {/* HEADER */}
       <header className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">Hệ thống &amp; Logs</h2>
-            <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-              Trạng thái dịch vụ cầu nối và lịch sử các đợt đồng bộ dữ liệu.
+            <h2 className="type-h1 font-semibold text-[var(--text-primary)]">
+              Hệ thống &amp; Logs
+            </h2>
+            <p className="type-small mt-1 text-[var(--text-secondary)]">
+              Trung tâm giám sát tác vụ, sức khỏe dịch vụ và nhật ký hoạt động được phân mục rõ ràng.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {syncing && (
-              <button
-                type="button"
-                disabled={stoppingRepo}
-                onClick={() => void handleStopRepo()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
-              >
-                <Square size={12} strokeWidth={2} />
-                <span>{stoppingRepo ? 'Đang dừng…' : 'Dừng sync'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onTriggerSync}
-              disabled={syncing}
-              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
-            >
-              {syncing ? (
-                <Loader2 size={15} strokeWidth={1.5} className="animate-spin" />
-              ) : (
-                <RefreshCw size={15} strokeWidth={1.5} />
-              )}
-              <span>{syncing ? 'Đang sync…' : 'Sync ngay'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onRefreshHealth}
-              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <RotateCw size={15} strokeWidth={1.5} />
-              <span>Làm mới</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onRefreshHealth();
+              void fetchNewsStatus().then(setNewsStatus).catch(() => {});
+              void fetchNewsBulkTaskStatus().then(setBulkStatus).catch(() => {});
+            }}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <RotateCw size={14} strokeWidth={1.5} />
+            <span>Làm mới</span>
+          </button>
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2 text-[12px]">
@@ -267,11 +388,8 @@ export function SystemLogs({
                 {storage ? formatBytes(totalDbBytes) : '—'}
               </span>
             </span>
-            <span>
-              <span className="num-tabular font-medium text-[var(--text-primary)]">
-                {storage?.backup_count ?? 0}
-              </span>{' '}
-              bản backup 30 ngày
+            <span className="num-tabular">
+              {storage?.backup_count ?? 0} bản backup 30 ngày
             </span>
             <span>
               Mới nhất:{' '}
@@ -292,38 +410,231 @@ export function SystemLogs({
         </div>
       </header>
 
-      {newsStatus?.running && (
-        <section className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-4 py-3 text-[13px]">
-          <div className="flex min-w-0 items-center gap-2">
-            <Loader2 size={15} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
-            <span className="font-medium text-[var(--text-primary)]">
-              Đang quét Tin tức AI:
-            </span>
-            <span className="num-tabular truncate text-[var(--text-secondary)]">
-              {newsStatus.phase === 'summarizing'
-                ? `Tóm tắt ${newsStatus.clusterIndex}/${newsStatus.clusterTotal}`
-                : `Tải nguồn ${newsStatus.sourceIndex}/${newsStatus.sourceTotal}`}
-              {newsStatus.currentSourceName ? ` · ${newsStatus.currentSourceName}` : ''}
-            </span>
-          </div>
+      {actionMsg && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-2 rounded-[8px] border px-3 py-2 text-[12px] ${
+            actionMsg.kind === 'error'
+              ? 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+              : 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+          }`}
+        >
+          <span>{actionMsg.text}</span>
           <button
             type="button"
-            disabled={stoppingNews}
-            onClick={() => void handleStopNews()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+            onClick={() => setActionMsg(null)}
+            aria-label="Đóng thông báo"
+            className="opacity-70 hover:opacity-100"
           >
-            <Square size={12} strokeWidth={2} />
-            <span>{stoppingNews ? 'Đang dừng…' : 'Dừng quét tin'}</span>
+            <X size={13} strokeWidth={1.5} />
           </button>
-        </section>
+        </div>
       )}
 
-      {hasActiveQueue && activeQueue && (
-        <section className="space-y-2.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
-              Hàng đợi phân tích (FIFO)
-            </h3>
+      {/* SECTION 1: LIVE TASK CONTROL CENTER */}
+      <section className="space-y-2.5">
+        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          1. Điều khiển tác vụ đang chạy
+        </h3>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {/* Card 1: Repo Sync */}
+          <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  Đồng bộ Repo
+                </span>
+                <span
+                  className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+                    syncing
+                      ? RUN_STATUS_META.running
+                      : latestRun?.status === 'ok'
+                        ? RUN_STATUS_META.ok
+                        : latestRun?.status === 'failed'
+                          ? RUN_STATUS_META.failed
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {syncing ? 'Đang chạy' : latestRun ? latestRun.status : 'Đang nghỉ'}
+                </span>
+              </div>
+              <p className="text-[12px] text-[var(--text-secondary)]">
+                {syncing
+                  ? 'Đang làm mới GoodAIList, ảnh README và kiểm tra release GitHub.'
+                  : latestRun
+                    ? `Gần nhất: ${formatDateTime(latestRun.started_at)} (${latestRun.new_count} mới, ${latestRun.new_release_count} release)`
+                    : 'Chưa ghi nhận lượt đồng bộ.'}
+              </p>
+              {latestRun?.notes && (
+                <p className="truncate text-[11px] text-[var(--text-muted)]" title={latestRun.notes}>
+                  {latestRun.notes}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {syncing ? (
+                <button
+                  type="button"
+                  disabled={stoppingRepo}
+                  onClick={() => void handleStopRepo()}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <Square size={11} strokeWidth={2} />
+                  <span>{stoppingRepo ? 'Đang dừng…' : 'Dừng sync'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onTriggerSync}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]"
+                >
+                  <RefreshCw size={13} strokeWidth={1.5} />
+                  <span>Sync ngay</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Card 2: News Sync */}
+          <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  Quét Tin tức AI
+                </span>
+                <span
+                  className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+                    newsRunning
+                      ? RUN_STATUS_META.running
+                      : newsStatus?.phase === 'error'
+                        ? RUN_STATUS_META.failed
+                        : newsStatus?.phase === 'done'
+                          ? RUN_STATUS_META.ok
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {newsStatus ? newsPhaseVi(newsStatus.phase) : 'Đang nghỉ'}
+                </span>
+              </div>
+              <p className="num-tabular text-[12px] text-[var(--text-secondary)]">
+                {newsStatus?.running
+                  ? newsStatus.phase === 'summarizing'
+                    ? `Tóm tắt cụm ${newsStatus.clusterIndex}/${newsStatus.clusterTotal}`
+                    : `Nguồn ${newsStatus.sourceIndex}/${newsStatus.sourceTotal}`
+                  : newsStatus?.finishedAt
+                    ? `Xong lúc ${formatDateTime(newsStatus.finishedAt)} (${newsStatus.itemsKept} tin giữ)`
+                    : 'Chưa chạy trong phiên này.'}
+              </p>
+              {newsStatus?.running && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
+                  <div className="h-full bg-[var(--accent)]" style={{ width: `${newsPct}%` }} />
+                </div>
+              )}
+              {newsStatus?.currentSourceName && newsStatus.running && (
+                <p className="truncate text-[11px] text-[var(--text-muted)]">
+                  Nguồn: {newsStatus.currentSourceName}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {newsRunning ? (
+                <button
+                  type="button"
+                  disabled={stoppingNews}
+                  onClick={() => void handleStopNews()}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <Square size={11} strokeWidth={2} />
+                  <span>{stoppingNews ? 'Đang dừng…' : 'Dừng quét tin'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleStartNews()}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <Play size={13} strokeWidth={1.5} />
+                  <span>Quét tin ngay</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Card 3: Bulk AI News Task */}
+          <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  Tác vụ AI hàng loạt
+                </span>
+                <span
+                  className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+                    bulkRunning
+                      ? RUN_STATUS_META.running
+                      : bulkStatus?.cancelled
+                        ? RUN_STATUS_META.partial
+                        : bulkStatus && bulkStatus.total > 0
+                          ? RUN_STATUS_META.ok
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  {bulkRunning
+                    ? 'Đang chạy'
+                    : bulkStatus?.cancelled
+                      ? 'Đã dừng'
+                      : bulkStatus && bulkStatus.total > 0
+                        ? 'Hoàn tất'
+                        : 'Đang nghỉ'}
+                </span>
+              </div>
+              <p className="num-tabular text-[12px] text-[var(--text-secondary)]">
+                {bulkStatus && bulkStatus.total > 0
+                  ? `${bulkStatus.kind === 'deep_dive' ? 'Tìm hiểu sâu' : 'Tóm tắt lại AI'}: ${bulkStatus.currentIndex}/${bulkStatus.total} (xong ${bulkStatus.succeeded}, lỗi ${bulkStatus.failed})`
+                  : 'Chọn bài ở tab Quốc tế hoặc Việt Nam để chạy nền.'}
+              </p>
+              {bulkRunning && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
+                  <div className="h-full bg-[var(--accent)]" style={{ width: `${bulkPct}%` }} />
+                </div>
+              )}
+              {bulkRunning && bulkStatus?.currentTitle && (
+                <p className="truncate text-[11px] text-[var(--text-muted)]">
+                  {bulkStatus.currentTitle}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              {bulkRunning ? (
+                <button
+                  type="button"
+                  disabled={stoppingBulk}
+                  onClick={() => void handleStopBulk()}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <Square size={11} strokeWidth={2} />
+                  <span>{stoppingBulk ? 'Đang dừng…' : 'Dừng ngay'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setLogTab('bulk_ai')}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <span>Xem nhật ký</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 2: FIFO REPO ANALYSIS QUEUE */}
+      <section className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+            2. Hàng đợi phân tích Repo (FIFO)
+          </h3>
+          {hasActiveQueue && activeQueue && (
             <div className="flex items-center gap-2">
               <span className="num-tabular text-[12px] text-[var(--text-muted)]">
                 {activeQueue.active_count} job đang hoạt động
@@ -338,74 +649,85 @@ export function SystemLogs({
                 <span>{stoppingAll ? 'Đang dừng…' : 'Dừng tất cả'}</span>
               </button>
             </div>
-          </div>
+          )}
+        </div>
 
-          <div className="divide-y divide-[var(--border-hairline)] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-            {activeQueue.running_job && (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="num-tabular shrink-0 text-[12px] font-medium text-[var(--accent-text)]">
-                    #1
-                  </span>
-                  <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
-                  <span className="truncate font-medium text-[var(--text-primary)]">
-                    {activeQueue.running_job.repo_full_name}
-                  </span>
-                  <span className="num-tabular text-[12px] text-[var(--text-muted)]">
-                    {activeQueue.running_job.engine} · {activeQueue.running_job.mode}
-                  </span>
-                </div>
-                <span className="rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
-                  Đang chạy
-                </span>
-              </div>
-            )}
-
-            {activeQueue.queued_jobs.map((job, idx) => {
-              const pos = activeQueue.running_job ? idx + 2 : idx + 1;
-              const isCancelling = cancellingId === job.id;
-              return (
-                <div
-                  key={job.id}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]"
-                >
+        <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
+          {!hasActiveQueue || !activeQueue ? (
+            <div className="px-4 py-3 text-[13px] text-[var(--text-muted)]">
+              Hàng đợi phân tích repo hiện đang trống.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {activeQueue.running_job && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[13px]">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="num-tabular shrink-0 text-[12px] text-[var(--text-muted)]">
-                      #{pos}
+                    <span className="num-tabular shrink-0 text-[12px] font-medium text-[var(--accent-text)]">
+                      #1
                     </span>
+                    <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
                     <span className="truncate font-medium text-[var(--text-primary)]">
-                      {job.repo_full_name}
+                      {activeQueue.running_job.repo_full_name}
                     </span>
                     <span className="num-tabular text-[12px] text-[var(--text-muted)]">
-                      {job.engine} · {job.mode}
+                      {activeQueue.running_job.engine} ({activeQueue.running_job.mode})
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                      Đang chờ
-                    </span>
-                    {onCancelQueuedJob && (
-                      <button
-                        type="button"
-                        disabled={isCancelling}
-                        onClick={() => void handleCancelClick(job.id)}
-                        aria-label={`Hủy job ${job.repo_full_name}`}
-                        className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
-                      >
-                        <X size={13} strokeWidth={1.5} />
-                        <span>{isCancelling ? 'Đang hủy…' : 'Hủy'}</span>
-                      </button>
-                    )}
-                  </div>
+                  <span className="rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
+                    Đang chạy
+                  </span>
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+              )}
 
-      <section className="space-y-3">
-        <h3 className="text-[14px] font-medium text-[var(--text-primary)]">Dịch vụ hạ tầng &amp; AI</h3>
+              {activeQueue.queued_jobs.map((job, idx) => {
+                const pos = activeQueue.running_job ? idx + 2 : idx + 1;
+                const isCancelling = cancellingId === job.id;
+                return (
+                  <div
+                    key={job.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[13px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="num-tabular shrink-0 text-[12px] text-[var(--text-muted)]">
+                        #{pos}
+                      </span>
+                      <span className="truncate font-medium text-[var(--text-primary)]">
+                        {job.repo_full_name}
+                      </span>
+                      <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+                        {job.engine} ({job.mode})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                        Đang chờ
+                      </span>
+                      {onCancelQueuedJob && (
+                        <button
+                          type="button"
+                          disabled={isCancelling}
+                          onClick={() => void handleCancelClick(job.id)}
+                          aria-label={`Hủy job ${job.repo_full_name}`}
+                          className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+                        >
+                          <X size={13} strokeWidth={1.5} />
+                          <span>{isCancelling ? 'Đang hủy…' : 'Hủy'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* SECTION 3: INFRASTRUCTURE & AI SERVICES */}
+      <section className="space-y-2.5">
+        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          3. Dịch vụ hạ tầng &amp; AI
+        </h3>
         {!health ? (
           <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 text-[13px] text-[var(--text-muted)]">
             Chưa có dữ liệu health. Bấm “Làm mới” để kiểm tra kết nối.
@@ -444,9 +766,12 @@ export function SystemLogs({
         )}
       </section>
 
-      <section>
-        <h3 className="text-[14px] font-medium text-[var(--text-primary)]">Lịch sử sync</h3>
-        <div className="mt-2 overflow-x-auto rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
+      {/* SECTION 4: REPO SYNC RUN HISTORY */}
+      <section className="space-y-2.5">
+        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          4. Lịch sử đồng bộ Repo
+        </h3>
+        <div className="overflow-x-auto rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
           {syncRuns.length === 0 ? (
             <div className="p-4 text-[13px] text-[var(--text-muted)]">
               Chưa có lần sync nào được ghi nhận.
@@ -501,6 +826,122 @@ export function SystemLogs({
                 ))}
               </tbody>
             </table>
+          )}
+        </div>
+      </section>
+
+      {/* SECTION 5: CATEGORIZED LOG VIEWER */}
+      <section className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+            5. Nhật ký hoạt động chi tiết
+          </h3>
+          <div
+            role="tablist"
+            aria-label="Phân mục nhật ký"
+            className="flex flex-wrap items-center gap-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5 text-[12px]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={logTab === 'news_sync'}
+              onClick={() => setLogTab('news_sync')}
+              className={`rounded-[6px] px-2.5 py-1 font-medium ${
+                logTab === 'news_sync'
+                  ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Quét tin ({newsStatus?.recentLogs.length ?? 0})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={logTab === 'bulk_ai'}
+              onClick={() => setLogTab('bulk_ai')}
+              className={`rounded-[6px] px-2.5 py-1 font-medium ${
+                logTab === 'bulk_ai'
+                  ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Tác vụ AI hàng loạt ({bulkStatus?.recentLogs.length ?? 0})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={logTab === 'repo_jobs'}
+              onClick={() => setLogTab('repo_jobs')}
+              className={`rounded-[6px] px-2.5 py-1 font-medium ${
+                logTab === 'repo_jobs'
+                  ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              Phân tích Repo ({recentCompleted.length})
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3.5 text-[12px]">
+          {logTab === 'news_sync' && (
+            newsStatus && newsStatus.recentLogs.length > 0 ? (
+              <ul className="space-y-1.5 text-[var(--text-secondary)]">
+                {newsStatus.recentLogs.map((line, i) => (
+                  <li key={i} className="break-words border-b border-[var(--border-hairline)] pb-1.5 last:border-b-0 last:pb-0">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[var(--text-muted)]">Chưa có nhật ký quét tin trong phiên này.</p>
+            )
+          )}
+
+          {logTab === 'bulk_ai' && (
+            bulkStatus && bulkStatus.recentLogs.length > 0 ? (
+              <ul className="space-y-1.5 text-[var(--text-secondary)]">
+                {bulkStatus.recentLogs.map((line, i) => (
+                  <li key={i} className="break-words border-b border-[var(--border-hairline)] pb-1.5 last:border-b-0 last:pb-0">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[var(--text-muted)]">Chưa có nhật ký tác vụ AI hàng loạt trong phiên này.</p>
+            )
+          )}
+
+          {logTab === 'repo_jobs' && (
+            recentCompleted.length > 0 ? (
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {recentCompleted.map((job) => (
+                  <div
+                    key={job.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {job.repo_full_name}
+                      </div>
+                      <div className="num-tabular text-[11px] text-[var(--text-muted)]">
+                        {job.engine} ({job.mode}) lúc {formatDateTime(job.updated_at)}
+                        {job.error ? ` — ${job.error}` : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${
+                        job.status === 'done' ? RUN_STATUS_META.ok : RUN_STATUS_META.failed
+                      }`}
+                    >
+                      {job.status === 'done' ? 'Hoàn tất' : 'Lỗi / Đã hủy'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[var(--text-muted)]">Chưa có job phân tích repo nào vừa hoàn tất.</p>
+            )
           )}
         </div>
       </section>
