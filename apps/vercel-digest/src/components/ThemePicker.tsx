@@ -141,7 +141,7 @@ export function ThemePicker() {
         <div
           role="region"
           aria-label="Giao diện đọc"
-          className="absolute right-0 top-full z-40 mt-2 w-60 max-w-[calc(100vw-2rem)] space-y-1 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-2 shadow-lg"
+          className="fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+58px)] z-40 space-y-1 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-2 shadow-lg sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-60"
         >
           <div className="px-2 py-1 text-[12px] font-medium text-[var(--text-muted)]">
             Giao diện đọc
