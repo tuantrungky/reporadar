@@ -372,7 +372,16 @@ RepoRadar/
 - [x] **Quản lý nguồn trong `Cài đặt`:** thêm/sửa/bật/tắt/xóa nguồn, nút **Test nguồn** (đếm số mục parse được), cấu hình các giới hạn ở trên.
 - [x] **Cổng auto-publish:** chỉ tự đẩy cụm có `safety_ok = true`, `is_ai_slop_media = false`, `importance_score >= 60`, và **`trust_level` là `official` hoặc `multi_source`**. Cụm `rumor` và mọi cụm nạp tay từ mạng xã hội để `pending`, chỉ lên Vercel khi bạn duyệt. Nút **Ẩn nhanh** trên NAS gỡ tin khỏi Vercel ngay.
 - [x] **Vercel:** tách routing trong `apps/vercel-digest/` (tab `Repo` | `Tin tức`), thêm `news/latest.json`, `news/archive/YYYY-MM-DD.json`, `news/index.json` vào danh sách đường dẫn cho phép của `api/publish.ts` (giữ giới hạn `2MB`, Zod, `timingSafeEqual`), thêm route chia sẻ `/tin/:id` có Open Graph và mục RSS cho tin.
-- [ ] **Kiểm thử:** `tests/news-step1.test.ts` .. `tests/news-step4.test.ts` (SSRF, parse RSS/HN/Reddit/YouTube, gom cụm, cổng auto-publish, hết hạn tin), `typecheck`, `test`, `build`, `sloplint` 0 lỗi, redeploy Portainer và kiểm tra Vercel.
+- [x] **Kiểm thử:** `tests/news-step1.test.ts` .. `tests/news-step6-sources-vn.test.ts`, `tests/news-deep-dive.test.ts`, `tests/news-bulk-deep-dive-publish-diff.test.ts`, `tests/news-fixes-5c.test.ts`, `tests/task-cancellation.test.ts`, `tests/vn-casual-news.test.ts`, `tests/news-enrichment-prompt.test.ts` (25 file / 244 test PASS), `typecheck`, `build`, `sloplint` 0 lỗi.
+
+#### Hạng mục hoàn thiện bổ sung đã ship (trước khi mở Pha 5C)
+- [x] **Tách tab `Quốc tế` & `Việt Nam`** trên cả NAS và Vercel; quản lý thứ tự ưu tiên nguồn (`sort_order`), giới hạn tin/nguồn (`max_items_per_run`), 3 lane song song (`youtube`, `reddit`, `web`), tác giả (`author`), lọc theo nguồn & vùng.
+- [x] **Chế độ đọc tin Việt Nam thư giãn:** giữ nguyên nội dung gốc RSS/Web (ưu tiên `<content:encoded>`, trích `og:image` & đoạn văn gốc qua `worker/news/article-extract.ts`), AI Strata chỉ đóng khung `Tóm tắt nhanh` tối đa 100 chữ ở đầu trang, ẩn yếu tố kỹ thuật (`VN Gap`, điểm số, `SWOT`).
+- [x] **Khắc phục cắt cụt & nâng cấp prompt Quốc tế:** nâng RSS limit `600 → 4.500` ký tự (giữ `\n\n`), bắt `data-src`/`data-original`/`//...`, gửi `source_name`/`author` + `3.500` ký tự/bài (tổng `9.000`) cho Strata, viết lại prompt giọng báo chí dễ đọc kèm trích dẫn nguồn tự nhiên; áp dụng `enrichClusterDraftFromWeb` cho cả quét tin, `Kho tin thô`, và `Tóm tắt lại AI`.
+- [x] **Tìm hiểu sâu + SWOT cá nhân hóa** (đơn lẻ & hàng loạt có xác nhận lịch sử) + **smart publish diff** trên Vercel Blob (chỉ ghi lại bài mới/đã cập nhật).
+- [x] **Đổi tên `Báo sáng` → `Repo sáng` + nút `Sync ngay`**, sửa **Kho tin thô** chạy nền từng bài có tiến độ & luôn đóng/thu gọn được bằng `X`/`Esc`.
+- [x] **Dừng mọi tác vụ dài & tự phục hồi:** `POST /api/news/sync/stop`, `POST /api/sync/stop`, `POST /api/jobs/stop-all`, `AbortSignal` cho bulk/single AI, `recoverStaleSyncRuns(db)` khi khởi động server, cập nhật `sync_runs.notes` theo từng bước.
+- [x] **UX Mobile/Responsive & Typography:** thanh cỡ chữ đồng nhất toàn app (`13–24px`), phân trang `10/20/30/50`, nút lên đầu trang, bỏ sticky header, sửa triệt để lỗi swipe-back PWA trên iOS và căn chỉnh filter/header desktop.
 
 #### Pha 5B: Nạp link tay (web + Telegram)
 - [x] Ô **Gửi nhanh link** trên NAS (`POST /api/news/ingest`): kiểm tra SSRF, cho dán kèm đoạn trích khi link Facebook/X không đọc được, đưa vào hàng đợi `P1`, kết quả ở trạng thái `pending` chờ duyệt.
@@ -393,7 +402,7 @@ RepoRadar/
 ---
 
 ## 10. Quyết định đã chốt
-1. **`WEB_BIND_IP` trên Linux server:** Bind `0.0.0.0:8088` (riêng Synology NAS dùng **`8095`** để tránh `it-tools` chiếm `8088`).
+1. **`WEB_BIND_IP` trên Linux server:** Bind `0.0.0.0:8088` (riêng môi trường NAS có thể map cổng khác như **`8095`** nếu cổng `8088` đã được dịch vụ khác dùng).
 2. **Xác thực Web UI nội bộ:** Basic Auth / Passcode qua `.env` (`AUTH_MODE=basic|passcode`, hỗ trợ `none` khi dev nội bộ).
 3. **Phạm vi quét:** `GOODAILIST_MAX_PAGES=2` (Top Trending) + `GOODAILIST_INCLUDE_NEW_ONLY=true` (`is_new=1` merge bổ sung).
 4. **Lịch phân tích tự động:** `30 5 * * *; 1 12 * * *; 1 15 * * *` (`Asia/Ho_Chi_Minh`), tối đa `MAX_ANALYSES_PER_RUN=10` repo/lượt qua **1 hàng đợi FIFO bền SQLite (`concurrency = 1`)** có `priority` `P1/P2/P3` ở Chặng 5.

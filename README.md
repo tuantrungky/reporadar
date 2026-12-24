@@ -27,10 +27,16 @@
 ```
 
 ### Tính năng chính
-- **Báo sáng Công nghệ (mở mặc định):** Giao diện Bento Grid kiểu nhật báo công nghệ với ảnh hero/screenshot thật trích từ README (`Watchlist của bạn` → `Top 10 GoodAIList` → `Điểm nổi bật Fit > 80`), lịch phân tích tự động `05:30 · 12:01 · 15:01`, lọc/sort đầy đủ kèm animation mượt.
+- **Repo sáng (mở mặc định):** Giao diện Bento Grid kiểu nhật báo công nghệ với ảnh hero/screenshot thật trích từ README (`Watchlist của bạn` → `Top 10 GoodAIList` → `Điểm nổi bật Fit > 80`), lịch phân tích tự động `05:30 · 12:01 · 15:01`, lọc/sort đầy đủ, nút **`Sync ngay` / `Dừng sync`** ngay trên thanh thao tác.
+- **Tin tức Quốc tế & Việt Nam (2 tab riêng):**
+  - **Quốc tế:** Tổng hợp đa nguồn (blog AI chính hãng, Hacker News, Reddit, YouTube, arXiv + sidecar RSSHub). Tự trích nội dung bài gốc & ảnh bìa `og:image` qua `worker/news/article-extract.ts` (SSRF-safe, `4.500` ký tự RSS / `3.500` ký tự mỗi bài gửi Strata) để AI viết lại bằng tiếng Việt dễ đọc kèm trích dẫn tên nguồn tự nhiên. Hỗ trợ **Tìm hiểu sâu + SWOT cá nhân hóa** (đơn lẻ & hàng loạt có xác nhận lịch sử) và **Tóm tắt lại AI**.
+  - **Việt Nam:** Chế độ đọc tin thư giãn từ RSS/Web (GenK, Tinh tế, VnExpress, Viblo). Giữ nguyên tiêu đề & nội dung gốc (ưu tiên `<content:encoded>` và fetch trang gốc lấy `og:image`/đoạn văn khi RSS ngắn), AI Strata chỉ bổ sung **khung `Tóm tắt nhanh` dưới 100 chữ** ở đầu bài; ẩn toàn bộ yếu tố kỹ thuật (`VN Gap`, điểm số, `SWOT`).
+  - **Kho tin thô (`RawItemsModal`):** Chọn thêm tin chưa gom cụm, xử lý nền tuần tự từng bài có thanh tiến độ trực tiếp & badge từng dòng; đóng/thu gọn cửa sổ bất cứ lúc nào mà không gián đoạn tiến độ.
+- **Điều khiển dừng mọi tác vụ & tự phục hồi:** Nút **Dừng** trực tiếp cho quét tin (`POST /api/news/sync/stop`), đồng bộ repo (`POST /api/sync/stop`), dừng toàn bộ hàng đợi phân tích FIFO (`POST /api/jobs/stop-all`), và ngắt `AbortSignal` cho mọi tác vụ AI đơn lẻ/hàng loạt. Tự động dọn các dòng `sync_runs` kẹt ở trạng thái `running` khi server khởi động lại.
+- **Trải nghiệm đọc ưu tiên mobile:** Thanh chỉnh cỡ chữ tỷ lệ đồng nhất toàn app (`13–24px`), phân trang `10/20/30/50`, nút cuộn lên đầu trang, header không bám cố định để tối ưu vùng đọc, 4 chủ đề sáng/tối (`Giấy`, `Sương`, `Chiều`, `Đêm` + `Tự động`).
 - **Kho GoodAIList:** Bảng khám phá toàn bộ danh sách GoodAIList (lọc `Artifact Type`, `Layer`, `Category`, `Country`, `NEW only`, sắp xếp nhiều cột), liên kết trực tiếp với trạng thái RepoRadar để mở đọc hoặc đưa vào hàng đợi phân tích.
 - **Split-Pane (Master–Detail):** Lọc nhanh `Mới hôm nay`, `Release mới`, `Hợp stack (≥70)`, `Chưa đọc`, `Watchlist`, `Tất cả`, `Đã bỏ qua`; phím tắt `j`/`k`, `m`, `w`, `i`, `o`; biểu đồ Stars Sparkline; lịch sử phân tích & guard khi xem bản cũ; copy nhanh lệnh Windows/Linux.
-- **Cài đặt & Hệ thống & Logs:** Chỉnh cấu hình runtime lưu trong SQLite `app_settings` (che giấu toàn bộ secret dạng `••••abcd`, chỉnh `STRATA_MAX_TOKENS`, `MAX_ANALYSES_PER_RUN`, multi-cron), test kết nối từng thành phần, xem lịch sử `sync_runs` và trigger `Sync ngay`.
+- **Cài đặt & Hệ thống & Logs:** Chỉnh cấu hình runtime lưu trong SQLite `app_settings` (che giấu toàn bộ secret dạng `••••abcd`, chỉnh `STRATA_MAX_TOKENS`, `MAX_ANALYSES_PER_RUN`, multi-cron, kéo/sắp xếp thứ tự ưu tiên & quota từng nguồn tin kèm ước lượng thời gian), test kết nối từng thành phần, theo dõi trực tiếp tiến độ từng bước của `sync_runs`.
 - **Incremental Update ("Quy tắc vàng"):** Repo đã có trong DB chỉ gọi AI tạo `delta` khi phát hiện `release_tag` mới; commit thường hoặc `404 /releases/latest` chỉ cập nhật snapshot, không tốn token AI.
 - **Dự phòng khi `GoodAIList` gặp sự cố:** Chỉ kích hoạt fallback GitHub Trending + GitHub Search API khi cả API JSON lẫn Playwright đều lỗi; tự lưu xoay vòng backup 30 ngày (`data/backups/`).
 
@@ -164,7 +170,7 @@
 4. Hệ thống chỉ gửi **1 lần mỗi ngày** (lưu dấu `TELEGRAM_LAST_BROADCAST_DATE` theo `edition_date`) sau lượt xuất bản Vercel tự động thành công đầu tiên trong ngày; lỗi Telegram không làm ảnh hưởng kết quả xuất bản Vercel.
 
 ### Telegram Nạp link tay & Gửi nhanh link trên NAS (Chặng 5B)
-- **Trên Web NAS (`Tin tức` → `Gửi nhanh link`):** dán URL (kèm đoạn trích nếu là link Facebook/X) để tóm tắt và đưa vào mục **`Chờ duyệt`** (`status = pending`, không tự đẩy lên Vercel khi chưa duyệt).
+- **Trên Web NAS (`Quốc tế` / `Việt Nam` → `Gửi nhanh link`):** dán URL (kèm đoạn trích nếu là link Facebook/X) để tóm tắt và đưa vào mục **`Chờ duyệt`** (`status = pending`, không tự đẩy lên Vercel khi chưa duyệt).
 - **Qua Telegram Bot (Outbound Long Polling):**
   1. Lấy ID số Telegram cá nhân qua `@userinfobot`.
   2. Vào **Cài đặt → Telegram (Broadcast & Nạp link)**, điền `TELEGRAM_BOT_TOKEN` và `TELEGRAM_ALLOWED_USER_ID` (bắt buộc — bot từ chối chạy nếu thiếu whitelist), bật **`Nhận link FB / X / Reddit / YouTube qua tin nhắn riêng`** rồi lưu.
