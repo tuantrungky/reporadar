@@ -391,7 +391,7 @@ describe('Chặng 5A-lite Bước 2: Publish Gate', () => {
         trust_level: 'official',
         has_manual_item: true,
       }),
-    ).toBe('pending');
+    ).toBe('published');
 
     expect(
       decideClusterStatus({

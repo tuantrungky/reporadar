@@ -15,7 +15,11 @@ export function decideClusterStatus(input: PublishGateInput): NewsClusterStatus 
     return 'hidden';
   }
 
-  if (input.has_manual_item || input.trust_level === 'rumor') {
+  if (input.has_manual_item) {
+    return 'published';
+  }
+
+  if (input.trust_level === 'rumor') {
     return 'pending';
   }
 

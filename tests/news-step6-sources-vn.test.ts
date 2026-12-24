@@ -283,8 +283,8 @@ describe('Source reorder, raw-items picker, per-source cap & VN region pipeline'
     const cluster = db
       .prepare('SELECT status, region FROM news_clusters WHERE id = ?')
       .get(promoteBody.clusterIds[0]!) as { status: string; region: string };
-    // Always pending for manual review!
-    expect(cluster.status).toBe('pending');
+    // Auto-approved and published for manual picks from raw items!
+    expect(cluster.status).toBe('published');
     expect(cluster.region).toBe('vn');
     db.close();
   });

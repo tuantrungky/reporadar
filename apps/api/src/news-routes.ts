@@ -1243,7 +1243,40 @@ export function createNewsRouter(
           },
         },
       );
-      return c.json({ ok: true, ...result }, 201);
+
+      let publishedToVercel = false;
+      if (
+        result.status === 'published' &&
+        effective.vercelAutoPublish &&
+        effective.vercelPublishUrl &&
+        effective.vercelPublishToken
+      ) {
+        try {
+          const snapshot = buildPublicNewsSnapshot(db, {
+            tz: effective.tz,
+            scheduleTimes: [],
+            extraSecrets: [
+              effective.githubToken,
+              effective.agentBridgeToken,
+              effective.webhookUrl,
+              effective.authPass,
+              effective.vercelPublishToken,
+              effective.telegramBotToken ?? '',
+            ],
+          });
+          const pubRes = await publishNewsSnapshotToVercel(
+            snapshot,
+            effective.vercelPublishUrl,
+            effective.vercelPublishToken,
+            deps.fetchImpl,
+          );
+          publishedToVercel = Boolean(pubRes.ok);
+        } catch {
+          publishedToVercel = false;
+        }
+      }
+
+      return c.json({ ok: true, ...result, publishedToVercel }, 201);
     } catch (err) {
       if (err instanceof SafeFetchError) {
         return c.json({ ok: false, error: err.message, code: err.code }, 400);
@@ -1446,6 +1479,7 @@ export function createNewsRouter(
           signal: c.req.raw.signal,
         });
         const summary: NewsClusterSummary = sumRes.summary;
+        const promotedStatus: NewsClusterStatus = summary.safety_ok ? 'published' : 'hidden';
 
         db.transaction(() => {
           db.prepare(
@@ -1454,7 +1488,7 @@ export function createNewsRouter(
               importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
               primary_media_type, hero_image_url, video_embed_url, source_links_json,
               status, expires_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               region = excluded.region,
               headline_vi = excluded.headline_vi,
@@ -1466,7 +1500,7 @@ export function createNewsRouter(
               importance_score = excluded.importance_score,
               hero_image_url = COALESCE(excluded.hero_image_url, news_clusters.hero_image_url),
               source_links_json = excluded.source_links_json,
-              status = 'pending',
+              status = excluded.status,
               expires_at = excluded.expires_at,
               updated_at = excluded.updated_at`,
           ).run(
@@ -1485,6 +1519,7 @@ export function createNewsRouter(
             draft.hero_image_url,
             draft.video_embed_url,
             JSON.stringify(draft.source_links),
+            promotedStatus,
             expiresAtIso,
             nowIso,
             nowIso,
@@ -1502,12 +1537,46 @@ export function createNewsRouter(
       }
     }
 
+    let publishedToVercel = false;
+    if (
+      promoted > 0 &&
+      !c.req.raw.signal.aborted &&
+      effective.vercelAutoPublish &&
+      effective.vercelPublishUrl &&
+      effective.vercelPublishToken
+    ) {
+      try {
+        const snapshot = buildPublicNewsSnapshot(db, {
+          tz: effective.tz,
+          scheduleTimes: [],
+          extraSecrets: [
+            effective.githubToken,
+            effective.agentBridgeToken,
+            effective.webhookUrl,
+            effective.authPass,
+            effective.vercelPublishToken,
+            effective.telegramBotToken ?? '',
+          ],
+        });
+        const pubRes = await publishNewsSnapshotToVercel(
+          snapshot,
+          effective.vercelPublishUrl,
+          effective.vercelPublishToken,
+          deps.fetchImpl,
+        );
+        publishedToVercel = Boolean(pubRes.ok);
+      } catch {
+        publishedToVercel = false;
+      }
+    }
+
     return c.json({
       ok: true,
       promoted,
       skipped,
       failed,
       cancelled: c.req.raw.signal.aborted,
+      publishedToVercel,
       clusterIds,
     });
   });

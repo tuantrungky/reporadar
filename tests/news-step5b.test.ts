@@ -144,7 +144,7 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
     );
     expect(networkCalls).toBe(0);
     expect(fbRes.platform).toBe('facebook');
-    expect(fbRes.status).toBe('pending');
+    expect(fbRes.status).toBe('published');
 
     // X: NEVER calls fetch, warns if empty pastedText
     const xRes = await ingestManualNewsLink(
@@ -174,7 +174,7 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
     );
     expect(networkCalls).toBe(0);
     expect(xRes.platform).toBe('x');
-    expect(xRes.status).toBe('pending');
+    expect(xRes.status).toBe('published');
     expect(xRes.warning).toContain('dán thêm');
 
     // Web URL: fetches & extracts meta
@@ -206,7 +206,7 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
       },
     );
     expect(webRes.platform).toBe('web');
-    expect(webRes.status).toBe('pending');
+    expect(webRes.status).toBe('published');
 
     // YouTube URL: sets youtube-nocookie embed + thumbnail
     const ytRes = await ingestManualNewsLink(
@@ -233,12 +233,12 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
       },
     );
     expect(ytRes.platform).toBe('youtube');
-    expect(ytRes.status).toBe('pending');
+    expect(ytRes.status).toBe('published');
 
     const ytCluster = db
       .prepare(`SELECT status, video_embed_url FROM news_clusters WHERE id = ?`)
       .get(ytRes.clusterId) as { status: string; video_embed_url: string };
-    expect(ytCluster.status).toBe('pending');
+    expect(ytCluster.status).toBe('published');
     expect(ytCluster.video_embed_url).toBe('https://www.youtube-nocookie.com/embed/abc123XYZ99');
 
     const manualItems = db
@@ -295,7 +295,7 @@ describe('Chặng 5B: POST /api/news/ingest & Telegram Ingest Bot Security', () 
     expect(okRes.status).toBe(201);
     const body = (await okRes.json()) as { ok: boolean; status: string; platform: string };
     expect(body.ok).toBe(true);
-    expect(body.status).toBe('pending');
+    expect(body.status).toBe('published');
     expect(body.platform).toBe('facebook');
 
     db.close();
@@ -403,7 +403,7 @@ describe('Chặng 5B: POST /api/news/ingest & Telegram Ingest Bot Security', () 
     expect(okRes.clusterId).toBeTruthy();
     expect(replies).toHaveLength(2);
     expect(replies[0].text).toContain('Đã nhận link');
-    expect(replies[1].text).toContain('Đã lưu vào mục Chờ duyệt (facebook)');
+    expect(replies[1].text).toContain('Đã duyệt & đăng (facebook)');
 
     // Error scrubbing: botToken must NEVER appear in reply on error
     const errUpdate: TelegramUpdate = {

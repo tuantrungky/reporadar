@@ -455,8 +455,8 @@ export function RawItemsModal({
               {promoting && <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />}
               <span>
                 {promoting
-                  ? 'Đang tóm tắt AI…'
-                  : `Đưa vào Chờ duyệt (${selectedIds.size})`}
+                  ? 'Đang tóm tắt & đăng…'
+                  : `Duyệt & đăng ngay (${selectedIds.size})`}
               </span>
             </button>
           </div>

@@ -820,17 +820,17 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     });
 
     if (promoted > 0) {
-      setStatusTab('pending');
+      setStatusTab('published');
       void loadClusters();
     }
 
-    const parts = [`đã thêm ${promoted}/${picked.length} bài vào Chờ duyệt`];
+    const parts = [`đã duyệt & đăng ${promoted}/${picked.length} bài`];
     if (skipped > 0) parts.push(`bỏ qua ${skipped}`);
     if (failed > 0) parts.push(`lỗi ${failed}`);
     if (cancelled) parts.push('đã dừng theo yêu cầu');
     setFeedback({
       kind: failed > 0 && promoted === 0 ? 'error' : 'ok',
-      text: `Kho tin thô: ${parts.join(', ')}.`,
+      text: `Kho tin thô: ${parts.join(', ')} (tự đẩy Vercel nếu đang bật).`,
     });
   };
 
@@ -865,10 +865,10 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
       setIngestUrl('');
       setIngestPastedText('');
       setShowIngest(false);
-      setStatusTab('pending');
+      setStatusTab('published');
       setFeedback({
         kind: 'ok',
-        text: `Đã nạp (${res.platform}) vào Chờ duyệt: ${res.headlineVi}${res.warning ? ` (${res.warning})` : ''}`,
+        text: `Đã duyệt & đăng (${res.platform}): ${res.headlineVi}${res.warning ? ` (${res.warning})` : ''}`,
       });
       if (statusTab === 'pending') {
         await loadClusters();
@@ -1087,7 +1087,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
             <div className="flex min-w-0 items-center gap-2">
               <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
               <span className="num-tabular font-medium text-[var(--text-primary)]">
-                Đang đưa tin thô vào Chờ duyệt {promoteProgress.currentIndex}/{promoteProgress.total}
+                Đang duyệt &amp; đăng từ kho tin thô {promoteProgress.currentIndex}/{promoteProgress.total}
               </span>
               {promoteProgress.currentTitle && (
                 <span className="truncate text-[var(--text-secondary)]">

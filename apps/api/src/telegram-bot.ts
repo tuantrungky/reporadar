@@ -6,6 +6,10 @@ import {
   type ManualIngestResult,
 } from '../../../worker/news/ingest.js';
 import { assertPublicHttpUrl, SafeFetchError } from '../../../worker/news/safe-fetch.js';
+import {
+  buildPublicNewsSnapshot,
+  publishNewsSnapshotToVercel,
+} from '../../../worker/publish/news.js';
 import { scrubBotToken } from '../../../worker/telegram-broadcast.js';
 import type { AppConfig } from './config.js';
 import { getEffectiveConfig } from './settings.js';
@@ -181,8 +185,46 @@ export async function processTelegramUpdate(
     );
 
     const warning = res.warning ? `\nLưu ý: ${res.warning}` : '';
+    let vercelNote = '';
+    if (
+      res.status === 'published' &&
+      effective.vercelAutoPublish &&
+      effective.vercelPublishUrl &&
+      effective.vercelPublishToken
+    ) {
+      try {
+        const snapshot = buildPublicNewsSnapshot(db, {
+          tz: effective.tz,
+          scheduleTimes: [],
+          extraSecrets: [
+            effective.githubToken,
+            effective.agentBridgeToken,
+            effective.webhookUrl,
+            effective.authPass,
+            effective.vercelPublishToken,
+            effective.telegramBotToken ?? '',
+          ],
+        });
+        const pubRes = await publishNewsSnapshotToVercel(
+          snapshot,
+          effective.vercelPublishUrl,
+          effective.vercelPublishToken,
+        );
+        vercelNote = pubRes.ok
+          ? '\nĐã tự động xuất bản lên Vercel.'
+          : `\nChưa đẩy được lên Vercel: ${pubRes.error ?? 'lỗi'}`;
+      } catch {
+        vercelNote = '\nChưa đẩy được lên Vercel (lỗi kết nối).';
+      }
+    }
+    const statusLabel =
+      res.status === 'published'
+        ? 'Đã duyệt & đăng'
+        : res.status === 'hidden'
+          ? 'Đã ẩn (không đạt an toàn)'
+          : 'Đã lưu vào Chờ duyệt';
     await reply(
-      `Đã lưu vào mục Chờ duyệt (${res.platform}): ${res.headlineVi}\nMở NAS -> Tin tức -> Chờ duyệt để đăng lên Vercel.${warning}`,
+      `${statusLabel} (${res.platform}): ${res.headlineVi}${vercelNote}${warning}`,
     );
 
     return { handled: true, clusterId: res.clusterId };

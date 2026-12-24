@@ -40,7 +40,7 @@ export interface ManualIngestResult {
   itemId: string;
   clusterId: string;
   platform: IngestPlatform;
-  status: 'pending';
+  status: 'published' | 'pending' | 'hidden';
   headlineVi: string;
   summaryVi: string;
   usedFallback: boolean;
@@ -441,15 +441,14 @@ export async function ingestManualNewsLink(
   const sumRes = await summarizer(clusterDraft, deps.summarizeOptions);
   const summary = sumRes.summary;
 
-  // Enforce publish gate & guarantee manual submissions ALWAYS stay 'pending'
-  const gatedStatus = decideClusterStatus({
+  // Auto-approve owner-submitted manual links unless safety check fails
+  const finalStatus = decideClusterStatus({
     safety_ok: summary.safety_ok,
     is_ai_slop_media: false,
     importance_score: summary.importance_score,
     trust_level: 'rumor',
     has_manual_item: true,
   });
-  const finalStatus: 'pending' = gatedStatus === 'pending' ? 'pending' : 'pending';
 
   db.transaction(() => {
     db.prepare(`
