@@ -178,6 +178,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [vercelAutoPublish, setVercelAutoPublish] = useState(false);
   const [telegramBroadcastEnabled, setTelegramBroadcastEnabled] = useState(false);
   const [telegramChannelId, setTelegramChannelId] = useState('');
+  const [telegramIngestEnabled, setTelegramIngestEnabled] = useState(false);
+  const [telegramAllowedUserId, setTelegramAllowedUserId] = useState('');
 
   // News pipeline settings
   const [newsEnabled, setNewsEnabled] = useState(true);
@@ -222,6 +224,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setVercelAutoPublish(Boolean(res.values.VERCEL_AUTO_PUBLISH));
     setTelegramBroadcastEnabled(Boolean(res.values.TELEGRAM_BROADCAST_ENABLED));
     setTelegramChannelId(res.values.TELEGRAM_CHANNEL_ID ?? '');
+    setTelegramIngestEnabled(Boolean(res.values.TELEGRAM_INGEST_ENABLED));
+    setTelegramAllowedUserId(res.values.TELEGRAM_ALLOWED_USER_ID ?? '');
     setNewsEnabled(res.values.NEWS_ENABLED ?? true);
     setNewsCron(res.values.NEWS_CRON ?? '30 5 * * *; 1 15 * * *');
     setNewsMaxClusters(res.values.NEWS_MAX_CLUSTERS_PER_RUN ?? 8);
@@ -321,6 +325,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         VERCEL_AUTO_PUBLISH: vercelAutoPublish,
         TELEGRAM_BROADCAST_ENABLED: telegramBroadcastEnabled,
         TELEGRAM_CHANNEL_ID: telegramChannelId.trim(),
+        TELEGRAM_INGEST_ENABLED: telegramIngestEnabled,
+        TELEGRAM_ALLOWED_USER_ID: telegramAllowedUserId.trim(),
         NEWS_ENABLED: newsEnabled,
         NEWS_CRON: newsCron.trim(),
         NEWS_MAX_CLUSTERS_PER_RUN: Number(newsMaxClusters),
@@ -1015,7 +1021,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           <div className="flex items-center gap-2">
             <Send size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
             <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Kênh Telegram Broadcast
+              Telegram (Broadcast &amp; Nạp link)
             </h3>
           </div>
 
@@ -1083,6 +1089,43 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             result={testResults.telegram}
             onTest={handleTest}
           />
+
+          <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={telegramIngestEnabled}
+                onChange={(e) => {
+                  setTelegramIngestEnabled(e.target.checked);
+                  markDirty();
+                }}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>
+                Nhận link FB / X / Reddit / YouTube qua tin nhắn riêng (long polling, bắt buộc điền Allowed User ID)
+              </span>
+            </label>
+
+            <div className="space-y-1">
+              <label htmlFor="telegram-allowed-users" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                TELEGRAM_ALLOWED_USER_ID (whitelist ID số Telegram)
+              </label>
+              <input
+                id="telegram-allowed-users"
+                type="text"
+                value={telegramAllowedUserId}
+                onChange={(e) => {
+                  setTelegramAllowedUserId(e.target.value);
+                  markDirty();
+                }}
+                placeholder="123456789"
+                className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              />
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Lấy ID số qua @userinfobot, cách nhau dấu phẩy nếu có nhiều ID. Bot sẽ từ chối khởi động nếu để trống.
+              </p>
+            </div>
+          </div>
         </div>
 
         {settings && (

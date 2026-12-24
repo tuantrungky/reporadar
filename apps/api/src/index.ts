@@ -12,6 +12,7 @@ import { createApiRouter } from './routes.js';
 import { recoverStaleQueueJobs } from './queue.js';
 import { startNewsScheduler, startSyncScheduler } from './scheduler.js';
 import { seedDatabaseIfEmpty } from './seed.js';
+import { startTelegramIngestBot } from './telegram-bot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -77,6 +78,7 @@ if (isDirectRun) {
   const { app, config, db } = createApp();
   startSyncScheduler(db, config);
   startNewsScheduler(db, config);
+  startTelegramIngestBot(db, config);
   console.log(
     `GoodAIList Daily Radar API listening on http://${config.webBindIp}:${config.webPort} (bridge=${config.bridgeMode}, auth=${config.authMode}, cron=${config.syncCron})`,
   );

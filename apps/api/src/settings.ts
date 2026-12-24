@@ -86,6 +86,8 @@ export interface PublicSettingsResponse {
     VERCEL_AUTO_PUBLISH: boolean;
     TELEGRAM_CHANNEL_ID: string;
     TELEGRAM_BROADCAST_ENABLED: boolean;
+    TELEGRAM_INGEST_ENABLED: boolean;
+    TELEGRAM_ALLOWED_USER_ID: string;
     NEWS_ENABLED: boolean;
     NEWS_CRON: string;
     NEWS_MAX_CLUSTERS_PER_RUN: number;
@@ -158,6 +160,15 @@ export const UpdateSettingsSchema = z.object({
   VERCEL_AUTO_PUBLISH: z.boolean().optional(),
   TELEGRAM_CHANNEL_ID: z.string().max(120).optional(),
   TELEGRAM_BROADCAST_ENABLED: z.boolean().optional(),
+  TELEGRAM_INGEST_ENABLED: z.boolean().optional(),
+  TELEGRAM_ALLOWED_USER_ID: z
+    .string()
+    .trim()
+    .max(200)
+    .refine((v) => v === '' || /^\d+(?:\s*,\s*\d+)*$/.test(v), {
+      message: 'TELEGRAM_ALLOWED_USER_ID phải là danh sách ID số Telegram cách nhau bằng dấu phẩy.',
+    })
+    .optional(),
   NEWS_ENABLED: z.boolean().optional(),
   NEWS_CRON: z
     .string()
@@ -295,6 +306,14 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
       'TELEGRAM_BROADCAST_ENABLED',
       Boolean(base.telegramBroadcastEnabled),
     ),
+    telegramIngestEnabled: getBool(
+      'TELEGRAM_INGEST_ENABLED',
+      Boolean(base.telegramIngestEnabled),
+    ),
+    telegramAllowedUserId: getStr(
+      'TELEGRAM_ALLOWED_USER_ID',
+      base.telegramAllowedUserId ?? '',
+    ),
     newsEnabled: getBool('NEWS_ENABLED', base.newsEnabled ?? true),
     newsCron: getStr('NEWS_CRON', base.newsCron ?? '30 5 * * *; 1 15 * * *'),
     newsMaxClustersPerRun: getInt('NEWS_MAX_CLUSTERS_PER_RUN', base.newsMaxClustersPerRun ?? 8),
@@ -338,6 +357,8 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       VERCEL_AUTO_PUBLISH: effective.vercelAutoPublish,
       TELEGRAM_CHANNEL_ID: effective.telegramChannelId ?? '',
       TELEGRAM_BROADCAST_ENABLED: Boolean(effective.telegramBroadcastEnabled),
+      TELEGRAM_INGEST_ENABLED: Boolean(effective.telegramIngestEnabled),
+      TELEGRAM_ALLOWED_USER_ID: effective.telegramAllowedUserId ?? '',
       NEWS_ENABLED: effective.newsEnabled ?? true,
       NEWS_CRON: effective.newsCron ?? '30 5 * * *; 1 15 * * *',
       NEWS_MAX_CLUSTERS_PER_RUN: effective.newsMaxClustersPerRun ?? 8,
@@ -377,6 +398,8 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       VERCEL_AUTO_PUBLISH: src('VERCEL_AUTO_PUBLISH'),
       TELEGRAM_CHANNEL_ID: src('TELEGRAM_CHANNEL_ID'),
       TELEGRAM_BROADCAST_ENABLED: src('TELEGRAM_BROADCAST_ENABLED'),
+      TELEGRAM_INGEST_ENABLED: src('TELEGRAM_INGEST_ENABLED'),
+      TELEGRAM_ALLOWED_USER_ID: src('TELEGRAM_ALLOWED_USER_ID'),
       NEWS_ENABLED: src('NEWS_ENABLED'),
       NEWS_CRON: src('NEWS_CRON'),
       NEWS_MAX_CLUSTERS_PER_RUN: src('NEWS_MAX_CLUSTERS_PER_RUN'),
@@ -424,6 +447,8 @@ export function updateSettings(
       ['VERCEL_AUTO_PUBLISH', input.VERCEL_AUTO_PUBLISH],
       ['TELEGRAM_CHANNEL_ID', input.TELEGRAM_CHANNEL_ID?.trim()],
       ['TELEGRAM_BROADCAST_ENABLED', input.TELEGRAM_BROADCAST_ENABLED],
+      ['TELEGRAM_INGEST_ENABLED', input.TELEGRAM_INGEST_ENABLED],
+      ['TELEGRAM_ALLOWED_USER_ID', input.TELEGRAM_ALLOWED_USER_ID?.trim()],
       ['NEWS_ENABLED', input.NEWS_ENABLED],
       ['NEWS_CRON', input.NEWS_CRON?.trim()],
       ['NEWS_MAX_CLUSTERS_PER_RUN', input.NEWS_MAX_CLUSTERS_PER_RUN],

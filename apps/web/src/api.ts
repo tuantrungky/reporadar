@@ -4,6 +4,7 @@ import type {
   DigestResponse,
   DirectoryResponse,
   HealthResponse,
+  IngestNewsLinkResult,
   NewsClusterItem,
   NewsClusterStatus,
   NewsClustersResponse,
@@ -335,4 +336,15 @@ export async function publishNewsToVercel(): Promise<{
     edition_date?: string;
     error?: string;
   }>;
+}
+
+export function ingestNewsLink(payload: {
+  url: string;
+  pastedText?: string;
+  titleHint?: string;
+}): Promise<{ ok: boolean } & IngestNewsLinkResult> {
+  return requestJson<{ ok: boolean } & IngestNewsLinkResult>('/api/news/ingest', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }

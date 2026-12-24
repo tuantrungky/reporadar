@@ -6,6 +6,7 @@ import {
   fetchNewsSource,
   type DispatchFetchOptions,
 } from '../../../worker/news/fetchers/index.js';
+import { ingestManualNewsLink, type ManualIngestDeps } from '../../../worker/news/ingest.js';
 import type {
   NewsSyncPipelineOptions,
   NewsSyncPipelineResult,
@@ -30,6 +31,7 @@ import { formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
 export interface NewsRouterDeps {
   fetchImpl?: typeof fetch;
   dnsLookup?: (hostname: string) => Promise<string[]>;
+  clusterSummarizer?: ManualIngestDeps['clusterSummarizer'];
 }
 
 type Row = Record<string, unknown>;
@@ -61,6 +63,12 @@ const updateSourceSchema = z.object({
   weight: z.number().min(0.1).max(5).optional(),
   enabled: enabledSchema.optional(),
   region: regionSchema.optional(),
+});
+
+const manualIngestSchema = z.object({
+  url: z.string().trim().url().max(2000),
+  pastedText: z.string().max(8000).optional(),
+  titleHint: z.string().max(300).optional(),
 });
 
 function toBoolean(value: unknown): boolean {
@@ -333,6 +341,66 @@ export function createNewsRouter(
       deps.fetchImpl,
     );
     return c.json(pubRes, pubRes.ok ? 200 : 502);
+  });
+
+  router.post('/ingest', async (c) => {
+    let payload: unknown;
+    try {
+      payload = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON body', code: 'INVALID_BODY' }, 400);
+    }
+
+    const parsed = manualIngestSchema.safeParse(payload);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error:
+            parsed.error.issues.map((issue) => issue.message).join(', ') || 'Invalid ingest payload',
+          code: 'INVALID_BODY',
+        },
+        400,
+      );
+    }
+
+    try {
+      assertPublicHttpUrl(parsed.data.url);
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err), code: urlErrorCode(err) }, 400);
+    }
+
+    try {
+      const effective = getEffectiveConfig(db, config);
+      const fetchOptions: DispatchFetchOptions = {};
+      if (deps.fetchImpl) fetchOptions.fetchImpl = deps.fetchImpl;
+      if (deps.dnsLookup) fetchOptions.dnsLookup = deps.dnsLookup;
+
+      const result = await ingestManualNewsLink(
+        db,
+        {
+          url: parsed.data.url,
+          pastedText: parsed.data.pastedText,
+          titleHint: parsed.data.titleHint,
+        },
+        {
+          fetchOptions,
+          clusterSummarizer: deps.clusterSummarizer,
+          summarizeOptions: {
+            baseUrl: effective.strataBaseUrl,
+            model: effective.strataModel,
+            readTimeoutMs: effective.strataReadTimeoutMs,
+            maxTokens: Math.min(effective.strataMaxTokens, 2048),
+          },
+        },
+      );
+      return c.json({ ok: true, ...result }, 201);
+    } catch (err) {
+      if (err instanceof SafeFetchError) {
+        return c.json({ ok: false, error: err.message, code: err.code }, 400);
+      }
+      return c.json({ ok: false, error: errorMessage(err) }, 500);
+    }
   });
 
   router.get('/sources', (c) => {

@@ -375,9 +375,9 @@ RepoRadar/
 - [ ] **Kiểm thử:** `tests/news-step1.test.ts` .. `tests/news-step4.test.ts` (SSRF, parse RSS/HN/Reddit/YouTube, gom cụm, cổng auto-publish, hết hạn tin), `typecheck`, `test`, `build`, `sloplint` 0 lỗi, redeploy Portainer và kiểm tra Vercel.
 
 #### Pha 5B: Nạp link tay (web + Telegram)
-- [ ] Ô **Gửi nhanh link** trên NAS (`POST /api/news/ingest`): kiểm tra SSRF, cho dán kèm đoạn trích khi link Facebook/X không đọc được, đưa vào hàng đợi `P1`, kết quả ở trạng thái `pending` chờ duyệt.
-- [ ] **Telegram nhận link:** mở rộng bot ở 4.6 bằng long polling (kết nối đi ra, không mở cổng), bắt buộc `TELEGRAM_ALLOWED_USER_ID`, bỏ qua mọi người dùng khác, trả lời vị trí hàng đợi và khi phân tích xong.
-- [ ] **Facebook:** không cố tải trang, dùng đoạn trích bạn dán. **X:** dùng nội dung bạn dán, chỉ cân nhắc dịch vụ lấy tweet bên thứ ba sau khi kiểm tra điều khoản và độ ổn định.
+- [x] Ô **Gửi nhanh link** trên NAS (`POST /api/news/ingest`): kiểm tra SSRF, cho dán kèm đoạn trích khi link Facebook/X không đọc được, đưa vào hàng đợi `P1`, kết quả ở trạng thái `pending` chờ duyệt.
+- [x] **Telegram nhận link:** mở rộng bot ở 4.6 bằng long polling (kết nối đi ra, không mở cổng), bắt buộc `TELEGRAM_ALLOWED_USER_ID`, bỏ qua mọi người dùng khác, trả lời vị trí hàng đợi và khi phân tích xong.
+- [x] **Facebook:** không cố tải trang, dùng đoạn trích bạn dán. **X:** dùng nội dung bạn dán, chỉ cân nhắc dịch vụ lấy tweet bên thứ ba sau khi kiểm tra điều khoản và độ ổn định.
 
 #### Pha 5C (chỉ làm khi số liệu ở 4.6 và 5A cho thấy tab Tin tức được đọc)
 - [ ] Tách tab **Hình ảnh & Video** riêng (YouTube lite-facade `youtube-nocookie.com`, chỉ tải iframe khi bấm Play).

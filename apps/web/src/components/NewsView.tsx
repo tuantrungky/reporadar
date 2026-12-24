@@ -3,6 +3,7 @@ import {
   Check,
   ExternalLink,
   EyeOff,
+  Link2,
   Loader2,
   Play,
   RefreshCw,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   fetchNewsClusters,
+  ingestNewsLink,
   publishNewsToVercel,
   triggerNewsSync,
   updateNewsClusterStatus,
@@ -143,6 +145,12 @@ export function NewsView() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
+  // Quick manual link ingest panel
+  const [showIngest, setShowIngest] = useState(false);
+  const [ingestUrl, setIngestUrl] = useState('');
+  const [ingestPastedText, setIngestPastedText] = useState('');
+  const [ingesting, setIngesting] = useState(false);
+
   const loadClusters = useCallback(async () => {
     setLoading(true);
     try {
@@ -228,6 +236,40 @@ export function NewsView() {
     }
   };
 
+  const handleIngestSubmit = async () => {
+    const cleanUrl = ingestUrl.trim();
+    if (!cleanUrl) {
+      setFeedback({ kind: 'error', text: 'Vui lòng nhập đường dẫn URL công khai.' });
+      return;
+    }
+    setIngesting(true);
+    setFeedback(null);
+    try {
+      const res = await ingestNewsLink({
+        url: cleanUrl,
+        pastedText: ingestPastedText.trim() || undefined,
+      });
+      setIngestUrl('');
+      setIngestPastedText('');
+      setShowIngest(false);
+      setStatusTab('pending');
+      setFeedback({
+        kind: 'ok',
+        text: `Đã nạp (${res.platform}) vào Chờ duyệt: ${res.headlineVi}${res.warning ? ` (${res.warning})` : ''}`,
+      });
+      if (statusTab === 'pending') {
+        await loadClusters();
+      }
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không nạp được liên kết.',
+      });
+    } finally {
+      setIngesting(false);
+    }
+  };
+
   const totalCount = counts.published + counts.pending + counts.hidden;
   const statusTabs: Array<{ key: StatusTabKey; label: string; count: number }> = [
     { key: 'published', label: 'Đã đăng', count: counts.published },
@@ -253,6 +295,19 @@ export function NewsView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowIngest((v) => !v)}
+            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-3 text-[12px] font-medium ${
+              showIngest
+                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            <Link2 size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <span>Gửi nhanh link</span>
+          </button>
+
           <button
             type="button"
             onClick={() => void handleSync()}
@@ -293,6 +348,61 @@ export function NewsView() {
           }`}
         >
           {feedback.text}
+        </div>
+      )}
+
+      {showIngest && (
+        <div
+          role="group"
+          aria-label="Gửi nhanh link"
+          className="space-y-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5"
+        >
+          <div className="space-y-1">
+            <label htmlFor="quick-ingest-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Liên kết bài viết, YouTube, Reddit, Facebook hoặc X
+            </label>
+            <input
+              id="quick-ingest-url"
+              type="url"
+              value={ingestUrl}
+              onChange={(e) => setIngestUrl(e.target.value)}
+              placeholder="https://..."
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="quick-ingest-text" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Đoạn trích hoặc ghi chú (nên dán kèm nếu là link Facebook hoặc X kín)
+            </label>
+            <textarea
+              id="quick-ingest-text"
+              rows={3}
+              value={ingestPastedText}
+              onChange={(e) => setIngestPastedText(e.target.value)}
+              placeholder="Dán nội dung bài đăng hoặc ghi chú ngắn tại đây..."
+              className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-2 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12px] text-[var(--text-muted)]">
+              Link nạp tay luôn vào mục Chờ duyệt để bạn kiểm tra trước khi đăng lên Vercel.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleIngestSubmit()}
+              disabled={ingesting}
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+            >
+              {ingesting ? (
+                <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+              ) : (
+                <Link2 size={14} strokeWidth={1.5} />
+              )}
+              <span>{ingesting ? 'Đang xử lý…' : 'Nạp vào Chờ duyệt'}</span>
+            </button>
+          </div>
         </div>
       )}
 

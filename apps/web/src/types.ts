@@ -305,6 +305,8 @@ export interface PublicSettingsResponse {
     VERCEL_AUTO_PUBLISH: boolean;
     TELEGRAM_CHANNEL_ID: string;
     TELEGRAM_BROADCAST_ENABLED: boolean;
+    TELEGRAM_INGEST_ENABLED: boolean;
+    TELEGRAM_ALLOWED_USER_ID: string;
     NEWS_ENABLED: boolean;
     NEWS_CRON: string;
     NEWS_MAX_CLUSTERS_PER_RUN: number;
@@ -521,4 +523,15 @@ export interface NewsClustersResponse {
     pending: number;
     hidden: number;
   };
+}
+
+export interface IngestNewsLinkResult {
+  itemId: string;
+  clusterId: string;
+  platform: 'facebook' | 'x' | 'reddit' | 'youtube' | 'web';
+  status: NewsClusterStatus;
+  headlineVi: string;
+  summaryVi: string;
+  usedFallback: boolean;
+  warning?: string;
 }

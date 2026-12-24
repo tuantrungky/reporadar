@@ -43,6 +43,8 @@ export interface AppConfig {
   telegramBotToken?: string;
   telegramChannelId?: string;
   telegramBroadcastEnabled?: boolean;
+  telegramIngestEnabled?: boolean;
+  telegramAllowedUserId?: string;
   newsEnabled?: boolean;
   newsCron?: string;
   newsMaxClustersPerRun?: number;
@@ -153,6 +155,8 @@ export function loadConfig(): AppConfig {
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
     telegramChannelId: process.env.TELEGRAM_CHANNEL_ID || '',
     telegramBroadcastEnabled: parseBool(process.env.TELEGRAM_BROADCAST_ENABLED, false),
+    telegramIngestEnabled: parseBool(process.env.TELEGRAM_INGEST_ENABLED, false),
+    telegramAllowedUserId: process.env.TELEGRAM_ALLOWED_USER_ID || '',
     newsEnabled: parseBool(process.env.NEWS_ENABLED, true),
     newsCron: process.env.NEWS_CRON || '30 5 * * *; 1 15 * * *',
     newsMaxClustersPerRun: parseIntSafe(process.env.NEWS_MAX_CLUSTERS_PER_RUN, 8),

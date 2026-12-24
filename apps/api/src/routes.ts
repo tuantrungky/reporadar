@@ -33,6 +33,7 @@ import {
   startNewsScheduler,
   startSyncScheduler,
 } from './scheduler.js';
+import { startTelegramIngestBot } from './telegram-bot.js';
 import {
   formatCronScheduleTimes,
   getEffectiveConfig,
@@ -709,6 +710,13 @@ export function createApiRouter(
       parsed.data.TZ !== undefined
     ) {
       startNewsScheduler(db, config);
+    }
+    if (
+      parsed.data.TELEGRAM_INGEST_ENABLED !== undefined ||
+      parsed.data.TELEGRAM_BOT_TOKEN !== undefined ||
+      parsed.data.TELEGRAM_ALLOWED_USER_ID !== undefined
+    ) {
+      startTelegramIngestBot(db, config);
     }
     return c.json(updated);
   });

@@ -162,3 +162,10 @@
    - Bấm **Gửi thử Telegram** để xác nhận kết nối.
    - Bật **`Tự động gửi bản tin "Sáng nay 5 phút" mỗi sáng sau khi xuất bản Vercel`** và bấm **Lưu cài đặt**.
 4. Hệ thống chỉ gửi **1 lần mỗi ngày** (lưu dấu `TELEGRAM_LAST_BROADCAST_DATE` theo `edition_date`) sau lượt xuất bản Vercel tự động thành công đầu tiên trong ngày; lỗi Telegram không làm ảnh hưởng kết quả xuất bản Vercel.
+
+### Telegram Nạp link tay & Gửi nhanh link trên NAS (Chặng 5B)
+- **Trên Web NAS (`Tin tức` → `Gửi nhanh link`):** dán URL (kèm đoạn trích nếu là link Facebook/X) để tóm tắt và đưa vào mục **`Chờ duyệt`** (`status = pending`, không tự đẩy lên Vercel khi chưa duyệt).
+- **Qua Telegram Bot (Outbound Long Polling):**
+  1. Lấy ID số Telegram cá nhân qua `@userinfobot`.
+  2. Vào **Cài đặt → Telegram (Broadcast & Nạp link)**, điền `TELEGRAM_BOT_TOKEN` và `TELEGRAM_ALLOWED_USER_ID` (bắt buộc — bot từ chối chạy nếu thiếu whitelist), bật **`Nhận link FB / X / Reddit / YouTube qua tin nhắn riêng`** rồi lưu.
+  3. Nhắn link (có thể kèm đoạn trích cho FB/X) tới bot; mọi tin nhắn từ tài khoản ngoài whitelist đều bị bỏ qua im lặng.
