@@ -1,0 +1,352 @@
+import crypto from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { clusterNewsItems, type ClusterableNewsItem, type NewsClusterDraft } from './clustering.js';
+import { fetchNewsSource, type DispatchFetchOptions } from './fetchers/index.js';
+import { decideClusterStatus } from './publish-gate.js';
+import { evaluateAiSlopMedia } from './slop-filter.js';
+import {
+  buildFallbackClusterSummary,
+  selectClustersForRun,
+  summarizeNewsClusterWithStrata,
+  type NewsClusterSummary,
+  type SummarizeNewsClusterResult,
+  type SummarizeNewsOptions,
+} from './summarizer.js';
+import type {
+  NewsMediaType,
+  NewsRegion,
+  NewsSourceKind,
+  NewsSourceRecord,
+  NewsTrustLevel,
+  NormalizedNewsItem,
+} from './types.js';
+
+export interface NewsSyncPipelineOptions {
+  now?: Date;
+  maxClusters?: number;
+  maxVideos?: number;
+  similarityThreshold?: number;
+  vnWindowHours?: number;
+  ttlDays?: number;
+  fetchOptions?: DispatchFetchOptions;
+  summarizeOptions?: SummarizeNewsOptions;
+  sourceFetcher?: (
+    source: NewsSourceRecord,
+    options?: DispatchFetchOptions,
+  ) => Promise<NormalizedNewsItem[]>;
+  clusterSummarizer?: (
+    cluster: NewsClusterDraft,
+    options?: SummarizeNewsOptions,
+  ) => Promise<SummarizeNewsClusterResult>;
+}
+
+export interface NewsSyncPipelineResult {
+  sourcesScanned: number;
+  sourcesFailed: number;
+  itemsIngested: number;
+  clustersCreated: number;
+  publishedCount: number;
+  pendingCount: number;
+  hiddenCount: number;
+  slopFilteredCount: number;
+  expiredCount: number;
+  notes: string[];
+}
+
+interface DbNewsItemWithSource {
+  id: string;
+  source_id: string;
+  external_id: string | null;
+  url: string;
+  canonical_url: string;
+  title: string;
+  summary_raw: string;
+  media_type: NewsMediaType;
+  thumbnail_url: string | null;
+  embed_url: string | null;
+  engagement_score: number;
+  region: NewsRegion;
+  published_at: string | null;
+  fetched_at: string;
+  cluster_id: string | null;
+  is_manual: number;
+  source_kind: NewsSourceKind | null;
+  source_weight: number | null;
+}
+
+const DEFAULT_MAX_CLUSTERS = 8;
+const DEFAULT_MAX_VIDEOS = 4;
+const DEFAULT_VN_WINDOW_HOURS = 72;
+const DEFAULT_TTL_DAYS = 7;
+
+export async function runNewsSyncPipeline(
+  db: Database.Database,
+  options: NewsSyncPipelineOptions = {},
+): Promise<NewsSyncPipelineResult> {
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const maxClusters = options.maxClusters ?? options.summarizeOptions?.maxClusters ?? DEFAULT_MAX_CLUSTERS;
+  const maxVideos = options.maxVideos ?? options.summarizeOptions?.maxVideos ?? DEFAULT_MAX_VIDEOS;
+  const vnWindowHours = options.vnWindowHours ?? DEFAULT_VN_WINDOW_HOURS;
+  const ttlDays = options.ttlDays ?? DEFAULT_TTL_DAYS;
+  const sourceFetcher = options.sourceFetcher ?? fetchNewsSource;
+  const clusterSummarizer = options.clusterSummarizer ?? summarizeNewsClusterWithStrata;
+
+  const notes: string[] = [];
+  let sourcesScanned = 0;
+  let sourcesFailed = 0;
+  let itemsIngested = 0;
+
+  // 1. Mark expired clusters hidden
+  const expiredRes = db
+    .prepare(
+      `UPDATE news_clusters SET status = 'hidden', updated_at = ? WHERE expires_at < ? AND status != 'hidden'`,
+    )
+    .run(nowIso, nowIso);
+  const expiredCount = expiredRes.changes;
+
+  // 2. Poll enabled news_sources with per-source error isolation
+  const sources = db
+    .prepare(`SELECT * FROM news_sources WHERE enabled = 1 ORDER BY weight DESC, id ASC`)
+    .all() as NewsSourceRecord[];
+
+  const findExistingItem = db.prepare(`SELECT id FROM news_items WHERE url = ?`);
+  const insertOrUpdateItem = db.prepare(`
+    INSERT INTO news_items (
+      id, source_id, external_id, url, canonical_url, title, summary_raw,
+      media_type, thumbnail_url, embed_url, engagement_score, region,
+      published_at, fetched_at, cluster_id, is_manual
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
+    ON CONFLICT(url) DO UPDATE SET
+      engagement_score = MAX(news_items.engagement_score, excluded.engagement_score),
+      thumbnail_url = COALESCE(news_items.thumbnail_url, excluded.thumbnail_url),
+      embed_url = COALESCE(news_items.embed_url, excluded.embed_url),
+      fetched_at = excluded.fetched_at
+  `);
+  const markSourceOk = db.prepare(
+    `UPDATE news_sources SET last_fetched_at = ?, last_error = NULL WHERE id = ?`,
+  );
+  const markSourceErr = db.prepare(`UPDATE news_sources SET last_error = ? WHERE id = ?`);
+
+  for (const source of sources) {
+    if (source.kind === 'manual') continue;
+    sourcesScanned += 1;
+
+    try {
+      const fetched = await sourceFetcher(source, options.fetchOptions);
+      const tx = db.transaction(() => {
+        for (const item of fetched) {
+          const existing = findExistingItem.get(item.url) as { id: string } | undefined;
+          const itemId = existing?.id ?? `ni-${crypto.randomUUID().slice(0, 12)}`;
+          insertOrUpdateItem.run(
+            itemId,
+            item.source_id,
+            item.external_id,
+            item.url,
+            item.canonical_url,
+            item.title,
+            item.summary_raw,
+            item.media_type,
+            item.thumbnail_url,
+            item.embed_url,
+            item.engagement_score,
+            item.region,
+            item.published_at,
+            nowIso,
+          );
+          if (!existing) {
+            itemsIngested += 1;
+          }
+        }
+        markSourceOk.run(nowIso, source.id);
+      });
+      tx();
+    } catch (err) {
+      sourcesFailed += 1;
+      const errMsg = (err instanceof Error ? err.message : String(err)).slice(0, 400);
+      markSourceErr.run(errMsg, source.id);
+      notes.push(`${source.id}: ${errMsg}`);
+    }
+  }
+
+  // 3. Load unclustered intl items + recent VN items (within vnWindowHours) from DB
+  const vnCutoffIso = new Date(now.getTime() - vnWindowHours * 3_600_000).toISOString();
+  const dbRows = db
+    .prepare(`
+      SELECT
+        i.*,
+        s.kind AS source_kind,
+        s.weight AS source_weight
+      FROM news_items i
+      LEFT JOIN news_sources s ON s.id = i.source_id
+      WHERE (i.region != 'vn' AND i.cluster_id IS NULL)
+         OR (i.region = 'vn' AND (i.published_at IS NULL OR i.published_at >= ? OR i.fetched_at >= ?))
+    `)
+    .all(vnCutoffIso, vnCutoffIso) as DbNewsItemWithSource[];
+
+  let slopFilteredCount = 0;
+  const clusterable: ClusterableNewsItem[] = dbRows.map((row) => {
+    const baseItem: NormalizedNewsItem = {
+      source_id: row.source_id,
+      external_id: row.external_id,
+      url: row.url,
+      canonical_url: row.canonical_url,
+      title: row.title,
+      summary_raw: row.summary_raw,
+      media_type: row.media_type,
+      thumbnail_url: row.thumbnail_url,
+      embed_url: row.embed_url,
+      engagement_score: row.engagement_score,
+      region: row.region,
+      published_at: row.published_at,
+    };
+    const isSlop = row.region !== 'vn' && evaluateAiSlopMedia(baseItem).isAiSlop;
+    if (isSlop) slopFilteredCount += 1;
+
+    return {
+      ...baseItem,
+      id: row.id,
+      source_kind: row.source_kind ?? (row.is_manual ? 'manual' : 'rss'),
+      source_weight: row.source_weight ?? 1.0,
+      is_ai_slop: isSlop,
+      is_manual: row.is_manual === 1,
+    };
+  });
+
+  // 4. Cluster & select capped candidates (maxClusters articles + maxVideos non-slop videos)
+  const drafts = clusterNewsItems(clusterable, {
+    similarityThreshold: options.similarityThreshold,
+    vnWindowHours,
+    now,
+  });
+
+  const existingClusterRows = db
+    .prepare(`SELECT id FROM news_clusters`)
+    .all() as Array<{ id: string }>;
+  const existingClusterIds = new Set(existingClusterRows.map((r) => r.id));
+
+  const freshDrafts = drafts.filter((d) => !existingClusterIds.has(d.id));
+  const selected = selectClustersForRun(freshDrafts, { maxClusters, maxVideos });
+
+  // Also persist AI-slop video clusters directly as hidden without consuming Strata quota
+  const slopVideos = freshDrafts.filter(
+    (d) => d.primary_media_type === 'video' && d.is_ai_slop_media,
+  );
+
+  let clustersCreated = 0;
+  let publishedCount = 0;
+  let pendingCount = 0;
+  let hiddenCount = 0;
+  const expiresAtIso = new Date(now.getTime() + ttlDays * 86_400_000).toISOString();
+
+  const upsertCluster = db.prepare(`
+    INSERT INTO news_clusters (
+      id, headline_vi, summary_vi, takeaway_vi, category, trust_level,
+      importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
+      primary_media_type, hero_image_url, video_embed_url, source_links_json,
+      status, expires_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      headline_vi = excluded.headline_vi,
+      summary_vi = excluded.summary_vi,
+      takeaway_vi = excluded.takeaway_vi,
+      category = excluded.category,
+      trust_level = excluded.trust_level,
+      importance_score = excluded.importance_score,
+      vn_gap_estimate = excluded.vn_gap_estimate,
+      safety_ok = excluded.safety_ok,
+      is_ai_slop_media = excluded.is_ai_slop_media,
+      hero_image_url = COALESCE(excluded.hero_image_url, news_clusters.hero_image_url),
+      video_embed_url = COALESCE(excluded.video_embed_url, news_clusters.video_embed_url),
+      source_links_json = excluded.source_links_json,
+      status = excluded.status,
+      expires_at = excluded.expires_at,
+      updated_at = excluded.updated_at
+  `);
+  const linkItemToCluster = db.prepare(`UPDATE news_items SET cluster_id = ? WHERE id = ?`);
+
+  const persistCluster = (
+    draft: NewsClusterDraft,
+    summary: NewsClusterSummary,
+    trustLevel: NewsTrustLevel,
+  ) => {
+    const status = decideClusterStatus({
+      safety_ok: summary.safety_ok,
+      is_ai_slop_media: draft.is_ai_slop_media,
+      importance_score: summary.importance_score,
+      trust_level: trustLevel,
+      has_manual_item: draft.has_manual_item,
+    });
+
+    db.transaction(() => {
+      upsertCluster.run(
+        draft.id,
+        summary.headline_vi,
+        summary.summary_vi,
+        summary.takeaway_vi,
+        summary.category,
+        trustLevel,
+        summary.importance_score,
+        draft.vn_gap_estimate,
+        summary.safety_ok ? 1 : 0,
+        draft.is_ai_slop_media ? 1 : 0,
+        draft.primary_media_type,
+        draft.hero_image_url,
+        draft.video_embed_url,
+        JSON.stringify(draft.source_links),
+        status,
+        expiresAtIso,
+        nowIso,
+        nowIso,
+      );
+      for (const item of draft.items) {
+        if (item.id) {
+          linkItemToCluster.run(draft.id, item.id);
+        }
+      }
+    })();
+
+    clustersCreated += 1;
+    if (status === 'published') publishedCount += 1;
+    else if (status === 'pending') pendingCount += 1;
+    else hiddenCount += 1;
+  };
+
+  for (const draft of selected) {
+    let summary: NewsClusterSummary;
+    if (draft.is_ai_slop_media) {
+      summary = buildFallbackClusterSummary(draft);
+    } else {
+      const res = await clusterSummarizer(draft, options.summarizeOptions);
+      summary = res.summary;
+      if (res.usedFallback && res.error) {
+        notes.push(`strata(${draft.id}): ${res.error}`);
+      }
+    }
+
+    const finalTrust: NewsTrustLevel =
+      draft.trust_level === 'rumor' || summary.trust_level === 'rumor'
+        ? 'rumor'
+        : draft.trust_level;
+
+    persistCluster(draft, summary, finalTrust);
+  }
+
+  for (const draft of slopVideos) {
+    const summary = buildFallbackClusterSummary(draft);
+    persistCluster(draft, summary, draft.trust_level);
+  }
+
+  return {
+    sourcesScanned,
+    sourcesFailed,
+    itemsIngested,
+    clustersCreated,
+    publishedCount,
+    pendingCount,
+    hiddenCount,
+    slopFilteredCount,
+    expiredCount,
+    notes,
+  };
+}

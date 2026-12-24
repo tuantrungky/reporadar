@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import cron, { type ScheduledTask } from 'node-cron';
 import { GitHubClient } from '../../../worker/github/client.js';
+import {
+  runNewsSyncPipeline,
+  type NewsSyncPipelineOptions,
+  type NewsSyncPipelineResult,
+} from '../../../worker/news/pipeline.js';
 import { sendDigestNotification } from '../../../worker/notify.js';
 import type { AnalysisEngine, AnalysisMode } from '../../../worker/schemas.js';
 import type { AppConfig } from './config.js';
@@ -14,6 +19,10 @@ import {
   publishSnapshotToVercel,
 } from '../../../worker/publish/exporter.js';
 import {
+  buildPublicNewsSnapshot,
+  publishNewsSnapshotToVercel,
+} from '../../../worker/publish/news.js';
+import {
   formatCronScheduleTimes,
   getEffectiveConfig,
   maybeSendTelegramBroadcast,
@@ -25,6 +34,8 @@ export { toSyncPipelineConfig };
 
 let syncInFlight = false;
 let activeTasks: ScheduledTask[] = [];
+let newsSyncInFlight = false;
+let activeNewsTasks: ScheduledTask[] = [];
 
 interface CandidateItem {
   fullName: string;
@@ -365,6 +376,7 @@ async function runPrioritySyncRun(
         const qRes = enqueueAnalysisJob(db, effective, targetRepoId, {
           engine: preferredEngine,
           mode: item.mode,
+          priority: 2,
         });
         queuedCount += 1;
         if (item.kind === 'new_release') {
@@ -530,4 +542,110 @@ export function startSyncScheduler(
   }
 
   return activeTasks;
+}
+
+export async function executeNewsSyncRun(
+  db: Database.Database,
+  baseConfig: AppConfig,
+  options: NewsSyncPipelineOptions = {},
+): Promise<NewsSyncPipelineResult> {
+  if (newsSyncInFlight) {
+    throw new Error('News sync already in progress');
+  }
+  newsSyncInFlight = true;
+  try {
+    const effective = getEffectiveConfig(db, baseConfig);
+    const result = await runNewsSyncPipeline(db, {
+      maxClusters: effective.newsMaxClustersPerRun ?? 8,
+      maxVideos: effective.videoMaxPerRun ?? 4,
+      ...options,
+      summarizeOptions: {
+        baseUrl: effective.strataBaseUrl,
+        model: effective.strataModel,
+        readTimeoutMs: effective.strataReadTimeoutMs,
+        maxTokens: Math.min(effective.strataMaxTokens, 2048),
+        ...options.summarizeOptions,
+      },
+    });
+
+    if (
+      effective.vercelAutoPublish &&
+      effective.vercelPublishUrl &&
+      effective.vercelPublishToken
+    ) {
+      try {
+        const snapshot = buildPublicNewsSnapshot(db, {
+          tz: effective.tz,
+          scheduleTimes: formatCronScheduleTimes(effective.newsCron ?? '30 5 * * *; 1 15 * * *'),
+          extraSecrets: [
+            effective.githubToken,
+            effective.agentBridgeToken,
+            effective.webhookUrl,
+            effective.authPass,
+            effective.vercelPublishToken,
+            effective.telegramBotToken ?? '',
+          ],
+        });
+        const pubRes = await publishNewsSnapshotToVercel(
+          snapshot,
+          effective.vercelPublishUrl,
+          effective.vercelPublishToken,
+        );
+        result.notes.push(
+          pubRes.ok
+            ? `news_vercel=ok(${pubRes.count})`
+            : `news_vercel=err(${pubRes.error ?? 'failed'})`,
+        );
+      } catch (pubErr) {
+        result.notes.push(
+          `news_vercel=err(${pubErr instanceof Error ? pubErr.message : 'failed'})`,
+        );
+      }
+    }
+
+    return result;
+  } finally {
+    newsSyncInFlight = false;
+  }
+}
+
+export function startNewsScheduler(
+  db: Database.Database,
+  baseConfig: AppConfig,
+): ScheduledTask[] {
+  for (const t of activeNewsTasks) {
+    t.stop();
+  }
+  activeNewsTasks = [];
+
+  const effective = getEffectiveConfig(db, baseConfig);
+  if (effective.newsEnabled === false) {
+    return [];
+  }
+
+  const newsCron = effective.newsCron ?? '30 5 * * *; 1 15 * * *';
+  const exprs = parseCronExpressions(newsCron);
+  const validExprs = exprs.filter((e) => cron.validate(e));
+
+  if (validExprs.length === 0) {
+    console.warn(`Invalid NEWS_CRON "${newsCron}", news scheduler disabled.`);
+    return [];
+  }
+
+  for (const expr of validExprs) {
+    const task = cron.schedule(
+      expr,
+      () => {
+        void executeNewsSyncRun(db, baseConfig).catch((err) => {
+          console.error('Scheduled news sync failed:', err instanceof Error ? err.message : err);
+        });
+      },
+      {
+        timezone: effective.tz,
+      },
+    );
+    activeNewsTasks.push(task);
+  }
+
+  return activeNewsTasks;
 }

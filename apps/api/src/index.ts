@@ -10,7 +10,7 @@ import { openDatabase } from './db.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createApiRouter } from './routes.js';
 import { recoverStaleQueueJobs } from './queue.js';
-import { startSyncScheduler } from './scheduler.js';
+import { startNewsScheduler, startSyncScheduler } from './scheduler.js';
 import { seedDatabaseIfEmpty } from './seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -76,6 +76,7 @@ const isDirectRun =
 if (isDirectRun) {
   const { app, config, db } = createApp();
   startSyncScheduler(db, config);
+  startNewsScheduler(db, config);
   console.log(
     `GoodAIList Daily Radar API listening on http://${config.webBindIp}:${config.webPort} (bridge=${config.bridgeMode}, auth=${config.authMode}, cron=${config.syncCron})`,
   );

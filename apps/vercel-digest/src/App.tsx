@@ -15,6 +15,7 @@ import {
 import { Analytics } from '@vercel/analytics/react';
 import { trackSafe } from './analytics';
 import { ArticleDrawer } from './components/ArticleDrawer';
+import { NewsTab } from './components/NewsTab';
 import { ReaderPreferences } from './components/ReaderPreferences';
 import { RepoThumbnail } from './components/RepoThumbnail';
 import { ThemePicker } from './components/ThemePicker';
@@ -36,6 +37,7 @@ import type {
   PublicDigestSnapshot,
 } from './types';
 
+type RootView = 'repo' | 'news';
 type FeedTab = 'morning' | 'watchlist' | 'top10' | 'featured';
 type SortKey = 'editorial' | 'newest' | 'fit' | 'rank' | 'stars' | 'stars_1d' | 'stars_7d';
 
@@ -101,6 +103,21 @@ export function App() {
   const initialRepoOpenedRef = useRef(false);
 
   const [readRepoIds, setReadRepoIds] = useState<Set<string>>(loadReadRepoIds);
+  const [rootView, setRootView] = useState<RootView>(() => {
+    try {
+      const v = new URLSearchParams(window.location.search).get('view');
+      return v === 'news' ? 'news' : 'repo';
+    } catch {
+      return 'repo';
+    }
+  });
+  const [focusNewsId, setFocusNewsId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('tin')?.trim() || null;
+    } catch {
+      return null;
+    }
+  });
   const [activeTab, setActiveTab] = useState<FeedTab>(() => {
     try {
       const f = new URLSearchParams(window.location.search).get('filter');
@@ -153,10 +170,22 @@ export function App() {
   useEffect(() => {
     try {
       const url = new URL(window.location.href);
-      if (activeTab === 'morning') {
+      if (rootView === 'news') {
+        url.searchParams.set('view', 'news');
         url.searchParams.delete('filter');
+        if (focusNewsId) {
+          url.searchParams.set('tin', focusNewsId);
+        } else {
+          url.searchParams.delete('tin');
+        }
       } else {
-        url.searchParams.set('filter', activeTab);
+        url.searchParams.delete('view');
+        url.searchParams.delete('tin');
+        if (activeTab === 'morning') {
+          url.searchParams.delete('filter');
+        } else {
+          url.searchParams.set('filter', activeTab);
+        }
       }
       if (selectedDate === 'latest') {
         url.searchParams.delete('date');
@@ -172,7 +201,7 @@ export function App() {
     } catch {
       // ignore
     }
-  }, [activeTab, selectedDate]);
+  }, [activeTab, focusNewsId, rootView, selectedDate]);
 
   useEffect(() => {
     if (!filterOpen && !openScoreHelpKey) return;
@@ -609,10 +638,42 @@ export function App() {
               Báo sáng
             </span>
             {snapshot?.edition_date && (
-              <span className="num-tabular hidden text-[12px] text-[var(--text-muted)] xs:inline sm:inline">
+              <span className="num-tabular hidden text-[12px] text-[var(--text-muted)] md:inline">
                 · {formatCompactDateVi(snapshot.edition_date)}
               </span>
             )}
+            <div
+              role="tablist"
+              aria-label="Chuyển đổi mục Báo sáng"
+              className="ml-1 inline-flex items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rootView === 'repo'}
+                onClick={() => setRootView('repo')}
+                className={`radar-transition-surface rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                  rootView === 'repo'
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Repo
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rootView === 'news'}
+                onClick={() => setRootView('news')}
+                className={`radar-transition-surface rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                  rootView === 'news'
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Tin tức
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -641,7 +702,7 @@ export function App() {
         </div>
 
         {/* 1 Row of Counted Filter Chips + Compact Filter Popover Button */}
-        {snapshot && (
+        {rootView === 'repo' && snapshot && (
           <div className="mx-auto flex max-w-[960px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-4 py-2">
             <nav
               aria-label="Chuyên mục Báo sáng"
@@ -810,7 +871,13 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-[960px] space-y-8 px-4 py-5">
-        {loading && !snapshot ? (
+        {rootView === 'news' ? (
+          <NewsTab
+            selectedDate={selectedDate}
+            initialFocusId={focusNewsId}
+            onClearFocusId={() => setFocusNewsId(null)}
+          />
+        ) : loading && !snapshot ? (
           <div className="border-b border-[var(--border-hairline)] py-10 text-center text-[13px] text-[var(--text-muted)]">
             Đang tải số báo mới nhất…
           </div>
@@ -994,15 +1061,26 @@ export function App() {
         {/* Compact Footer with Bản công khai + RSS link */}
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4 pb-6 text-[12px] text-[var(--text-muted)]">
           <span>Báo sáng Công nghệ · Bản công khai</span>
-          <a
-            href="/feed.xml"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent-text)]"
-          >
-            <Rss size={13} strokeWidth={1.5} />
-            <span>RSS</span>
-          </a>
+          <div className="flex items-center gap-3">
+            <a
+              href="/feed.xml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent-text)]"
+            >
+              <Rss size={13} strokeWidth={1.5} />
+              <span>RSS Repo</span>
+            </a>
+            <a
+              href="/news-feed.xml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent-text)]"
+            >
+              <Rss size={13} strokeWidth={1.5} />
+              <span>RSS Tin tức</span>
+            </a>
+          </div>
         </footer>
       </main>
 

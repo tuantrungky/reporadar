@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { fetchSettings, saveSettings, testSettingsConnection } from '../api';
 import type { PublicSettingsResponse, SecretStatus, TestConnectionResult } from '../types';
+import { NewsSourcesSettings } from './NewsSourcesSettings';
 
 interface SettingsViewProps {
   onSettingsSaved: () => void;
@@ -178,6 +179,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [telegramBroadcastEnabled, setTelegramBroadcastEnabled] = useState(false);
   const [telegramChannelId, setTelegramChannelId] = useState('');
 
+  // News pipeline settings
+  const [newsEnabled, setNewsEnabled] = useState(true);
+  const [newsCron, setNewsCron] = useState('30 5 * * *; 1 15 * * *');
+  const [newsMaxClusters, setNewsMaxClusters] = useState(8);
+  const [videoMaxPerRun, setVideoMaxPerRun] = useState(4);
+
   // Secret write-only drafts
   const [githubTokenDraft, setGithubTokenDraft] = useState('');
   const [clearGithubToken, setClearGithubToken] = useState(false);
@@ -215,6 +222,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setVercelAutoPublish(Boolean(res.values.VERCEL_AUTO_PUBLISH));
     setTelegramBroadcastEnabled(Boolean(res.values.TELEGRAM_BROADCAST_ENABLED));
     setTelegramChannelId(res.values.TELEGRAM_CHANNEL_ID ?? '');
+    setNewsEnabled(res.values.NEWS_ENABLED ?? true);
+    setNewsCron(res.values.NEWS_CRON ?? '30 5 * * *; 1 15 * * *');
+    setNewsMaxClusters(res.values.NEWS_MAX_CLUSTERS_PER_RUN ?? 8);
+    setVideoMaxPerRun(res.values.VIDEO_MAX_PER_RUN ?? 4);
 
     setGithubTokenDraft('');
     setClearGithubToken(false);
@@ -310,6 +321,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         VERCEL_AUTO_PUBLISH: vercelAutoPublish,
         TELEGRAM_BROADCAST_ENABLED: telegramBroadcastEnabled,
         TELEGRAM_CHANNEL_ID: telegramChannelId.trim(),
+        NEWS_ENABLED: newsEnabled,
+        NEWS_CRON: newsCron.trim(),
+        NEWS_MAX_CLUSTERS_PER_RUN: Number(newsMaxClusters),
+        VIDEO_MAX_PER_RUN: Number(videoMaxPerRun),
       };
 
       if (clearGithubToken) payload.GITHUB_TOKEN = { clear: true };
@@ -1084,6 +1099,30 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
         )}
       </section>
+
+      {/* Group 5: AI News Pipeline & Sources */}
+      <NewsSourcesSettings
+        newsEnabled={newsEnabled}
+        newsCron={newsCron}
+        newsMaxClusters={newsMaxClusters}
+        videoMaxPerRun={videoMaxPerRun}
+        onChangeNewsEnabled={(v) => {
+          setNewsEnabled(v);
+          markDirty();
+        }}
+        onChangeNewsCron={(v) => {
+          setNewsCron(v);
+          markDirty();
+        }}
+        onChangeNewsMaxClusters={(v) => {
+          setNewsMaxClusters(v);
+          markDirty();
+        }}
+        onChangeVideoMaxPerRun={(v) => {
+          setVideoMaxPerRun(v);
+          markDirty();
+        }}
+      />
     </form>
   );
 }

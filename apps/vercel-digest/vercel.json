@@ -14,8 +14,10 @@
   ],
   "rewrites": [
     { "source": "/feed.xml", "destination": "/api/feed" },
+    { "source": "/news-feed.xml", "destination": "/api/news?format=rss" },
     { "source": "/r/:owner/:repo", "destination": "/api/share?repo=:owner/:repo" },
+    { "source": "/tin/:id", "destination": "/api/news-share?id=:id" },
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/((?!api/|r/|feed\\.xml$|manifest\\.webmanifest$|icon\\.svg$|icon-.*\\.png$|apple-touch-icon\\.png$|assets/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|r/|tin/|feed\\.xml$|news-feed\\.xml$|manifest\\.webmanifest$|icon\\.svg$|icon-.*\\.png$|apple-touch-icon\\.png$|assets/).*)", "destination": "/index.html" }
   ]
 }

@@ -305,6 +305,10 @@ export interface PublicSettingsResponse {
     VERCEL_AUTO_PUBLISH: boolean;
     TELEGRAM_CHANNEL_ID: string;
     TELEGRAM_BROADCAST_ENABLED: boolean;
+    NEWS_ENABLED: boolean;
+    NEWS_CRON: string;
+    NEWS_MAX_CLUSTERS_PER_RUN: number;
+    VIDEO_MAX_PER_RUN: number;
     AUTH_MODE: 'none' | 'passcode' | 'basic';
     AUTH_USER: string;
   };
@@ -436,4 +440,85 @@ export interface DigestResponse {
     layers: string[];
   };
   generated_at: string;
+}
+
+export type NewsSourceKind = 'rss' | 'hn' | 'reddit' | 'youtube' | 'vn_rss' | 'manual';
+export type NewsRegion = 'intl' | 'vn';
+
+export interface NewsSourceItem {
+  id: string;
+  name: string;
+  kind: NewsSourceKind;
+  url: string;
+  channel_id: string | null;
+  weight: number;
+  enabled: boolean;
+  region: NewsRegion;
+  last_fetched_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  item_count?: number;
+}
+
+export interface TestNewsSourceResult {
+  ok: boolean;
+  count: number;
+  sampleTitles: string[];
+  latencyMs: number;
+  error?: string;
+}
+
+export interface NewsSyncSummary {
+  ok: boolean;
+  sourcesScanned: number;
+  sourcesFailed: number;
+  itemsIngested: number;
+  clustersCreated: number;
+  publishedCount: number;
+  pendingCount: number;
+  hiddenCount: number;
+  slopFilteredCount: number;
+  expiredCount: number;
+  notes: string[];
+}
+
+export type NewsClusterStatus = 'published' | 'pending' | 'hidden';
+export type NewsTrustLevel = 'official' | 'multi_source' | 'rumor';
+export type NewsMediaType = 'article' | 'video' | 'social_link';
+
+export interface NewsSourceLinkItem {
+  title: string;
+  url: string;
+  source_id: string;
+  kind: string;
+}
+
+export interface NewsClusterItem {
+  id: string;
+  headline_vi: string;
+  summary_vi: string;
+  takeaway_vi: string;
+  category: string;
+  trust_level: NewsTrustLevel;
+  importance_score: number;
+  vn_gap_estimate: number | null;
+  safety_ok: boolean;
+  is_ai_slop_media: boolean;
+  primary_media_type: NewsMediaType;
+  hero_image_url: string | null;
+  video_embed_url: string | null;
+  source_links: NewsSourceLinkItem[];
+  status: NewsClusterStatus;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NewsClustersResponse {
+  items: NewsClusterItem[];
+  counts: {
+    published: number;
+    pending: number;
+    hidden: number;
+  };
 }

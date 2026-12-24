@@ -26,6 +26,7 @@ export interface AnalysisJobRow {
   engine: string;
   mode: string;
   status: 'queued' | 'running' | 'done' | 'failed';
+  priority: number;
   error: string | null;
   created_at: string;
   updated_at: string;
@@ -223,7 +224,7 @@ async function runQueueLoop(db: Database.Database, baseConfig: AppConfig): Promi
       try {
         nextJob = db
           .prepare(
-            `SELECT * FROM analysis_jobs WHERE status = 'queued' ORDER BY created_at ASC, rowid ASC LIMIT 1`,
+            `SELECT * FROM analysis_jobs WHERE status = 'queued' ORDER BY priority ASC, created_at ASC, rowid ASC LIMIT 1`,
           )
           .get() as AnalysisJobRow | undefined;
       } catch {
@@ -336,24 +337,34 @@ export function enqueueAnalysisJob(
   db: Database.Database,
   baseConfig: AppConfig,
   repoId: string,
-  options: { engine?: AnalysisEngine; mode?: AnalysisMode } = {},
+  options: { engine?: AnalysisEngine; mode?: AnalysisMode; priority?: 1 | 2 | 3 } = {},
 ): { job: AnalysisJobRow; position: number; already_queued: boolean } {
+  const priority: 1 | 2 | 3 = options.priority ?? 1;
+
   const existing = db
     .prepare(
-      `SELECT * FROM analysis_jobs WHERE repo_id = ? AND status IN ('queued', 'running') ORDER BY created_at ASC, rowid ASC LIMIT 1`,
+      `SELECT * FROM analysis_jobs WHERE repo_id = ? AND status IN ('queued', 'running') ORDER BY priority ASC, created_at ASC, rowid ASC LIMIT 1`,
     )
     .get(repoId) as AnalysisJobRow | undefined;
 
   if (existing) {
+    let current = existing;
+    if (existing.status === 'queued' && priority < existing.priority) {
+      db.prepare(
+        `UPDATE analysis_jobs SET priority = ?, updated_at = ? WHERE id = ? AND status = 'queued'`,
+      ).run(priority, new Date().toISOString(), existing.id);
+      current = (db.prepare('SELECT * FROM analysis_jobs WHERE id = ?').get(existing.id) as AnalysisJobRow | undefined) ?? existing;
+    }
+
     const activeRows = db
       .prepare(
-        `SELECT id FROM analysis_jobs WHERE status IN ('running', 'queued') ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, created_at ASC, rowid ASC`,
+        `SELECT id FROM analysis_jobs WHERE status IN ('running', 'queued') ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, priority ASC, created_at ASC, rowid ASC`,
       )
       .all() as Array<{ id: string }>;
-    const idx = activeRows.findIndex((r) => r.id === existing.id);
+    const idx = activeRows.findIndex((r) => r.id === current.id);
     kickQueueWorker(db, baseConfig);
     return {
-      job: existing,
+      job: current,
       position: idx >= 0 ? idx + 1 : 1,
       already_queued: true,
     };
@@ -368,22 +379,23 @@ export function enqueueAnalysisJob(
   const now = new Date().toISOString();
 
   db.prepare(`
-    INSERT INTO analysis_jobs (id, repo_id, engine, mode, status, error, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'queued', NULL, ?, ?)
-  `).run(jobId, repoId, engine, mode, now, now);
+    INSERT INTO analysis_jobs (id, repo_id, engine, mode, status, priority, error, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'queued', ?, NULL, ?, ?)
+  `).run(jobId, repoId, engine, mode, priority, now, now);
 
   const job = db.prepare('SELECT * FROM analysis_jobs WHERE id = ?').get(jobId) as AnalysisJobRow;
-  const position = (
-    db
-      .prepare(`SELECT COUNT(*) AS cnt FROM analysis_jobs WHERE status IN ('running', 'queued')`)
-      .get() as { cnt: number }
-  ).cnt;
+  const activeRows = db
+    .prepare(
+      `SELECT id FROM analysis_jobs WHERE status IN ('running', 'queued') ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, priority ASC, created_at ASC, rowid ASC`,
+    )
+    .all() as Array<{ id: string }>;
+  const idx = activeRows.findIndex((r) => r.id === job.id);
 
   kickQueueWorker(db, baseConfig);
 
   return {
     job,
-    position,
+    position: idx >= 0 ? idx + 1 : activeRows.length,
     already_queued: false,
   };
 }
@@ -451,7 +463,7 @@ export function getActiveQueueSnapshot(db: Database.Database): ActiveQueueSnapsh
       FROM analysis_jobs j
       INNER JOIN repos r ON r.id = j.repo_id
       WHERE j.status = 'queued'
-      ORDER BY j.created_at ASC, j.rowid ASC
+      ORDER BY j.priority ASC, j.created_at ASC, j.rowid ASC
     `)
     .all() as QueueJobWithRepo[];
 

@@ -1,5 +1,11 @@
 import { list, put } from '@vercel/blob';
 import { safeCompareBearerToken } from './_lib/auth.js';
+import {
+  PublicNewsEditionIndexSchema,
+  PublicNewsSnapshotSchema,
+  renderNewsRssFeedXml,
+  type PublicNewsEditionSummary,
+} from './_lib/news-schema.js';
 import { renderRssFeedXml } from './_lib/rss.js';
 import {
   PublicDigestEditionIndexSchema,
@@ -60,20 +66,6 @@ export async function handlePublishRequest(
     return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
   }
 
-  const validated = PublicDigestSnapshotSchema.safeParse(parsedJson);
-  if (!validated.success) {
-    return jsonResponse(
-      { ok: false, error: 'Snapshot validation failed', details: validated.error.flatten() },
-      400,
-    );
-  }
-
-  const snapshot = validated.data;
-  const archivePath = `digest/archive/${snapshot.edition_date}.json`;
-  const latestPath = 'digest/latest.json';
-  const indexPath = 'digest/index.json';
-  const feedPath = 'digest/feed.xml';
-
   const putFn = deps.putBlob ?? put;
   const listFn = deps.listBlobs ?? list;
   const fetchFn = deps.fetchImpl ?? fetch;
@@ -88,8 +80,6 @@ export async function handlePublishRequest(
     // keep default baseUrl
   }
 
-  const serializedSnapshot = JSON.stringify(snapshot);
-  const rssXml = renderRssFeedXml(snapshot, baseUrl);
   const putOpts = {
     access: 'public' as const,
     allowOverwrite: true,
@@ -100,6 +90,106 @@ export async function handlePublishRequest(
     ...putOpts,
     contentType: 'application/rss+xml; charset=utf-8',
   };
+
+  if (
+    parsedJson &&
+    typeof parsedJson === 'object' &&
+    !Array.isArray(parsedJson) &&
+    (parsedJson as { kind?: unknown }).kind === 'news'
+  ) {
+    const validatedNews = PublicNewsSnapshotSchema.safeParse(
+      (parsedJson as { snapshot?: unknown }).snapshot,
+    );
+    if (!validatedNews.success) {
+      return jsonResponse(
+        { ok: false, error: 'News snapshot validation failed', details: validatedNews.error.flatten() },
+        400,
+      );
+    }
+
+    const newsSnapshot = validatedNews.data;
+    const newsArchivePath = `news/archive/${newsSnapshot.edition_date}.json`;
+    const newsLatestPath = 'news/latest.json';
+    const newsIndexPath = 'news/index.json';
+    const newsFeedPath = 'news/feed.xml';
+
+    const serializedNews = JSON.stringify(newsSnapshot);
+    const newsRssXml = renderNewsRssFeedXml(newsSnapshot, baseUrl);
+
+    const [newsArchiveBlob] = await Promise.all([
+      putFn(newsArchivePath, serializedNews, putOpts),
+      putFn(newsLatestPath, serializedNews, putOpts),
+      putFn(newsFeedPath, newsRssXml, feedPutOpts),
+    ]);
+
+    let existingNewsEditions: PublicNewsEditionSummary[] = [];
+    try {
+      const listing = await listFn({ prefix: newsIndexPath, limit: 5 });
+      const indexBlob = listing.blobs.find((b) => b.pathname === newsIndexPath);
+      if (indexBlob) {
+        const idxRes = await fetchFn(indexBlob.url, { cache: 'no-store' });
+        if (idxRes.ok) {
+          const parsedIdx = PublicNewsEditionIndexSchema.safeParse(await idxRes.json());
+          if (parsedIdx.success) {
+            existingNewsEditions = parsedIdx.data.editions;
+          }
+        }
+      }
+    } catch {
+      // Start fresh news index if reading fails
+    }
+
+    const newsSummary: PublicNewsEditionSummary = {
+      date: newsSnapshot.edition_date,
+      published_at: newsSnapshot.published_at,
+      archive_url: newsArchiveBlob.url,
+      total: newsSnapshot.stats.total,
+      headline: newsSnapshot.clusters[0]?.headline_vi || `Tin tức AI ${newsSnapshot.edition_date}`,
+    };
+
+    const mergedNewsMap = new Map<string, PublicNewsEditionSummary>();
+    for (const item of existingNewsEditions) {
+      mergedNewsMap.set(item.date, item);
+    }
+    mergedNewsMap.set(newsSummary.date, newsSummary);
+
+    const nextNewsEditions = Array.from(mergedNewsMap.values())
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 60);
+
+    const nextNewsIndex = PublicNewsEditionIndexSchema.parse({
+      updated_at: newsSnapshot.published_at,
+      editions: nextNewsEditions,
+    });
+
+    await putFn(newsIndexPath, JSON.stringify(nextNewsIndex), putOpts);
+
+    return jsonResponse({
+      ok: true,
+      kind: 'news',
+      edition_date: newsSnapshot.edition_date,
+      published_at: newsSnapshot.published_at,
+      archive_url: newsArchiveBlob.url,
+      count: newsSnapshot.stats.total,
+    });
+  }
+
+  const validated = PublicDigestSnapshotSchema.safeParse(parsedJson);
+  if (!validated.success) {
+    return jsonResponse(
+      { ok: false, error: 'Snapshot validation failed', details: validated.error.flatten() },
+      400,
+    );
+  }
+
+  const snapshot = validated.data;
+  const archivePath = `digest/archive/${snapshot.edition_date}.json`;
+  const latestPath = 'digest/latest.json';
+  const indexPath = 'digest/index.json';
+  const feedPath = 'digest/feed.xml';
+
+  const serializedSnapshot = JSON.stringify(snapshot);
+  const rssXml = renderRssFeedXml(snapshot, baseUrl);
 
   const [archiveBlob] = await Promise.all([
     putFn(archivePath, serializedSnapshot, putOpts),

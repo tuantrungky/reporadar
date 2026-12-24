@@ -4,12 +4,20 @@ import type {
   DigestResponse,
   DirectoryResponse,
   HealthResponse,
+  NewsClusterItem,
+  NewsClusterStatus,
+  NewsClustersResponse,
+  NewsRegion,
+  NewsSourceItem,
+  NewsSourceKind,
+  NewsSyncSummary,
   PublicSettingsResponse,
   RepoDetailResponse,
   ReposListResponse,
   SyncRun,
   TabKey,
   TestConnectionResult,
+  TestNewsSourceResult,
   UserStatus,
 } from './types';
 
@@ -216,6 +224,115 @@ export async function publishDigestToVercel(): Promise<{
     ok: boolean;
     edition_date?: string;
     archive_url?: string;
+    error?: string;
+  }>;
+}
+
+export function fetchNewsSources(): Promise<{ items: NewsSourceItem[] }> {
+  return requestJson<{ items: NewsSourceItem[] }>('/api/news/sources');
+}
+
+export function createNewsSource(payload: {
+  name: string;
+  kind: NewsSourceKind;
+  url: string;
+  channel_id?: string | null;
+  weight?: number;
+  enabled?: boolean;
+  region: NewsRegion;
+}): Promise<{ item: NewsSourceItem }> {
+  return requestJson<{ item: NewsSourceItem }>('/api/news/sources', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateNewsSource(
+  id: string,
+  payload: Partial<{
+    name: string;
+    kind: NewsSourceKind;
+    url: string;
+    channel_id: string | null;
+    weight: number;
+    enabled: boolean;
+    region: NewsRegion;
+  }>,
+): Promise<{ item: NewsSourceItem }> {
+  return requestJson<{ item: NewsSourceItem }>(
+    `/api/news/sources/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteNewsSource(id: string): Promise<{ ok: boolean; id: string }> {
+  return requestJson<{ ok: boolean; id: string }>(
+    `/api/news/sources/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function testNewsSource(id: string): Promise<TestNewsSourceResult> {
+  return requestJson<TestNewsSourceResult>(
+    `/api/news/sources/${encodeURIComponent(id)}/test`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export function triggerNewsSync(): Promise<NewsSyncSummary> {
+  return requestJson<NewsSyncSummary>('/api/news/sync', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function fetchNewsClusters(params: {
+  status?: NewsClusterStatus | 'all';
+  media?: 'all' | 'article' | 'video';
+  trust?: 'all' | 'official' | 'multi_source' | 'rumor';
+  q?: string;
+  sort?: 'vn_gap' | 'importance' | 'recent';
+}): Promise<NewsClustersResponse> {
+  const qs = new URLSearchParams();
+  if (params.status) qs.set('status', params.status);
+  if (params.media) qs.set('media', params.media);
+  if (params.trust) qs.set('trust', params.trust);
+  if (params.q) qs.set('q', params.q);
+  if (params.sort) qs.set('sort', params.sort);
+  return requestJson<NewsClustersResponse>(`/api/news/clusters?${qs.toString()}`);
+}
+
+export function updateNewsClusterStatus(
+  id: string,
+  status: NewsClusterStatus,
+): Promise<{ ok: boolean; id: string; status: NewsClusterStatus; item: NewsClusterItem }> {
+  return requestJson(`/api/news/clusters/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  });
+}
+
+export async function publishNewsToVercel(): Promise<{
+  ok: boolean;
+  count: number;
+  edition_date?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/news/publish', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  return res.json() as Promise<{
+    ok: boolean;
+    count: number;
+    edition_date?: string;
     error?: string;
   }>;
 }

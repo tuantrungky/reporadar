@@ -1,0 +1,516 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Check,
+  ExternalLink,
+  EyeOff,
+  Loader2,
+  Play,
+  RefreshCw,
+  Rss,
+  Search,
+  Send,
+  X,
+} from 'lucide-react';
+import {
+  fetchNewsClusters,
+  publishNewsToVercel,
+  triggerNewsSync,
+  updateNewsClusterStatus,
+} from '../api';
+import type {
+  NewsClusterItem,
+  NewsClusterStatus,
+  NewsTrustLevel,
+} from '../types';
+
+type StatusTabKey = 'published' | 'pending' | 'hidden' | 'all';
+type MediaFilterKey = 'all' | 'article' | 'video';
+type TrustFilterKey = 'all' | NewsTrustLevel;
+type SortKey = 'vn_gap' | 'importance' | 'recent';
+
+function formatUpdatedAtVi(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  try {
+    return new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ms));
+  } catch {
+    return iso.slice(0, 16).replace('T', ' ');
+  }
+}
+
+function trustBadge(trust: NewsTrustLevel): { label: string; cls: string } {
+  if (trust === 'official') {
+    return {
+      label: 'Chính thức',
+      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
+    };
+  }
+  if (trust === 'multi_source') {
+    return {
+      label: 'Nhiều nguồn',
+      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]',
+    };
+  }
+  return {
+    label: 'Tin đồn',
+    cls: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]',
+  };
+}
+
+function isSafeYoutubeNocookieEmbed(url: string | null): url is string {
+  return typeof url === 'string' && /^https:\/\/www\.youtube-nocookie\.com\/embed\/[A-Za-z0-9_-]{6,20}/.test(url);
+}
+
+function YoutubeLiteFacade({
+  embedUrl,
+  thumbUrl,
+  title,
+  priority = false,
+}: {
+  embedUrl: string;
+  thumbUrl: string | null;
+  title: string;
+  priority?: boolean;
+}) {
+  const [playing, setPlaying] = useState(false);
+
+  if (playing) {
+    return (
+      <div className="relative aspect-video w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <iframe
+          src={`${embedUrl}?autoplay=1`}
+          title={title}
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          allowFullScreen
+          loading="lazy"
+          className="h-full w-full border-0"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => setPlaying(true)}
+      aria-label={`Phát video: ${title}`}
+      className="group relative block aspect-video w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-left"
+    >
+      {thumbUrl ? (
+        <img
+          src={thumbUrl}
+          alt={title}
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : undefined}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-[12px] text-[var(--text-muted)]">
+          Video YouTube
+        </div>
+      )}
+      <span className="absolute inset-0 flex items-center justify-center bg-[var(--bg-overlay)] opacity-90 group-hover:opacity-100">
+        <span className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)]">
+          <Play size={18} strokeWidth={1.5} />
+        </span>
+      </span>
+    </button>
+  );
+}
+
+export function NewsView() {
+  const [statusTab, setStatusTab] = useState<StatusTabKey>('published');
+  const [mediaFilter, setMediaFilter] = useState<MediaFilterKey>('all');
+  const [trustFilter, setTrustFilter] = useState<TrustFilterKey>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('vn_gap');
+
+  const [items, setItems] = useState<NewsClusterItem[]>([]);
+  const [counts, setCounts] = useState<{ published: number; pending: number; hidden: number }>({
+    published: 0,
+    pending: 0,
+    hidden: 0,
+  });
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  const loadClusters = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetchNewsClusters({
+        status: statusTab,
+        media: mediaFilter,
+        trust: trustFilter,
+        q: searchQuery.trim(),
+        sort: sortBy,
+      });
+      setItems(res.items);
+      setCounts(res.counts);
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không tải được danh sách tin tức.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [statusTab, mediaFilter, trustFilter, searchQuery, sortBy]);
+
+  useEffect(() => {
+    void loadClusters();
+  }, [loadClusters]);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    setFeedback(null);
+    try {
+      const res = await triggerNewsSync();
+      setFeedback({
+        kind: 'ok',
+        text: `Đã quét ${res.sourcesScanned} nguồn (${res.sourcesFailed} lỗi), nạp ${res.itemsIngested} tin, tạo ${res.clustersCreated} cụm (${res.publishedCount} đã đăng, ${res.pendingCount} chờ duyệt).`,
+      });
+      await loadClusters();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Quét tin tức thất bại.',
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    setPublishing(true);
+    setFeedback(null);
+    try {
+      const res = await publishNewsToVercel();
+      if (!res.ok) {
+        setFeedback({ kind: 'error', text: res.error || 'Xuất bản tin lên Vercel thất bại.' });
+      } else {
+        setFeedback({
+          kind: 'ok',
+          text: `Đã xuất bản ${res.count} cụm tin (${res.edition_date ?? ''}) lên Vercel.`,
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không kết nối được Vercel publish.',
+      });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleModerate = async (id: string, nextStatus: NewsClusterStatus) => {
+    setBusyId(id);
+    setFeedback(null);
+    try {
+      await updateNewsClusterStatus(id, nextStatus);
+      await loadClusters();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không cập nhật được trạng thái tin.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const totalCount = counts.published + counts.pending + counts.hidden;
+  const statusTabs: Array<{ key: StatusTabKey; label: string; count: number }> = [
+    { key: 'published', label: 'Đã đăng', count: counts.published },
+    { key: 'pending', label: 'Chờ duyệt', count: counts.pending },
+    { key: 'hidden', label: 'Đã ẩn', count: counts.hidden },
+    { key: 'all', label: 'Tất cả', count: totalCount },
+  ];
+
+  return (
+    <div className="mx-auto max-w-[1040px] space-y-4 px-4 py-5">
+      {/* Header */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Rss size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <h1 className="text-[18px] font-semibold text-[var(--text-primary)]">
+              Tin tức AI
+            </h1>
+          </div>
+          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+            Tổng hợp đa nguồn, lọc nhiễu và duyệt trước khi xuất bản.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleSync()}
+            disabled={syncing}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+          >
+            {syncing ? (
+              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+            ) : (
+              <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            )}
+            <span>{syncing ? 'Đang quét…' : 'Quét tin ngay'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handlePublish()}
+            disabled={publishing}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+          >
+            {publishing ? (
+              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+            ) : (
+              <Send size={14} strokeWidth={1.5} />
+            )}
+            <span>{publishing ? 'Đang xuất bản…' : 'Xuất bản lên Vercel'}</span>
+          </button>
+        </div>
+      </header>
+
+      {feedback && (
+        <div
+          role="status"
+          className={`rounded-[8px] border px-3 py-2 text-[13px] ${
+            feedback.kind === 'ok'
+              ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+              : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {/* Status Tabs + Compact Controls */}
+      <div className="space-y-3 border-b border-[var(--border-hairline)] pb-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {statusTabs.map((tab) => {
+            const active = statusTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusTab(tab.key)}
+                className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                  active
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span className="num-tabular text-[12px] opacity-80">({tab.count})</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+          <div className="relative sm:col-span-2">
+            <Search
+              size={14}
+              strokeWidth={1.5}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm tiêu đề, tóm tắt tin tức…"
+              aria-label="Tìm kiếm tin tức"
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-8 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Xóa từ khóa"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+              >
+                <X size={14} strokeWidth={1.5} />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+            <select
+              aria-label="Loại nội dung"
+              value={mediaFilter}
+              onChange={(e) => setMediaFilter(e.target.value as MediaFilterKey)}
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+            >
+              <option value="all">Tất cả loại</option>
+              <option value="article">Bài viết</option>
+              <option value="video">Video</option>
+            </select>
+
+            <select
+              aria-label="Mức tin cậy"
+              value={trustFilter}
+              onChange={(e) => setTrustFilter(e.target.value as TrustFilterKey)}
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+            >
+              <option value="all">Mọi nguồn</option>
+              <option value="official">Chính thức</option>
+              <option value="multi_source">Nhiều nguồn</option>
+              <option value="rumor">Tin đồn</option>
+            </select>
+
+            <select
+              aria-label="Sắp xếp"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+            >
+              <option value="vn_gap">Ước lượng VN Gap</option>
+              <option value="importance">Quan trọng</option>
+              <option value="recent">Mới nhất</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Editorial Hairline List */}
+      {loading ? (
+        <div className="py-10 text-[13px] text-[var(--text-muted)]">Đang tải cụm tin tức…</div>
+      ) : items.length === 0 ? (
+        <div className="py-10 text-[13px] text-[var(--text-muted)]">
+          Chưa có cụm tin phù hợp bộ lọc. Bấm Quét tin ngay để thu thập từ các nguồn đã cấu hình.
+        </div>
+      ) : (
+        <div className="divide-y divide-[var(--border-hairline)]">
+          {items.map((item, idx) => {
+            const badge = trustBadge(item.trust_level);
+            const hasVideo =
+              item.primary_media_type === 'video' && isSafeYoutubeNocookieEmbed(item.video_embed_url);
+            const isBusy = busyId === item.id;
+            const isFirst = idx === 0;
+
+            return (
+              <article key={item.id} className="space-y-2.5 py-4 first:pt-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
+                  <span
+                    className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                  >
+                    {badge.label}
+                  </span>
+                  <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                    {item.category}
+                  </span>
+                  {item.vn_gap_estimate !== null && (
+                    <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                      Chưa nóng ở VN (ước lượng {item.vn_gap_estimate})
+                    </span>
+                  )}
+                  <span className="num-tabular">
+                    Điểm {item.importance_score}
+                  </span>
+                  <span>·</span>
+                  <span className="num-tabular">
+                    Cập nhật lúc {formatUpdatedAtVi(item.updated_at)}
+                  </span>
+                </div>
+
+                <h2 className="text-[16px] sm:text-[17px] font-semibold leading-snug text-[var(--text-primary)]">
+                  {item.headline_vi}
+                </h2>
+
+                <p className="text-[14px] leading-[1.55] text-[var(--text-secondary)]">
+                  {item.summary_vi}
+                </p>
+
+                {item.takeaway_vi && (
+                  <p className="text-[13px] leading-[1.5] text-[var(--text-primary)]">
+                    <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
+                    {item.takeaway_vi}
+                  </p>
+                )}
+
+                {hasVideo && item.video_embed_url && (
+                  <div className="max-w-xl pt-1">
+                    <YoutubeLiteFacade
+                      embedUrl={item.video_embed_url}
+                      thumbUrl={item.hero_image_url}
+                      title={item.headline_vi}
+                      priority={isFirst}
+                    />
+                  </div>
+                )}
+
+                {!hasVideo && item.hero_image_url && (
+                  <div className="pt-1">
+                    <img
+                      src={item.hero_image_url}
+                      alt={item.headline_vi}
+                      loading={isFirst ? 'eager' : 'lazy'}
+                      fetchPriority={isFirst ? 'high' : undefined}
+                      className="max-h-56 rounded-[8px] border border-[var(--border-hairline)] object-cover"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px]">
+                  <div className="flex flex-wrap items-center gap-2 text-[var(--text-muted)]">
+                    <span>Bài do AI tổng hợp</span>
+                    {item.source_links.slice(0, 3).map((link) => (
+                      <a
+                        key={link.url}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                      >
+                        <span className="max-w-[180px] truncate">{link.title}</span>
+                        <ExternalLink size={11} strokeWidth={1.5} />
+                      </a>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {item.status !== 'published' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleModerate(item.id, 'published')}
+                        className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
+                      >
+                        <Check size={13} strokeWidth={1.5} />
+                        <span>Duyệt &amp; đăng</span>
+                      </button>
+                    )}
+
+                    {item.status !== 'hidden' && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleModerate(item.id, 'hidden')}
+                        className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
+                      >
+                        <EyeOff size={13} strokeWidth={1.5} />
+                        <span>Ẩn nhanh</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

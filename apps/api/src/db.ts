@@ -6,6 +6,7 @@ export interface Migration {
   version: number;
   name: string;
   sql: string;
+  run?: (db: Database.Database) => void;
 }
 
 const MIGRATIONS: Migration[] = [
@@ -155,6 +156,78 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE goodailist_cache ADD COLUMN is_hero_image INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 4,
+    name: '004_news_tables_and_job_priority',
+    sql: `
+      CREATE TABLE IF NOT EXISTS news_sources (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        url TEXT NOT NULL,
+        channel_id TEXT,
+        weight REAL NOT NULL DEFAULT 1.0,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        region TEXT NOT NULL DEFAULT 'intl',
+        last_fetched_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS news_items (
+        id TEXT PRIMARY KEY,
+        source_id TEXT NOT NULL REFERENCES news_sources(id) ON DELETE CASCADE,
+        external_id TEXT,
+        url TEXT NOT NULL UNIQUE,
+        canonical_url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary_raw TEXT NOT NULL DEFAULT '',
+        media_type TEXT NOT NULL DEFAULT 'article',
+        thumbnail_url TEXT,
+        embed_url TEXT,
+        engagement_score REAL NOT NULL DEFAULT 0,
+        region TEXT NOT NULL DEFAULT 'intl',
+        published_at TEXT,
+        fetched_at TEXT NOT NULL,
+        cluster_id TEXT,
+        is_manual INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS news_clusters (
+        id TEXT PRIMARY KEY,
+        headline_vi TEXT NOT NULL,
+        summary_vi TEXT NOT NULL,
+        takeaway_vi TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'AI',
+        trust_level TEXT NOT NULL,
+        importance_score INTEGER NOT NULL DEFAULT 0,
+        vn_gap_estimate INTEGER,
+        safety_ok INTEGER NOT NULL DEFAULT 1,
+        is_ai_slop_media INTEGER NOT NULL DEFAULT 0,
+        primary_media_type TEXT NOT NULL DEFAULT 'article',
+        hero_image_url TEXT,
+        video_embed_url TEXT,
+        source_links_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'pending',
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_news_items_cluster_id ON news_items(cluster_id);
+      CREATE INDEX IF NOT EXISTS idx_news_items_published_at ON news_items(published_at);
+      CREATE INDEX IF NOT EXISTS idx_news_clusters_status_expires ON news_clusters(status, expires_at);
+    `,
+    run: (db) => {
+      const cols = db.prepare('PRAGMA table_info(analysis_jobs)').all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === 'priority')) {
+        db.exec('ALTER TABLE analysis_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 2;');
+      }
+      db.exec(
+        'CREATE INDEX IF NOT EXISTS idx_jobs_status_priority_created ON analysis_jobs(status, priority, created_at);',
+      );
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {
@@ -191,7 +264,12 @@ export function runMigrations(db: Database.Database): void {
     if (applied.has(migration.version)) continue;
 
     const tx = db.transaction(() => {
-      db.exec(migration.sql);
+      if (migration.sql.trim()) {
+        db.exec(migration.sql);
+      }
+      if (migration.run) {
+        migration.run(db);
+      }
       db.prepare(
         'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
       ).run(migration.version, migration.name, new Date().toISOString());

@@ -43,6 +43,10 @@ export interface AppConfig {
   telegramBotToken?: string;
   telegramChannelId?: string;
   telegramBroadcastEnabled?: boolean;
+  newsEnabled?: boolean;
+  newsCron?: string;
+  newsMaxClustersPerRun?: number;
+  videoMaxPerRun?: number;
 }
 
 function parseAuthMode(val: string | undefined): AuthMode {
@@ -149,5 +153,9 @@ export function loadConfig(): AppConfig {
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
     telegramChannelId: process.env.TELEGRAM_CHANNEL_ID || '',
     telegramBroadcastEnabled: parseBool(process.env.TELEGRAM_BROADCAST_ENABLED, false),
+    newsEnabled: parseBool(process.env.NEWS_ENABLED, true),
+    newsCron: process.env.NEWS_CRON || '30 5 * * *; 1 15 * * *',
+    newsMaxClustersPerRun: parseIntSafe(process.env.NEWS_MAX_CLUSTERS_PER_RUN, 8),
+    videoMaxPerRun: parseIntSafe(process.env.VIDEO_MAX_PER_RUN, 4),
   };
 }

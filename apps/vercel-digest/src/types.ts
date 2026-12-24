@@ -147,3 +147,60 @@ export interface EditionResponse {
   edition: PublicDigestSnapshot | null;
   error?: string;
 }
+
+export interface PublicNewsSourceLink {
+  title: string;
+  url: string;
+  source_id: string;
+  kind: string;
+}
+
+export interface PublicNewsCluster {
+  id: string;
+  headline_vi: string;
+  summary_vi: string;
+  takeaway_vi: string;
+  category: string;
+  trust_level: 'official' | 'multi_source' | 'rumor';
+  importance_score: number;
+  vn_gap_estimate: number | null;
+  primary_media_type: 'article' | 'video' | 'social_link';
+  hero_image_url: string | null;
+  video_embed_url: string | null;
+  source_links: PublicNewsSourceLink[];
+  updated_at: string;
+  expires_at: string;
+}
+
+export interface PublicNewsSnapshot {
+  schema_version: 1;
+  edition_date: string;
+  published_at: string;
+  schedule_times: string[];
+  stats: {
+    total: number;
+    articles: number;
+    videos: number;
+    official_count: number;
+  };
+  clusters: PublicNewsCluster[];
+}
+
+export interface PublicNewsEditionSummary {
+  date: string;
+  published_at: string;
+  archive_url?: string;
+  total: number;
+  headline: string;
+}
+
+export interface NewsEditionsIndexResponse {
+  updated_at: string | null;
+  editions: PublicNewsEditionSummary[];
+}
+
+export interface NewsEditionResponse {
+  empty: boolean;
+  news: PublicNewsSnapshot | null;
+  error?: string;
+}

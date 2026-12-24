@@ -26,9 +26,11 @@ import {
 import { getDigestPayload } from './digest.js';
 import { refreshDigestImages } from './digest-images.js';
 import { getHealthSnapshot } from './mock-bridge.js';
+import { createNewsRouter, type NewsRouterDeps } from './news-routes.js';
 import { cancelQueuedJob, enqueueAnalysisJob, getActiveQueueSnapshot } from './queue.js';
 import {
   executeSyncRun,
+  startNewsScheduler,
   startSyncScheduler,
 } from './scheduler.js';
 import {
@@ -128,8 +130,14 @@ function getStorageStats(dbPath: string): {
   return { db_bytes, db_wal_bytes, backup_count, latest_backup_date };
 }
 
-export function createApiRouter(db: Database.Database, config: AppConfig): Hono {
+export function createApiRouter(
+  db: Database.Database,
+  config: AppConfig,
+  deps: { news?: NewsRouterDeps } = {},
+): Hono {
   const api = new Hono();
+
+  api.route('/news', createNewsRouter(db, config, deps.news));
 
   api.get('/health', async (c) => {
     const effective = getEffectiveConfig(db, config);
@@ -694,6 +702,13 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
     const updated = updateSettings(db, config, parsed.data);
     if (parsed.data.SYNC_CRON !== undefined || parsed.data.TZ !== undefined) {
       startSyncScheduler(db, config);
+    }
+    if (
+      parsed.data.NEWS_CRON !== undefined ||
+      parsed.data.NEWS_ENABLED !== undefined ||
+      parsed.data.TZ !== undefined
+    ) {
+      startNewsScheduler(db, config);
     }
     return c.json(updated);
   });

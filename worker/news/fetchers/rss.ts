@@ -1,0 +1,496 @@
+import type {
+  NewsMediaType,
+  NewsSourceRecord,
+  NormalizedNewsItem,
+} from '../types.js';
+
+type FeedSource = Pick<NewsSourceRecord, 'id' | 'kind' | 'region' | 'url'>;
+
+interface XmlElement {
+  name: string;
+  attrs: Record<string, string>;
+  children: XmlElement[];
+  text: string;
+  rawInner: string;
+  selfClosing: boolean;
+}
+
+const TRACKING_PARAMS: ReadonlySet<string> = new Set([
+  'fbclid',
+  'gclid',
+  'ref',
+  'mc_cid',
+  'mc_eid',
+  'igshid',
+  'si',
+]);
+
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+const SUMMARY_TAGS: readonly string[] = [
+  'description',
+  'summary',
+  'content:encoded',
+  'content',
+  'media:description',
+];
+
+const DATE_TAGS: readonly string[] = [
+  'pubdate',
+  'published',
+  'updated',
+  'dc:date',
+  'date',
+];
+
+const DEFAULT_SUMMARY_LIMIT = 600;
+
+/**
+ * Strips tracking params, hash fragments and trailing slashes so that the
+ * same story arriving through several feeds collapses to one key.
+ * Falls back to the trimmed input when the URL cannot be parsed.
+ */
+export function canonicalizeNewsUrl(rawUrl: string): string {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!trimmed) return '';
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return trimmed;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return trimmed;
+  }
+
+  const kept = new URLSearchParams();
+  parsed.searchParams.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (lower.startsWith('utm_')) return;
+    if (TRACKING_PARAMS.has(lower)) return;
+    kept.append(key, value);
+  });
+
+  const sortedEntries = [...kept.entries()].sort((a, b) =>
+    a[0] === b[0] ? 0 : a[0] < b[0] ? -1 : 1,
+  );
+  const search = new URLSearchParams(sortedEntries).toString();
+
+  let pathname = parsed.pathname || '/';
+  if (pathname.length > 1) {
+    pathname = pathname.replace(/\/+$/, '') || '/';
+  }
+
+  return `${parsed.protocol}//${parsed.host}${pathname}${search ? `?${search}` : ''}`;
+}
+
+function decodeNumericEntity(token: string): string {
+  const isHex = /^#[xX][0-9a-fA-F]+$/.test(token);
+  const digits = isHex ? token.slice(2) : token.slice(1);
+  const code = isHex ? Number.parseInt(digits, 16) : Number.parseInt(digits, 10);
+  if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return `&${token};`;
+  try {
+    return String.fromCodePoint(code);
+  } catch {
+    return `&${token};`;
+  }
+}
+
+/** Decodes XML/HTML entities and unwraps CDATA sections. */
+export function decodeXmlEntities(input: string): string {
+  if (!input) return '';
+  const withoutCdata = input.replace(/<!\[CDATA\[((?:[\s\S]*?))\]\]>/g, (_m, inner: string) => inner);
+  return withoutCdata.replace(
+    /&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g,
+    (match, token: string) => {
+      if (token.startsWith('#')) return decodeNumericEntity(token);
+      const named = NAMED_ENTITIES[token.toLowerCase()];
+      return named === undefined ? match : named;
+    },
+  );
+}
+
+/** Removes markup, collapses whitespace and truncates on a word boundary. */
+export function stripHtmlTags(input: string, maxLength: number = DEFAULT_SUMMARY_LIMIT): string {
+  if (!input) return '';
+  const decoded = decodeXmlEntities(input);
+  const withoutBlocks = decoded.replace(/<(script|style|noscript)[\s\S]*?<\/\1\s*>/gi, ' ');
+  const spaced = withoutBlocks.replace(/<[^>]*>/g, ' ');
+  const collapsed = spaced.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxLength) return collapsed;
+
+  const head = collapsed.slice(0, maxLength);
+  const lastSpace = head.lastIndexOf(' ');
+  const cut = lastSpace > Math.floor(maxLength * 0.6) ? head.slice(0, lastSpace) : head;
+  return `${cut.replace(/[\s.,;:!?)\]-]+$/, '')}…`;
+}
+
+function findTagEnd(xml: string, start: number): number {
+  let quote: string | null = null;
+  for (let i = start; i < xml.length; i += 1) {
+    const ch = xml[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '>') return i;
+  }
+  return -1;
+}
+
+function parseAttributes(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const re = /([A-Za-z_][\w.:-]*)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(raw)) !== null) {
+    const value = match[3] ?? match[4] ?? match[5] ?? '';
+    attrs[match[1].toLowerCase()] = decodeXmlEntities(value);
+  }
+  return attrs;
+}
+
+function parseTagStart(body: string): { name: string; attrs: Record<string, string> } {
+  const nameMatch = /^([A-Za-z_][\w.:-]*)/.exec(body);
+  if (!nameMatch) return { name: '', attrs: {} };
+  return { name: nameMatch[1], attrs: parseAttributes(body.slice(nameMatch[0].length)) };
+}
+
+function createElement(name: string, attrs: Record<string, string>, selfClosing: boolean): XmlElement {
+  return { name, attrs, children: [], text: '', rawInner: '', selfClosing };
+}
+
+function parseXmlTree(xml: string): XmlElement {
+  const root = createElement('#root', {}, false);
+  const stack: XmlElement[] = [root];
+  const len = xml.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = xml.indexOf('<', i);
+    const current = stack[stack.length - 1] as XmlElement;
+
+    if (lt === -1) {
+      const tail = xml.slice(i);
+      current.text += tail;
+      current.rawInner += tail;
+      break;
+    }
+
+    if (lt > i) {
+      const text = xml.slice(i, lt);
+      current.text += text;
+      current.rawInner += text;
+    }
+
+    if (xml.startsWith('<!--', lt)) {
+      const end = xml.indexOf('-->', lt + 4);
+      const stop = end === -1 ? len : end + 3;
+      current.rawInner += xml.slice(lt, stop);
+      i = stop;
+      continue;
+    }
+
+    if (xml.startsWith('<![CDATA[', lt)) {
+      const end = xml.indexOf(']]>', lt + 9);
+      const stop = end === -1 ? len : end + 3;
+      const raw = xml.slice(lt, stop);
+      current.text += raw;
+      current.rawInner += raw;
+      i = stop;
+      continue;
+    }
+
+    if (xml.startsWith('<?', lt)) {
+      const end = xml.indexOf('?>', lt + 2);
+      const stop = end === -1 ? len : end + 2;
+      current.rawInner += xml.slice(lt, stop);
+      i = stop;
+      continue;
+    }
+
+    if (xml.startsWith('<!', lt)) {
+      const end = xml.indexOf('>', lt + 2);
+      const stop = end === -1 ? len : end + 1;
+      current.rawInner += xml.slice(lt, stop);
+      i = stop;
+      continue;
+    }
+
+    if (xml.startsWith('</', lt)) {
+      const end = findTagEnd(xml, lt + 2);
+      if (end === -1) break;
+      const name = xml.slice(lt + 2, end).trim().toLowerCase();
+      for (let s = stack.length - 1; s > 0; s -= 1) {
+        if ((stack[s] as XmlElement).name.toLowerCase() === name) {
+          stack.length = s;
+          break;
+        }
+      }
+      current.rawInner += xml.slice(lt, end + 1);
+      i = end + 1;
+      continue;
+    }
+
+    const end = findTagEnd(xml, lt + 1);
+    if (end === -1) break;
+    const inner = xml.slice(lt + 1, end);
+    const selfClosing = inner.endsWith('/');
+    const body = selfClosing ? inner.slice(0, -1) : inner;
+    const { name, attrs } = parseTagStart(body);
+    if (name) {
+      const el = createElement(name, attrs, selfClosing);
+      current.children.push(el);
+      current.rawInner += xml.slice(lt, end + 1);
+      if (!selfClosing) stack.push(el);
+    } else {
+      current.rawInner += xml.slice(lt, end + 1);
+    }
+    i = end + 1;
+  }
+
+  return root;
+}
+
+function findDescendants(el: XmlElement, name: string): XmlElement[] {
+  const target = name.toLowerCase();
+  const out: XmlElement[] = [];
+  const walk = (node: XmlElement): void => {
+    for (const child of node.children) {
+      if (child.name.toLowerCase() === target) out.push(child);
+      walk(child);
+    }
+  };
+  walk(el);
+  return out;
+}
+
+function findDirectChild(el: XmlElement, name: string): XmlElement | null {
+  const target = name.toLowerCase();
+  for (const child of el.children) {
+    if (child.name.toLowerCase() === target) return child;
+  }
+  return null;
+}
+
+function collectItems(root: XmlElement): XmlElement[] {
+  const out: XmlElement[] = [];
+  const walk = (node: XmlElement): void => {
+    for (const child of node.children) {
+      const name = child.name.toLowerCase();
+      if (name === 'item' || name === 'entry') {
+        out.push(child);
+        continue;
+      }
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function elementText(el: XmlElement): string {
+  let out = el.text;
+  for (const child of el.children) out += elementText(child);
+  return out;
+}
+
+function isHttpUrl(value: string | null | undefined): boolean {
+  return typeof value === 'string' && /^https?:\/\//i.test(value.trim());
+}
+
+function cleanText(value: string): string {
+  return decodeXmlEntities(value).replace(/\s+/g, ' ').trim();
+}
+
+function toIsoDate(value: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+function extractTitle(item: XmlElement): string {
+  const el = findDirectChild(item, 'title') ?? findDescendants(item, 'title')[0];
+  if (!el) return '';
+  return cleanText(stripHtmlTags(elementText(el), 500));
+}
+
+function extractLink(item: XmlElement): string {
+  let fallback = '';
+  for (const link of findDescendants(item, 'link')) {
+    const href = (link.attrs.href ?? '').trim();
+    const rel = (link.attrs.rel ?? '').trim().toLowerCase();
+    if (href) {
+      if (rel === 'self' || rel === 'enclosure' || rel.startsWith('http://schemas')) continue;
+      if (rel === '' || rel === 'alternate') return href;
+      if (!fallback) fallback = href;
+      continue;
+    }
+    const text = cleanText(elementText(link));
+    if (text && !fallback) fallback = text;
+  }
+  return fallback;
+}
+
+function extractExternalId(item: XmlElement): string | null {
+  for (const tag of ['guid', 'id', 'dc:identifier']) {
+    const el = findDirectChild(item, tag) ?? findDescendants(item, tag)[0];
+    if (!el) continue;
+    const value = cleanText(elementText(el));
+    if (value) return value;
+  }
+  return null;
+}
+
+function extractPublishedAt(item: XmlElement): string | null {
+  for (const tag of DATE_TAGS) {
+    const el = findDirectChild(item, tag) ?? findDescendants(item, tag)[0];
+    if (!el) continue;
+    const iso = toIsoDate(cleanText(elementText(el)));
+    if (iso) return iso;
+  }
+  return null;
+}
+
+function findSummaryElement(item: XmlElement): XmlElement | null {
+  for (const tag of SUMMARY_TAGS) {
+    const el = findDirectChild(item, tag) ?? findDescendants(item, tag)[0];
+    if (el && cleanText(elementText(el))) return el;
+  }
+  return null;
+}
+
+function extractThumbnail(item: XmlElement, summaryEl: XmlElement | null): string | null {
+  const thumb = findDescendants(item, 'media:thumbnail')[0];
+  if (thumb && isHttpUrl(thumb.attrs.url)) return (thumb.attrs.url as string).trim();
+
+  for (const content of findDescendants(item, 'media:content')) {
+    const medium = (content.attrs.medium ?? '').trim().toLowerCase();
+    const type = (content.attrs.type ?? '').trim().toLowerCase();
+    if (medium === 'image' || (!medium && type.startsWith('image/'))) {
+      if (isHttpUrl(content.attrs.url)) return (content.attrs.url as string).trim();
+    }
+  }
+
+  for (const enclosure of findDescendants(item, 'enclosure')) {
+    const type = (enclosure.attrs.type ?? '').trim().toLowerCase();
+    if (type.startsWith('image/') && isHttpUrl(enclosure.attrs.url)) {
+      return (enclosure.attrs.url as string).trim();
+    }
+  }
+
+  for (const img of findDescendants(item, 'img')) {
+    if (isHttpUrl(img.attrs.src)) return (img.attrs.src as string).trim();
+  }
+
+  if (summaryEl) {
+    const re = /<img[^>]+src\s*=\s*["']([^"']+)["']/i;
+    const match = re.exec(decodeXmlEntities(summaryEl.rawInner));
+    if (match && match[1] && isHttpUrl(match[1])) return match[1].trim();
+  }
+
+  return null;
+}
+
+function extractYouTubeVideoId(link: string, item: XmlElement): string | null {
+  const yt = findDescendants(item, 'yt:videoid')[0];
+  const declared = yt ? cleanText(elementText(yt)) : '';
+  if (/^[A-Za-z0-9_-]{6,20}$/.test(declared)) return declared;
+
+  if (!isHttpUrl(link)) return null;
+  try {
+    const url = new URL(link.trim());
+    const host = url.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = url.pathname.split('/').filter(Boolean)[0] ?? '';
+      if (/^[A-Za-z0-9_-]{6,20}$/.test(id)) return id;
+    }
+    if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+      const v = url.searchParams.get('v');
+      if (v && /^[A-Za-z0-9_-]{6,20}$/.test(v)) return v;
+      const pathMatch = /\/(?:embed|shorts|live|v)\/([A-Za-z0-9_-]{6,20})/.exec(url.pathname);
+      if (pathMatch && pathMatch[1]) return pathMatch[1];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Parses RSS 2.0 and Atom feeds into normalized items.
+ * Metadata only: no transcripts, no page fetches, no extra requests.
+ */
+export function parseFeedXml(xml: string, source: FeedSource): NormalizedNewsItem[] {
+  const items: NormalizedNewsItem[] = [];
+  if (!xml || !xml.trim()) return items;
+
+  const root = parseXmlTree(xml);
+  const nodes = collectItems(root);
+  const seen = new Set<string>();
+
+  for (const node of nodes) {
+    const title = extractTitle(node);
+    if (!title) continue;
+
+    const externalId = extractExternalId(node);
+    let url = extractLink(node);
+    if (!isHttpUrl(url) && isHttpUrl(externalId)) url = (externalId as string).trim();
+    if (!isHttpUrl(url)) continue;
+
+    const canonicalUrl = canonicalizeNewsUrl(url);
+    if (!isHttpUrl(canonicalUrl) || seen.has(canonicalUrl)) continue;
+    seen.add(canonicalUrl);
+
+    const summaryEl = findSummaryElement(node);
+    const summaryRaw = summaryEl ? stripHtmlTags(elementText(summaryEl)) : '';
+
+    let mediaType: NewsMediaType = 'article';
+    let thumbnailUrl: string | null = null;
+    let embedUrl: string | null = null;
+
+    if (source.kind === 'youtube') {
+      mediaType = 'video';
+      const videoId = extractYouTubeVideoId(url, node);
+      if (videoId) {
+        thumbnailUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        embedUrl = `https://www.youtube-nocookie.com/embed/${videoId}`;
+      } else {
+        thumbnailUrl = extractThumbnail(node, summaryEl);
+      }
+    } else {
+      thumbnailUrl = extractThumbnail(node, summaryEl);
+    }
+
+    items.push({
+      source_id: source.id,
+      external_id: externalId,
+      url: url.trim(),
+      canonical_url: canonicalUrl,
+      title,
+      summary_raw: summaryRaw,
+      media_type: mediaType,
+      thumbnail_url: thumbnailUrl,
+      embed_url: embedUrl,
+      engagement_score: 0,
+      region: source.region,
+      published_at: extractPublishedAt(node),
+    });
+  }
+
+  return items;
+}

@@ -14,6 +14,7 @@ import {
 import { DigestFeed } from './components/DigestFeed';
 import { DirectoryView } from './components/DirectoryView';
 import { FilterBar } from './components/FilterBar';
+import { NewsView } from './components/NewsView';
 import { RepoDetail } from './components/RepoDetail';
 import { RepoList } from './components/RepoList';
 import { SettingsView } from './components/SettingsView';
@@ -40,7 +41,7 @@ const EMPTY_COUNTS: Record<TabKey, number> = {
   ignored: 0,
 };
 
-const VALID_VIEWS: readonly ViewMode[] = ['digest', 'directory', 'split', 'system', 'settings'];
+const VALID_VIEWS: readonly ViewMode[] = ['digest', 'news', 'directory', 'split', 'system', 'settings'];
 const VALID_TABS: readonly TabKey[] = [
   'new_today',
   'new_release',
@@ -496,6 +497,12 @@ export function App() {
               void refreshActiveQueue();
             }}
           />
+        </main>
+      )}
+
+      {viewMode === 'news' && (
+        <main>
+          <NewsView />
         </main>
       )}
 

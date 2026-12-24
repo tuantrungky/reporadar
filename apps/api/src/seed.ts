@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { seedDefaultNewsSources } from '../../../worker/news/seed-sources.js';
 import { RepoAnalysisStructuredSchema } from '../../../worker/schemas.js';
 import { SEED_REPOS } from './seed-data.js';
 
@@ -10,6 +11,8 @@ function isoFromDaysAgo(daysAgo: number, hourUtc = 6, minuteUtc = 30): string {
 }
 
 export function seedDatabaseIfEmpty(db: Database.Database): void {
+  seedDefaultNewsSources(db);
+
   const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM repos').get() as { cnt: number };
   if (countRow.cnt > 0) {
     return;

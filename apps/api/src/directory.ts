@@ -198,12 +198,12 @@ function loadSnapshotBaselines(db: Database.Database): Map<string, SnapshotStarB
   return baselines;
 }
 
-function upsertCacheRows(
+export function upsertCacheRows(
   db: Database.Database,
   rows: GoodAIListRow[],
   source: string,
   replaceAll = false,
-): void {
+): { partial: boolean; warning?: string } {
   const now = new Date().toISOString();
   const upsert = db.prepare(`
     INSERT INTO goodailist_cache (
@@ -235,16 +235,27 @@ function upsertCacheRows(
       fetched_at = excluded.fetched_at
   `);
 
+  let partial = false;
+  let warning: string | undefined;
+
   const tx = db.transaction(() => {
     const existingImages = new Map<string, { url: string | null; isHero: number }>();
     if (replaceAll) {
-      const prevImgs = db
-        .prepare('SELECT full_name, preview_image_url, is_hero_image FROM goodailist_cache WHERE preview_image_url IS NOT NULL')
-        .all() as Array<{ full_name: string; preview_image_url: string | null; is_hero_image: number }>;
-      for (const p of prevImgs) {
-        existingImages.set(p.full_name, { url: p.preview_image_url, isHero: p.is_hero_image });
+      const existingCount = (
+        db.prepare('SELECT COUNT(*) AS cnt FROM goodailist_cache').get() as { cnt: number }
+      ).cnt;
+      if (existingCount >= 20 && rows.length < Math.floor(existingCount * 0.5)) {
+        partial = true;
+        warning = `Cache shrink guard: returned ${rows.length} < 50% of ${existingCount} existing rows, merged instead of replacing`;
+      } else {
+        const prevImgs = db
+          .prepare('SELECT full_name, preview_image_url, is_hero_image FROM goodailist_cache WHERE preview_image_url IS NOT NULL')
+          .all() as Array<{ full_name: string; preview_image_url: string | null; is_hero_image: number }>;
+        for (const p of prevImgs) {
+          existingImages.set(p.full_name, { url: p.preview_image_url, isHero: p.is_hero_image });
+        }
+        db.prepare('DELETE FROM goodailist_cache').run();
       }
-      db.prepare('DELETE FROM goodailist_cache').run();
     }
     const updateImgStmt = db.prepare(
       'UPDATE goodailist_cache SET preview_image_url = ?, is_hero_image = ? WHERE full_name = ?',
@@ -281,6 +292,10 @@ function upsertCacheRows(
   });
 
   tx();
+  if (warning) {
+    console.warn(warning);
+  }
+  return partial ? { partial, warning } : { partial: false };
 }
 
 export function ensureDirectoryCachePopulated(
@@ -328,6 +343,8 @@ export async function refreshDirectoryFromLive(
   count: number;
   source: 'goodailist' | 'github_trending' | 'github_search' | 'cache';
   fetchedAt: string;
+  partial?: boolean;
+  warning?: string;
   error?: string;
 }> {
   const backupDir = options.backupDir ?? resolveBackupDir(config.databasePath);
@@ -406,13 +423,19 @@ export async function refreshDirectoryFromLive(
       minRepos: 1,
       includeNewOnly: false,
     });
-    upsertCacheRows(db, rows, 'goodailist', true);
-    if (config.databasePath !== ':memory:' || options.backupDir) {
+    const cacheRes = upsertCacheRows(db, rows, 'goodailist', true);
+    if (!cacheRes.partial && (config.databasePath !== ':memory:' || options.backupDir)) {
       writeDirectoryBackup(backupDir, rows, 'goodailist', config.tz);
     }
     void refreshDigestImages(db).catch(() => {});
     const fetchedAt = new Date().toISOString();
-    return { ok: true, count: rows.length, source: 'goodailist', fetchedAt };
+    return {
+      ok: true,
+      count: rows.length,
+      source: 'goodailist',
+      fetchedAt,
+      ...(cacheRes.partial ? { partial: true, warning: cacheRes.warning } : {}),
+    };
   } catch (err) {
     goodailistErrMsg = err instanceof Error ? err.message : 'GoodAIList offline';
   }
@@ -425,8 +448,8 @@ export async function refreshDirectoryFromLive(
       fetchImpl,
       minRepos: 1,
     });
-    upsertCacheRows(db, fallback.rows, fallback.source, true);
-    if (config.databasePath !== ':memory:' || options.backupDir) {
+    const cacheRes = upsertCacheRows(db, fallback.rows, fallback.source, true);
+    if (!cacheRes.partial && (config.databasePath !== ':memory:' || options.backupDir)) {
       writeDirectoryBackup(backupDir, fallback.rows, fallback.source, config.tz);
     }
     void refreshDigestImages(db).catch(() => {});
@@ -436,6 +459,7 @@ export async function refreshDirectoryFromLive(
       count: fallback.rows.length,
       source: fallback.source,
       fetchedAt,
+      ...(cacheRes.partial ? { partial: true, warning: cacheRes.warning } : {}),
       error: `GoodAIList lỗi (${goodailistErrMsg}); đã chuyển sang dự phòng ${fallback.source}`,
     };
   } catch (fbErr) {

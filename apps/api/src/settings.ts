@@ -86,6 +86,10 @@ export interface PublicSettingsResponse {
     VERCEL_AUTO_PUBLISH: boolean;
     TELEGRAM_CHANNEL_ID: string;
     TELEGRAM_BROADCAST_ENABLED: boolean;
+    NEWS_ENABLED: boolean;
+    NEWS_CRON: string;
+    NEWS_MAX_CLUSTERS_PER_RUN: number;
+    VIDEO_MAX_PER_RUN: number;
     AUTH_MODE: AppConfig['authMode'];
     AUTH_USER: string;
   };
@@ -154,6 +158,24 @@ export const UpdateSettingsSchema = z.object({
   VERCEL_AUTO_PUBLISH: z.boolean().optional(),
   TELEGRAM_CHANNEL_ID: z.string().max(120).optional(),
   TELEGRAM_BROADCAST_ENABLED: z.boolean().optional(),
+  NEWS_ENABLED: z.boolean().optional(),
+  NEWS_CRON: z
+    .string()
+    .min(5)
+    .max(300)
+    .refine(
+      (val) => {
+        const exprs = parseCronExpressions(val);
+        return exprs.length > 0 && exprs.every((e) => cron.validate(e));
+      },
+      {
+        message:
+          'Biểu thức NEWS_CRON không hợp lệ (hỗ trợ nhiều lịch cách nhau bằng dấu ; , mỗi lịch gồm 5 trường cron chuẩn).',
+      },
+    )
+    .optional(),
+  NEWS_MAX_CLUSTERS_PER_RUN: z.number().int().min(1).max(20).optional(),
+  VIDEO_MAX_PER_RUN: z.number().int().min(0).max(12).optional(),
   GITHUB_TOKEN: SecretPatchSchema,
   AGENT_BRIDGE_TOKEN: SecretPatchSchema,
   WEBHOOK_URL: SecretPatchSchema,
@@ -273,6 +295,10 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
       'TELEGRAM_BROADCAST_ENABLED',
       Boolean(base.telegramBroadcastEnabled),
     ),
+    newsEnabled: getBool('NEWS_ENABLED', base.newsEnabled ?? true),
+    newsCron: getStr('NEWS_CRON', base.newsCron ?? '30 5 * * *; 1 15 * * *'),
+    newsMaxClustersPerRun: getInt('NEWS_MAX_CLUSTERS_PER_RUN', base.newsMaxClustersPerRun ?? 8),
+    videoMaxPerRun: getInt('VIDEO_MAX_PER_RUN', base.videoMaxPerRun ?? 4),
   };
 }
 
@@ -312,6 +338,10 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       VERCEL_AUTO_PUBLISH: effective.vercelAutoPublish,
       TELEGRAM_CHANNEL_ID: effective.telegramChannelId ?? '',
       TELEGRAM_BROADCAST_ENABLED: Boolean(effective.telegramBroadcastEnabled),
+      NEWS_ENABLED: effective.newsEnabled ?? true,
+      NEWS_CRON: effective.newsCron ?? '30 5 * * *; 1 15 * * *',
+      NEWS_MAX_CLUSTERS_PER_RUN: effective.newsMaxClustersPerRun ?? 8,
+      VIDEO_MAX_PER_RUN: effective.videoMaxPerRun ?? 4,
       AUTH_MODE: effective.authMode,
       AUTH_USER: effective.authUser,
     },
@@ -347,6 +377,10 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       VERCEL_AUTO_PUBLISH: src('VERCEL_AUTO_PUBLISH'),
       TELEGRAM_CHANNEL_ID: src('TELEGRAM_CHANNEL_ID'),
       TELEGRAM_BROADCAST_ENABLED: src('TELEGRAM_BROADCAST_ENABLED'),
+      NEWS_ENABLED: src('NEWS_ENABLED'),
+      NEWS_CRON: src('NEWS_CRON'),
+      NEWS_MAX_CLUSTERS_PER_RUN: src('NEWS_MAX_CLUSTERS_PER_RUN'),
+      VIDEO_MAX_PER_RUN: src('VIDEO_MAX_PER_RUN'),
     },
   };
 }
@@ -390,6 +424,10 @@ export function updateSettings(
       ['VERCEL_AUTO_PUBLISH', input.VERCEL_AUTO_PUBLISH],
       ['TELEGRAM_CHANNEL_ID', input.TELEGRAM_CHANNEL_ID?.trim()],
       ['TELEGRAM_BROADCAST_ENABLED', input.TELEGRAM_BROADCAST_ENABLED],
+      ['NEWS_ENABLED', input.NEWS_ENABLED],
+      ['NEWS_CRON', input.NEWS_CRON?.trim()],
+      ['NEWS_MAX_CLUSTERS_PER_RUN', input.NEWS_MAX_CLUSTERS_PER_RUN],
+      ['VIDEO_MAX_PER_RUN', input.VIDEO_MAX_PER_RUN],
     ];
 
     for (const [k, v] of plainEntries) {

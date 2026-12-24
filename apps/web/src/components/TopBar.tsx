@@ -5,6 +5,7 @@ import {
   Loader2,
   Newspaper,
   Radar,
+  Rss,
   Settings,
 } from 'lucide-react';
 import type { ActiveQueueSnapshot } from '../types';
@@ -12,7 +13,7 @@ import { Keycap } from './Keycap';
 import { ReaderPreferences } from './ReaderPreferences';
 import { ThemePicker } from './ThemePicker';
 
-export type ViewMode = 'split' | 'digest' | 'directory' | 'system' | 'settings';
+export type ViewMode = 'split' | 'digest' | 'news' | 'directory' | 'system' | 'settings';
 
 interface TopBarProps {
   viewMode: ViewMode;
@@ -102,6 +103,14 @@ export function TopBar({
         >
           <Newspaper size={16} strokeWidth={1.5} />
           <span>Báo sáng</span>
+        </button>
+        <button
+          type="button"
+          className={navBtn(viewMode === 'news')}
+          onClick={() => onChangeView('news')}
+        >
+          <Rss size={16} strokeWidth={1.5} />
+          <span>Tin tức</span>
         </button>
         <button
           type="button"

@@ -1,0 +1,413 @@
+import type Database from 'better-sqlite3';
+import { z } from 'zod';
+import { scrubPublicText } from './exporter.js';
+import { escapeXml } from './rss.js';
+
+export const PublicNewsSourceLinkSchema = z.object({
+  title: z.string(),
+  url: z.string().url(),
+  source_id: z.string(),
+  kind: z.string(),
+});
+
+export const PublicNewsClusterSchema = z.object({
+  id: z.string().min(1),
+  headline_vi: z.string().min(1),
+  summary_vi: z.string().min(1),
+  takeaway_vi: z.string(),
+  category: z.string(),
+  trust_level: z.enum(['official', 'multi_source', 'rumor']),
+  importance_score: z.number().int().min(0).max(100),
+  vn_gap_estimate: z.number().int().min(0).max(100).nullable(),
+  primary_media_type: z.enum(['article', 'video', 'social_link']),
+  hero_image_url: z.string().nullable(),
+  video_embed_url: z.string().nullable(),
+  source_links: z.array(PublicNewsSourceLinkSchema),
+  updated_at: z.string(),
+  expires_at: z.string(),
+});
+
+export const PublicNewsSnapshotSchema = z.object({
+  schema_version: z.literal(1).default(1),
+  edition_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  published_at: z.string(),
+  schedule_times: z.array(z.string()),
+  stats: z.object({
+    total: z.number().int().nonnegative(),
+    articles: z.number().int().nonnegative(),
+    videos: z.number().int().nonnegative(),
+    official_count: z.number().int().nonnegative(),
+  }),
+  clusters: z.array(PublicNewsClusterSchema),
+});
+
+export type PublicNewsSourceLink = z.infer<typeof PublicNewsSourceLinkSchema>;
+export type PublicNewsCluster = z.infer<typeof PublicNewsClusterSchema>;
+export type PublicNewsSnapshot = z.infer<typeof PublicNewsSnapshotSchema>;
+
+export const NEWS_SCHEMA_VERSION = 1 as const;
+export const NEWS_RSS_ITEM_LIMIT = 30;
+export const NEWS_PUBLISH_TIMEOUT_MS = 15_000;
+export const DEFAULT_NEWS_TZ = 'Asia/Ho_Chi_Minh';
+export const DEFAULT_NEWS_SCHEDULE_TIMES = ['05:30', '15:01'];
+
+const XML_ILLEGAL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
+function stripXmlIllegalChars(value: unknown): string {
+  return String(value ?? '').replace(XML_ILLEGAL_CHARS, '');
+}
+
+function toIsoOrNull(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+function toRfc822(raw: unknown): string {
+  const iso = toIsoOrNull(raw);
+  if (!iso) return new Date().toUTCString();
+  return new Date(iso).toUTCString();
+}
+
+function cleanBaseUrl(baseUrl: string): string {
+  const raw = typeof baseUrl === 'string' ? baseUrl.trim() : '';
+  if (!raw) return 'https://reporadar.vercel.app';
+  return raw.replace(/\/+$/, '');
+}
+
+export function safeHttpsUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^https:\/\//i.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.hostname.length < 3) return null;
+  if (parsed.username || parsed.password) return null;
+  return parsed.toString();
+}
+
+export function safeYoutubeNocookieEmbedUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.hostname.toLowerCase() !== 'www.youtube-nocookie.com') return null;
+  if (parsed.username || parsed.password) return null;
+  const match = /^\/embed\/([A-Za-z0-9_-]{6,20})\/?$/.exec(parsed.pathname);
+  if (!match) return null;
+  return `https://www.youtube-nocookie.com/embed/${match[1]}`;
+}
+
+function normalizeTrustLevel(raw: unknown): 'official' | 'multi_source' | 'rumor' {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (value === 'official') return 'official';
+  if (value === 'multi_source' || value === 'multisource' || value === 'multi-source') {
+    return 'multi_source';
+  }
+  return 'rumor';
+}
+
+function normalizeMediaType(raw: unknown): 'article' | 'video' | 'social_link' {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (value === 'video') return 'video';
+  if (value === 'social_link' || value === 'sociallink' || value === 'social') return 'social_link';
+  return 'article';
+}
+
+function clampScore(raw: unknown): number {
+  const numeric = typeof raw === 'number' ? raw : Number(raw ?? 0);
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.max(0, Math.min(100, Math.round(numeric)));
+}
+
+function formatEditionDate(now: Date, tz: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const year = parts.find((p) => p.type === 'year')?.value ?? '1970';
+    const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+    const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+    const iso = `${year}-${month}-${day}`;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  } catch {
+    // fallback
+  }
+  return now.toISOString().slice(0, 10);
+}
+
+interface NewsClusterRow {
+  id: string;
+  headline_vi: string | null;
+  summary_vi: string | null;
+  takeaway_vi: string | null;
+  category: string | null;
+  trust_level: string | null;
+  importance_score: number | null;
+  vn_gap_estimate: number | null;
+  primary_media_type: string | null;
+  hero_image_url: string | null;
+  video_embed_url: string | null;
+  source_links_json: string | null;
+  updated_at: string | null;
+  expires_at: string | null;
+}
+
+function parseSourceLinks(raw: unknown, extraSecrets: string[]): PublicNewsSourceLink[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+
+  const out: PublicNewsSourceLink[] = [];
+  const seen = new Set<string>();
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const url = safeHttpsUrl(typeof record.url === 'string' ? record.url : null);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+
+    let fallbackTitle = url;
+    try {
+      fallbackTitle = new URL(url).hostname;
+    } catch {
+      // keep url
+    }
+    const rawTitle = typeof record.title === 'string' ? record.title.trim() : '';
+    const scrubbed = scrubPublicText(rawTitle || fallbackTitle, extraSecrets).trim();
+    out.push({
+      title: (scrubbed || fallbackTitle).slice(0, 300),
+      url,
+      source_id:
+        typeof record.source_id === 'string' ? record.source_id.trim().slice(0, 120) : '',
+      kind:
+        typeof record.kind === 'string' && record.kind.trim()
+          ? record.kind.trim().slice(0, 40)
+          : 'rss',
+    });
+  }
+  return out;
+}
+
+export interface BuildPublicNewsSnapshotOptions {
+  tz?: string;
+  scheduleTimes?: string[];
+  extraSecrets?: string[];
+  now?: Date;
+}
+
+export function buildPublicNewsSnapshot(
+  db: Database.Database,
+  options: BuildPublicNewsSnapshotOptions = {},
+): PublicNewsSnapshot {
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const tz = options.tz ?? DEFAULT_NEWS_TZ;
+  const extraSecrets = options.extraSecrets ?? [];
+  const scheduleTimes =
+    Array.isArray(options.scheduleTimes) && options.scheduleTimes.length > 0
+      ? options.scheduleTimes
+          .map((t) => String(t ?? '').trim())
+          .filter((t) => /^\d{2}:\d{2}$/.test(t))
+      : [...DEFAULT_NEWS_SCHEDULE_TIMES];
+
+  const rows = db
+    .prepare(
+      `SELECT id, headline_vi, summary_vi, takeaway_vi, category, trust_level,
+              importance_score, vn_gap_estimate, primary_media_type,
+              hero_image_url, video_embed_url, source_links_json,
+              updated_at, expires_at
+         FROM news_clusters
+        WHERE status = 'published'
+          AND safety_ok = 1
+          AND is_ai_slop_media = 0
+          AND expires_at >= ?
+        ORDER BY importance_score DESC, updated_at DESC`,
+    )
+    .all(nowIso) as NewsClusterRow[];
+
+  const clusters: PublicNewsCluster[] = [];
+  let articles = 0;
+  let videos = 0;
+  let officialCount = 0;
+
+  for (const row of rows ?? []) {
+    const id = typeof row.id === 'string' ? row.id.trim() : '';
+    if (!id) continue;
+
+    const headline = scrubPublicText(stripXmlIllegalChars(row.headline_vi ?? ''), extraSecrets).trim();
+    const summary = scrubPublicText(stripXmlIllegalChars(row.summary_vi ?? ''), extraSecrets).trim();
+    if (!headline || !summary) continue;
+
+    const takeaway = scrubPublicText(stripXmlIllegalChars(row.takeaway_vi ?? ''), extraSecrets).trim();
+    const category = scrubPublicText(stripXmlIllegalChars(row.category ?? ''), extraSecrets).trim() || 'AI';
+    const trustLevel = normalizeTrustLevel(row.trust_level);
+    const mediaType = normalizeMediaType(row.primary_media_type);
+    const sourceLinks = parseSourceLinks(row.source_links_json, extraSecrets);
+
+    if (mediaType === 'video') videos += 1;
+    else articles += 1;
+    if (trustLevel === 'official') officialCount += 1;
+
+    clusters.push({
+      id,
+      headline_vi: headline.slice(0, 300),
+      summary_vi: summary.slice(0, 1200),
+      takeaway_vi: takeaway.slice(0, 600),
+      category: category.slice(0, 80),
+      trust_level: trustLevel,
+      importance_score: clampScore(row.importance_score),
+      vn_gap_estimate:
+        row.vn_gap_estimate === null || row.vn_gap_estimate === undefined
+          ? null
+          : clampScore(row.vn_gap_estimate),
+      primary_media_type: mediaType,
+      hero_image_url: safeHttpsUrl(row.hero_image_url),
+      video_embed_url: safeYoutubeNocookieEmbedUrl(row.video_embed_url),
+      source_links: sourceLinks,
+      updated_at: toIsoOrNull(row.updated_at) ?? nowIso,
+      expires_at: toIsoOrNull(row.expires_at) ?? nowIso,
+    });
+  }
+
+  return PublicNewsSnapshotSchema.parse({
+    schema_version: NEWS_SCHEMA_VERSION,
+    edition_date: formatEditionDate(now, tz),
+    published_at: nowIso,
+    schedule_times: scheduleTimes,
+    stats: {
+      total: clusters.length,
+      articles,
+      videos,
+      official_count: officialCount,
+    },
+    clusters,
+  });
+}
+
+export function renderNewsRssFeedXml(snapshot: PublicNewsSnapshot, publicBaseUrl: string): string {
+  const cleanBase = cleanBaseUrl(publicBaseUrl);
+  const items = snapshot.clusters.slice(0, NEWS_RSS_ITEM_LIMIT);
+  const publishedAt = toIsoOrNull(snapshot.published_at) ?? new Date().toISOString();
+
+  const itemXml = items
+    .map((cluster) => {
+      const link = `${cleanBase}/tin/${encodeURIComponent(cluster.id)}`;
+      const title = stripXmlIllegalChars(cluster.headline_vi || cluster.id).trim() || cluster.id;
+      const summary = stripXmlIllegalChars(cluster.summary_vi || '').trim();
+      const takeaway = stripXmlIllegalChars(cluster.takeaway_vi || '').trim();
+      const description = takeaway ? `${summary}\n\nĐiểm nhanh: ${takeaway}` : summary;
+      const primary = cluster.source_links[0];
+
+      return [
+        '    <item>',
+        `      <title>${escapeXml(title)}</title>`,
+        `      <link>${escapeXml(link)}</link>`,
+        `      <guid isPermaLink="true">${escapeXml(link)}</guid>`,
+        `      <pubDate>${escapeXml(toRfc822(cluster.updated_at))}</pubDate>`,
+        `      <description>${escapeXml(description)}</description>`,
+        cluster.category ? `      <category>${escapeXml(cluster.category)}</category>` : null,
+        primary?.url
+          ? `      <source url="${escapeXml(primary.url)}">${escapeXml(primary.title || primary.url)}</source>`
+          : null,
+        '    </item>',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
+    .join('\n');
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    '  <channel>',
+    `    <title>${escapeXml(`Báo sáng Công nghệ · Tin tức AI ${snapshot.edition_date}`)}</title>`,
+    `    <link>${escapeXml(`${cleanBase}/?view=news`)}</link>`,
+    `    <description>${escapeXml('Bản tin AI tổng hợp, đối chiếu đa nguồn cho kỹ sư.')}</description>`,
+    `    <atom:link href="${escapeXml(`${cleanBase}/news-feed.xml`)}" rel="self" type="application/rss+xml" />`,
+    '    <language>vi</language>',
+    `    <lastBuildDate>${escapeXml(toRfc822(publishedAt))}</lastBuildDate>`,
+    itemXml,
+    '  </channel>',
+    '</rss>',
+    '',
+  ].join('\n');
+}
+
+export interface PublishNewsResult {
+  ok: boolean;
+  count: number;
+  edition_date: string;
+  error?: string;
+}
+
+export async function publishNewsSnapshotToVercel(
+  snapshot: PublicNewsSnapshot,
+  publishUrl: string,
+  publishToken: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PublishNewsResult> {
+  const count = snapshot.clusters.length;
+  const editionDate = snapshot.edition_date;
+  const cleanUrl = publishUrl.trim();
+  const cleanToken = publishToken.trim();
+  const secrets = cleanToken ? [cleanToken] : [];
+
+  if (!cleanUrl || !cleanToken) {
+    return { ok: false, count, edition_date: editionDate, error: 'Chưa cấu hình VERCEL_PUBLISH_URL hoặc VERCEL_PUBLISH_TOKEN.' };
+  }
+
+  try {
+    const response = await fetchImpl(cleanUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cleanToken}`,
+      },
+      body: JSON.stringify({ kind: 'news', snapshot }),
+      signal: AbortSignal.timeout(NEWS_PUBLISH_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      const bodyText = await response.text().catch(() => '');
+      return {
+        ok: false,
+        count,
+        edition_date: editionDate,
+        error: scrubPublicText(
+          `Vercel HTTP ${response.status}: ${bodyText.slice(0, 200)}`,
+          secrets,
+        ),
+      };
+    }
+
+    return { ok: true, count, edition_date: editionDate };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'News publish failed';
+    return {
+      ok: false,
+      count,
+      edition_date: editionDate,
+      error: scrubPublicText(msg, secrets),
+    };
+  }
+}
