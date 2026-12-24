@@ -293,34 +293,34 @@ RepoRadar/
 > Mục tiêu: Biến `apps/vercel-digest/` từ "dashboard lọc dữ liệu" thành **tờ báo công nghệ đọc nhanh 5 phút mỗi sáng**, dễ chia sẻ trên Zalo/FB/Telegram, và có prompt AI chuẩn biên tập báo chí (kèm kiểm tra code tự động).
 
 #### P1 — Sửa ngay (giá trị cao nhất cho người đọc)
-- [ ] **Trang chủ `apps/vercel-digest/` gọn chất báo:**
+- [x] **Trang chủ `apps/vercel-digest/` gọn chất báo:**
   - Chỉ giữ **1 header gọn** (tên báo + ngày + số báo + `Aa` + Dark/Light) và **1 hàng chip lọc** có đếm số (`Sáng nay` | `Watchlist` | `Top 10` | `Nổi bật`), ẩn thanh cuộn ngang (`scrollbar-none`).
   - Bỏ lặp tên báo, bỏ dòng tóm tắt `Watchlist 1 | Top 10 10/10 | Fit>80 4`, gộp 2 ô sort thành 1 nằm trong popover **`Lọc`**.
   - **Việt hóa toàn bộ nhãn:** `Public Edition` → `Bản công khai`, `Artifact Type` → `Loại`, `Fit Score` → `Độ phù hợp`, map nhãn loại sang tiếng Việt dễ hiểu.
   - **Tối đa 2 font:** bỏ `monospace` khỏi UI/số liệu (dùng `sans` + `tabular-nums`), chỉ giữ `monospace` bên trong khối lệnh `<pre><code>`.
-- [ ] **Khối `"Sáng nay 5 phút"` (3–5 bài đáng biết nhất):**
+- [x] **Khối `"Sáng nay 5 phút"` (3–5 bài đáng biết nhất):**
   - Đặt ngay đầu trang: **1 tin chính** (ảnh lớn + tiêu đề lợi ích tiếng Việt) + **2–4 tin phụ** dạng dòng gọn ảnh nhỏ bên phải, ngăn bằng đường kẻ (`border-b`), kết thúc bằng vạch *"Hôm nay vậy là đủ rồi"*.
   - **`"Mới từ lần bạn đọc trước"`:** lưu `readRepoIds` trong `localStorage` (không cần đăng nhập), hiện dấu nhấn tinh tế cho bài chưa đọc.
-- [ ] **Thẻ bài báo tối giản (không khung nặng):**
+- [x] **Thẻ bài báo tối giản (không khung nặng):**
   - Cả dòng bấm được để mở bài; chủ repo chữ nhỏ phía trên + **tên repo cho xuống 2 dòng** (không cắt `webkit-agent-…`); tóm tắt 1–2 câu trọn ý cỡ nhỏ hơn tiêu đề; **gộp cảnh báo rủi ro thành `⚠ N lưu ý`** (bấm mới xem); chuyển tag `AGY/Hermes/OpenCode/Win` vào trong chi tiết; GitHub thu thành icon.
   - Bấm vào `Điểm XX` hiện chú thích ngắn giải thích **cách chấm `Độ phù hợp`**.
-- [ ] **Trang chi tiết bài (`ArticleDrawer`) chuẩn biên tập:**
+- [x] **Trang chi tiết bài (`ArticleDrawer`) chuẩn biên tập:**
   - Thứ tự mới: **(1) Tiêu đề + tóm tắt 2 câu + `Nên thử nếu… / Bỏ qua nếu…` + 1 dòng lý do cạnh kết luận** → **(2) Ảnh** → **(3) Dùng để làm gì (gạch đầu dòng, cấm chi tiết kiến trúc)** → **(4) Rủi ro (nền trung tính, viền/icon màu, xếp `cao → vừa → thấp`, mỗi rủi ro 1 dòng bấm mở kèm `bằng chứng`)** → **(5) Cài đặt (khối code riêng + nút sao chép)** → **(6) Phân tích kỹ thuật (gập mặc định)**.
   - Chỉ giữ **1 nút đóng** duy nhất ở thanh trên + vuốt Back (bỏ nút `Đóng` trùng dưới đáy).
   - Chỉ dùng **1 kiểu gập/mở** duy nhất (bỏ trộn mũi tên `>` với `Xem thêm` cắt giữa câu).
   - Đổi *"Mặt trận bảo mật"* → *"Về bảo mật"*; thêm dòng ghi rõ *"Bài do AI biên tập từ README/release gốc"* + link nguồn + nút **`Báo sai`** (mở GitHub Issue template tạo sẵn hoặc form nhẹ).
 
 #### P2 — Prompt AI v2 & Chống ảo giác bằng code
-- [ ] **Cập nhật System Prompt & JSON Schema (`worker/analyzers/strata.ts`, `worker/schemas.ts`)** giữ tương thích ngược với các bài cũ:
+- [x] **Cập nhật System Prompt & JSON Schema (`worker/analyzers/strata.ts`, `worker/schemas.ts`)** giữ tương thích ngược với các bài cũ:
   - Biên tập viên *Báo sáng Công nghệ*, tiếng Việt tự nhiên câu ngắn, cấm quảng cáo (*"đột phá"*, *"mạnh mẽ"*, *"toàn diện"*), chỉ dùng dữ liệu trong `<nguon>`.
   - Trường mới: `tieu_de` (≤70), `tom_tat` (≤220), `nen_thu_neu`, `bo_qua_neu`, `dung_de_lam_gi` (3–4 ý ≤100 ký tự, cấm kiến trúc), `rui_ro` (`muc`: `cao|vừa|thấp`, `ten` ≤30, `tom_tat` ≤100, `chi_tiet` ≤3 câu, `bang_chung`), `cai_dat` (`he_dieu_hanh`, `lenh`), `ky_thuat` (≤3 đoạn × 3 câu).
-- [ ] **Code verification (0ms, bắt buộc trước khi lưu DB):** kiểm tra JSON + độ dài bằng code; **đối chiếu từng `lenh` trong `cai_dat` phải khớp nguồn README/manifest thật** (cảnh báo/loại nếu bịa lệnh!); render hoàn toàn escaped text/DOMPurify.
-- [ ] **Lượt tự kiểm chứng AI (Prompt #5, tùy chọn `ENABLE_AI_FACTCHECK`):** chỉ chạy cho các bài **`Fit >= 75` / `Sáng nay 5 phút`** để tránh tăng thời gian GPU cho cả 10 bài/cron.
+- [x] **Code verification (0ms, bắt buộc trước khi lưu DB):** kiểm tra JSON + độ dài bằng code; **đối chiếu từng `lenh` trong `cai_dat` phải khớp nguồn README/manifest thật** (cảnh báo/loại nếu bịa lệnh!); render hoàn toàn escaped text/DOMPurify.
+- [x] **Lượt tự kiểm chứng AI (Prompt #5, tùy chọn `ENABLE_AI_FACTCHECK`):** chỉ chạy cho các bài **`Fit >= 75` / `Sáng nay 5 phút`** để tránh tăng thời gian GPU cho cả 10 bài/cron.
 
 #### P3 — Kênh phân phối & Chia sẻ Zalo / FB / Telegram
-- [ ] **RSS Feed tĩnh (`/feed.xml`):** sinh ngay khi `POST /api/publish` cập nhật Vercel Blob, phục vụ đọc bằng Feedly/Inoreader/Telegram RSS bot.
-- [ ] **Open Graph preview cho Zalo / Facebook / Telegram (`apps/vercel-digest/api/share.ts`):** route `/r/:owner/:repo` trả HTML tĩnh chứa đúng `<meta property="og:title">`, `og:description`, `og:image` từ Blob rồi redirect mượt về `/?repo=...` (vì crawler Zalo/FB/Telegram không chạy JS SPA!).
-- [ ] **Kênh Telegram broadcast (kết hợp bot Chặng 5):** gửi tự động 1 tin ngắn *"Sáng nay 5 phút"* kèm link `/r/...` sau mỗi lượt publish buổi sáng.
+- [x] **RSS Feed tĩnh (`/feed.xml`):** sinh ngay khi `POST /api/publish` cập nhật Vercel Blob, phục vụ đọc bằng Feedly/Inoreader/Telegram RSS bot.
+- [x] **Open Graph preview cho Zalo / Facebook / Telegram (`apps/vercel-digest/api/share.ts`):** route `/r/:owner/:repo` trả HTML tĩnh chứa đúng `<meta property="og:title">`, `og:description`, `og:image` từ Blob rồi redirect mượt về `/?repo=...` (vì crawler Zalo/FB/Telegram không chạy JS SPA!).
+- [x] **Kênh Telegram broadcast (kết hợp bot Chặng 5):** gửi tự động 1 tin ngắn *"Sáng nay 5 phút"* kèm link `/r/...` sau mỗi lượt publish buổi sáng.
 
 #### Pha sau (khi đã có đủ dữ liệu & đo lường)
 - [ ] Đo retention cơ bản bằng **Vercel Web Analytics** (lượt quay lại 7 ngày, click `Đọc bài phân tích`) — chưa cần login/bình luận.
@@ -328,60 +328,56 @@ RepoRadar/
 - [ ] **Bản tổng kết tuần** (khi chạy ổn ≥7 ngày).
 - [ ] Tinh chỉnh mục so sánh *"Khác gì cái tôi đang dùng?"* (dựa trên `ecosystem_relation`).
 
-### Chặng 5 (Kế hoạch ngày mai): Mở rộng **`Tin tức AI`** & **`Hình ảnh & Video`** (`VN Gap Score`)
+### Chặng 4.6 (Làm trước): Đo lường & kênh Telegram broadcast
 
-> Mục tiêu: Mở rộng RepoRadar thành 3 tab đồng nhất trên cả **NAS** lẫn **Vercel Public**: **`Repo`** | **`Tin tức AI`** | **`Hình ảnh & Video`**, phát hiện sớm tin nóng & video công nghệ AI thực chiến (**loại bỏ AI art slop**) chưa được bàn luận nhiều tại Việt Nam.
+> Mục tiêu: có số liệu thật và kênh phân phối nhẹ trước khi mở rộng nội dung. Ước lượng ~nửa ngày.
 
-#### 5.1. Kiến trúc dữ liệu & Migration `v4` (`apps/api/src/db.ts`)
-- [ ] **`news_sources`** (quản lý nguồn động ngay trong `Cài đặt`):
-  - `id`, `name`, `kind` (`rss` | `hn` | `reddit` | `youtube` | `vn_rss` | `manual`), `url`, `channel_id`, `weight`, `enabled`, `region` (`intl` | `vn`), `last_fetched_at`, `last_error`.
-  - Seed sẵn bộ nguồn an toàn: Blog chính hãng (OpenAI, Anthropic, Google DeepMind, Hugging Face, Vercel, Cloudflare), Hacker News, Simon Willison, arXiv (`cs.AI`/`cs.CL`/`cs.SE`), Reddit (`r/LocalLLaMA`, `r/MachineLearning`, `r/AI_Agents`, `r/ClaudeAI`, `r/OpenAI`, `r/singularity`), 10 kênh YouTube AI Tech (`AI Explained`, `Two Minute Papers`, `Fireship`, `Yannic Kilcher`, `Bycloud`, `Matthew Berman`, `Sam Witteveen`, `IndyDevDan`, `Cole Medin`, `NetworkChuck`), và báo công nghệ VN (VnExpress Số Hóa, Tinh tế, GenK, Viblo).
-- [ ] **`news_items`** (raw items đã chuẩn hóa):
-  - `id`, `source_id`, `external_id`, `url` UNIQUE, `canonical_url`, `title`, `author`, `summary_raw`, `transcript_excerpt`, `media_type` (`article` | `video` | `image_demo` | `social_link`), `thumbnail_url`, `embed_url`, `engagement_score`, `region` (`intl` | `vn`), `published_at`, `fetched_at`, `cluster_id`, `is_manual`.
-- [ ] **`news_clusters`** (câu chuyện đã gom cụm & phân tích bởi `Strata`):
-  - `id`, `edition_date`, `headline_vi`, `summary_vi`, `takeaway_vi`, `category`, `trust_level` (`official` | `multi_source` | `rumor`), `intl_heat_score` (`0–100`), `vn_coverage_score` (`0–100`), `vn_gap_score` (`0–100`), `importance_score` (`0–100`), `safety_ok` (`0|1`), `is_ai_slop_media` (`0|1`), `primary_media_type` (`article` | `video` | `diagram` | `gallery`), `hero_image_url`, `video_embed_url`, `source_links_json`, `status` (`published` | `hidden` | `pending`), `created_at`, `updated_at`.
-- [ ] **Nâng cấp `analysis_jobs` thêm cột `priority` (`1 | 2 | 3`):**
-  - `P1`: User bấm tay / `Watchlist` / **link FB-X nạp tay (Web hoặc Telegram)** — luôn chạy trước!
-  - `P2`: `Repo Top 10` cron (`05:30 · 12:01 · 15:01`).
-  - `P3`: `Tin tức & Video` cron (tránh làm nghẽn khi user cần phân tích repo gấp).
+- [ ] **Đo lường:** bật Vercel Web Analytics cho `apps/vercel-digest/` (chưa cần đăng nhập, chưa cần bình luận). Theo dõi: người quay lại sau 7 ngày, lượt bấm `Đọc bài phân tích`, lượt mở bài từ link chia sẻ `/r/...`.
+- [ ] **Telegram broadcast (chỉ gửi, chưa nhận link):**
+  - Cấu hình mới: `TELEGRAM_BOT_TOKEN` (secret, masked), `TELEGRAM_CHANNEL_ID`, `TELEGRAM_BROADCAST_ENABLED=false`.
+  - Sau lượt publish buổi sáng thành công, gửi 1 tin "Sáng nay 5 phút" (3 đến 5 dòng tiêu đề + link `/r/...`) bằng Bot API `sendMessage`. Kết nối chỉ đi ra ngoài, không mở cổng vào NAS.
+  - Nút **Gửi thử** trong `Cài đặt`; lỗi Telegram không được làm hỏng lượt publish Vercel.
+- [ ] **Đồng hồ quan sát:** chạy 1 đến 2 tuần rồi mới quyết định mức đầu tư cho Chặng 5C.
 
-#### 5.2. Tầng thu thập an toàn, nhẹ & bền (`worker/news/`)
-- [ ] **`worker/news/safe-fetch.ts` (Chống SSRF bắt buộc):**
-  - Chặn toàn bộ URL trỏ tới loopback/LAN/private (`10.x`, `127.0.0.1`, `172.16-31.x`, `192.168.x`, `169.254.x`, `localhost`, `::1`, non-`http(s)`).
-  - Giới hạn timeout (`10s`), redirect cap, max response size (`2MB`).
-- [ ] **`worker/news/fetchers/` (Kiến trúc phân tầng, KHÔNG nhét Chromium vào container `reporadar` chính):**
-  - **Tầng 1 (chính, `<30MB` RAM):** RSS/Atom parser + Hacker News Firebase API + Reddit `.rss`/JSON + YouTube Channel Atom RSS (`feeds/videos.xml?channel_id=...`) + lấy captions/transcript nhẹ (`yt-dlp` tùy chọn hoặc YouTube transcript fetcher).
-  - **Tầng 2 (fallback trang không RSS):** `Mozilla Readability` (Node.js thuần) / tùy chọn **`RSSHub`** container riêng / `FETCHER_BRIDGE_URL` sidecar.
-  - **Tầng 3 (chỉ dựng nếu thật sự gặp site chặn gắt):** sidecar tách rời `Camoufox` / `Chromium` (có `mem_limit` riêng, tuyệt đối không đăng nhập nick Facebook cá nhân).
-- [ ] **`worker/news/clustering.ts` & `worker/news/scoring.ts`:**
-  - Chuẩn hóa URL & gom cụm tin trùng chủ đề (token/bigram similarity + đối chiếu `Strata`).
-  - **Bộ lọc chống AI art slop cho Video/Hình ảnh:** loại tag/từ khóa `#aiart`, `#sora`, `#kling`, `#runway`, `#midjourney`, `#aigenerated`, `#shortfilm`, `#musicvideo` hoặc video không có nội dung kỹ thuật.
-  - Tính **`outlier_score`** (tốc độ view/giờ so với trung bình kênh) cho video YouTube.
-  - Tính **`vn_gap_score`**: đối chiếu độ nóng quốc tế vs số bài trùng chủ đề trên các nguồn `vn_rss` trong 72h gần nhất.
+---
 
-#### 5.3. Nạp link bán tự động FB / X (Cả Web UI lẫn Telegram Bot)
-- [ ] **Ô `Gửi nhanh link` trên NAS** (`POST /api/news/ingest`): dán URL bài FB/X/blog/YouTube → kiểm tra SSRF → trích nội dung (hoặc nhận kèm đoạn text user paste nếu link FB kín) → đưa vào FIFO queue mức **`P1`**.
-- [ ] **Telegram Bot Webhook / Polling nhẹ (`apps/api/src/telegram-bot.ts`):**
-  - Bật qua `TELEGRAM_BOT_TOKEN` & **`TELEGRAM_ALLOWED_USER_ID`** (whitelist nghiêm ngặt chỉ ID chủ sở hữu, chặn mọi user lạ!).
-  - Lướt FB/X trên điện thoại → Share link (hoặc text + link) sang bot → bot gọi `ingestNewsUrl(..., priority: 1)` → reply lại xác nhận vị trí queue + tóm tắt khi `Strata` phân tích xong!
+### Chặng 5 (đã đánh giá lại, tách 3 pha): Mở rộng **`Tin tức AI`**
 
-#### 5.4. Auto-Publish có cổng lọc an toàn & Quản lý nguồn động
-- [ ] **Dynamic Source Manager trong tab `Cài đặt`:** thêm/sửa/bật/tắt/xóa nguồn tin (RSS, Reddit, YouTube Channel URL/ID, báo VN), nút **Test nguồn** kiểm tra parse được bao nhiêu item, cấu hình **`NEWS_MAX_CLUSTERS_PER_RUN=12`**, **`VIDEO_MAX_PER_RUN=8`**, `TELEGRAM_BOT_TOKEN` (secret masked), `TELEGRAM_ALLOWED_USER_ID`.
-- [ ] **Cổng lọc cứng trước khi `auto đẩy` lên Vercel Public:**
-  - `Strata` bắt buộc trả về `safety_ok`, `is_ai_slop_media`, `trust_level`, `vn_gap_score`, `importance_score` (bọc mọi nội dung web/transcript trong `<untrusted_content>`).
-  - Chỉ tự đẩy lên Vercel khi `safety_ok === true`, `is_ai_slop_media === false`, `importance_score >= 60`.
-  - Vẫn giữ nút **`Ẩn nhanh`** trên NAS nếu cần gỡ 1 tin khỏi Vercel ngay.
+> Quyết định: bỏ tab 3 riêng ở giai đoạn đầu, gộp video vào tab `Tin tức`. Không đưa trình duyệt ẩn vào phạm vi. `VN Gap` chỉ là chỉ báo ước lượng.
 
-#### 5.5. Giao diện 3 Tab đồng nhất (NAS + `apps/vercel-digest`)
-- [ ] **Tab 1: `Repo`** (giữ nguyên `Báo sáng Công nghệ` hiện tại).
-- [ ] **Tab 2: `Tin tức AI`** — ưu tiên **`VN Gap cao`**, thẻ tin gọn kèm badge **`Đáng chú ý sớm`**, badge độ tin cậy (`Chính thức` | `Nhiều nguồn` | `Tin đồn`), số nguồn gộp (`+5 nguồn`), `~100 chữ ... Xem thêm` trên mobile + drawer đọc đầy đủ.
-- [ ] **Tab 3: `Hình ảnh & Video`** — **YouTube lite-facade** (`youtube-nocookie.com`, chỉ tải iframe khi bấm Play để mobile siêu mượt), GIF/screenshot/architecture diagram/chart thật từ nguồn chính thức, tóm tắt transcript tiếng Việt, link Demo gốc X/Threads (**không re-host MP4 lên Vercel Blob → giữ chi phí ≈ \$0**).
-- [ ] **Vercel Blob paths mới (mở rộng whitelist trong `api/publish.ts`):** `news/latest.json`, `news/archive/YYYY-MM-DD.json`, `news/index.json` (giữ nguyên giới hạn `2MB`, Zod validation, `timingSafeEqual`).
+#### Ràng buộc chung cho cả 3 pha
+- **Strata có hạn mức:** mỗi lượt tối đa **8 cụm tin + 4 video**, tin tức chỉ chạy **2 trong 3 lượt/ngày** (`05:30` và `15:01`), ưu tiên `P3` sau repo. Cấu hình `NEWS_MAX_CLUSTERS_PER_RUN=8`, `VIDEO_MAX_PER_RUN=4`, `NEWS_CRON` riêng.
+- **Mỗi cụm một lượt gọi Strata**, nội dung bọc `<untrusted_content>`, cắt ngắn đầu vào (không đưa toàn văn vào prompt).
+- **Container `reporadar` không thêm công cụ nặng** (không trình duyệt, không Python) vì giới hạn 768MB.
+- **Bản quyền:** chỉ lưu tiêu đề, tóm tắt do hệ thống viết, link gốc, `og:image` và link nhúng chính thức. Không sao chép toàn văn, không lưu video.
+- **Tin hết hạn:** tin quá 7 ngày tự ẩn khỏi trang chính; mỗi thẻ có nhãn `Cập nhật lúc …`.
+- **Trách nhiệm biên tập:** gắn "Bài do AI tổng hợp", link nguồn và nút `Báo sai` (GitHub Issue điền sẵn), giống phần repo.
 
-#### 5.6. Kiểm thử & Triển khai ngày mai
-- [ ] **Pha 5A (Backend & Pipeline trên NAS):** Migration `v4` + priority FIFO queue `P1/P2/P3` + `safe-fetch` (test chặn SSRF!) + RSS/HN/Reddit/YouTube fetchers + clustering + anti-slop filter + Dynamic Source Manager trong `Cài đặt` + unit tests (`tests/news-pipeline.test.ts`).
-- [ ] **Pha 5B (Ingest FB/X):** Ô `Gửi nhanh link` trên Web NAS + Telegram Bot (`TELEGRAM_ALLOWED_USER_ID` whitelist).
-- [ ] **Pha 5C (UI 3 Tab & Vercel Public):** Tab `Tin tức AI` + `Hình ảnh & Video` (lite YouTube facade, `sloplint` 0 FAIL/REFLEX/WARN, mobile-first + PWA-safe Back + `Aa` typography) → push GitHub → redeploy Portainer & verify Vercel live.
+#### Pha 5A-lite: Tin tức dạng văn bản (một tab)
+- [ ] **Migration `v4` (`apps/api/src/db.ts`):**
+  - `news_sources`: `id`, `name`, `kind` (`rss` | `hn` | `reddit` | `youtube` | `vn_rss` | `manual`), `url`, `channel_id`, `weight`, `enabled`, `region` (`intl` | `vn`), `last_fetched_at`, `last_error`.
+  - `news_items`: `id`, `source_id`, `external_id`, `url` UNIQUE, `canonical_url`, `title`, `summary_raw`, `media_type` (`article` | `video` | `social_link`), `thumbnail_url`, `embed_url`, `engagement_score`, `region`, `published_at`, `fetched_at`, `cluster_id`, `is_manual`.
+  - `news_clusters`: `id`, `headline_vi`, `summary_vi`, `takeaway_vi`, `category`, `trust_level` (`official` | `multi_source` | `rumor`), `importance_score`, `vn_gap_estimate` (`0–100`, ước lượng), `safety_ok`, `is_ai_slop_media`, `primary_media_type`, `hero_image_url`, `video_embed_url`, `source_links_json`, `status` (`published` | `hidden` | `pending`), `expires_at`, `created_at`, `updated_at`.
+  - Thêm cột `priority` (`1 | 2 | 3`) cho `analysis_jobs`: `P1` bấm tay / `Watchlist` / link nạp tay; `P2` repo cron; `P3` tin tức cron. Hàng đợi vẫn FIFO `concurrency = 1`, xếp theo `priority` rồi thời gian.
+- [ ] **`worker/news/safe-fetch.ts` (bắt buộc):** chặn SSRF (loopback, `10.x`, `172.16-31.x`, `192.168.x`, `169.254.x`, `localhost`, `::1`, giao thức khác `http(s)`), kiểm tra lại sau redirect, timeout `10s`, giới hạn kích thước `2MB`.
+- [ ] **Fetcher tầng 1 (`worker/news/fetchers/`):** RSS/Atom, Hacker News API, Reddit `.rss`, YouTube Channel RSS (**chỉ metadata**: tiêu đề, ngày, thumbnail, link nhúng), báo công nghệ VN. Bộ nguồn seed: blog chính hãng (OpenAI, Anthropic, Google DeepMind, Hugging Face, Vercel, Cloudflare), Hacker News, Simon Willison, arXiv (`cs.AI`, `cs.CL`, `cs.SE`), các subreddit kỹ thuật, 10 kênh YouTube AI kỹ thuật, VnExpress Số Hóa, Tinh tế, GenK, Viblo.
+- [ ] **Gom cụm & chấm điểm (`worker/news/`):** chuẩn hóa URL, gom cụm theo độ giống tiêu đề/từ khóa; lọc video "do AI tạo" bằng luật đơn giản (hashtag, từ khóa, danh sách kênh) chứ chưa dùng Strata; `vn_gap_estimate` = độ nóng quốc tế so với số bài VN cùng chủ đề trong 72 giờ, **luôn gắn nhãn "ước lượng"**.
+- [ ] **Strata tóm tắt mỗi cụm:** trả `headline_vi`, `summary_vi`, `takeaway_vi`, `trust_level`, `importance_score`, `safety_ok`. Kiểm tra bằng code (độ dài, định dạng) trước khi lưu.
+- [ ] **Quản lý nguồn trong `Cài đặt`:** thêm/sửa/bật/tắt/xóa nguồn, nút **Test nguồn** (đếm số mục parse được), cấu hình các giới hạn ở trên.
+- [ ] **Cổng auto-publish:** chỉ tự đẩy cụm có `safety_ok = true`, `is_ai_slop_media = false`, `importance_score >= 60`, và **`trust_level` là `official` hoặc `multi_source`**. Cụm `rumor` và mọi cụm nạp tay từ mạng xã hội để `pending`, chỉ lên Vercel khi bạn duyệt. Nút **Ẩn nhanh** trên NAS gỡ tin khỏi Vercel ngay.
+- [ ] **Vercel:** tách routing trong `apps/vercel-digest/` (tab `Repo` | `Tin tức`), thêm `news/latest.json`, `news/archive/YYYY-MM-DD.json`, `news/index.json` vào danh sách đường dẫn cho phép của `api/publish.ts` (giữ giới hạn `2MB`, Zod, `timingSafeEqual`), thêm route chia sẻ `/tin/:id` có Open Graph và mục RSS cho tin.
+- [ ] **Kiểm thử:** `tests/news-pipeline.test.ts` (SSRF, parse RSS/HN/Reddit/YouTube, gom cụm, cổng auto-publish, hết hạn tin), `typecheck`, `test`, `build`, `sloplint` 0 lỗi, redeploy Portainer và kiểm tra Vercel.
+
+#### Pha 5B: Nạp link tay (web + Telegram)
+- [ ] Ô **Gửi nhanh link** trên NAS (`POST /api/news/ingest`): kiểm tra SSRF, cho dán kèm đoạn trích khi link Facebook/X không đọc được, đưa vào hàng đợi `P1`, kết quả ở trạng thái `pending` chờ duyệt.
+- [ ] **Telegram nhận link:** mở rộng bot ở 4.6 bằng long polling (kết nối đi ra, không mở cổng), bắt buộc `TELEGRAM_ALLOWED_USER_ID`, bỏ qua mọi người dùng khác, trả lời vị trí hàng đợi và khi phân tích xong.
+- [ ] **Facebook:** không cố tải trang, dùng đoạn trích bạn dán. **X:** dùng nội dung bạn dán, chỉ cân nhắc dịch vụ lấy tweet bên thứ ba sau khi kiểm tra điều khoản và độ ổn định.
+
+#### Pha 5C (chỉ làm khi số liệu ở 4.6 và 5A cho thấy tab Tin tức được đọc)
+- [ ] Tách tab **Hình ảnh & Video** riêng (YouTube lite-facade `youtube-nocookie.com`, chỉ tải iframe khi bấm Play).
+- [ ] Transcript video (đánh giá lại phương án ổn định trước khi chọn), tinh chỉnh `vn_gap_estimate`.
+- [ ] Chèn tối đa 1 đến 2 tin nổi bật vào "Sáng nay 5 phút", giữ nguyên điểm kết thúc "đủ rồi".
+- [ ] Cân nhắc trình duyệt ẩn dạng container riêng, chỉ khi có nguồn quan trọng không lấy được bằng cách nhẹ.
 
 ### Checklist sẵn sàng chạy thực tế (Linux server / Synology NAS)
 - [x] Đã deploy Stack `reporadar` trên Portainer Synology NAS (`http://<NAS_IP>:8095`, `Dockerfile.lite`, `Running / healthy`, `TZ=Asia/Ho_Chi_Minh`, `cron=30 5 * * *; 1 12 * * *; 1 15 * * *`).
@@ -398,4 +394,4 @@ RepoRadar/
 5. **Thứ tự `Báo sáng` & Điều hướng:** Mặc định mở `Báo sáng` (`Watchlist` → `Top 10 GoodAIList` → `Fit > 80`) → `Kho GoodAIList` → `Split-Pane` → `Hệ thống & Logs` → `Cài đặt`.
 6. **Dự phòng `GoodAIList`:** Chỉ kích hoạt GitHub Trending + Search API fallback khi nguồn GoodAIList lỗi.
 7. **Phiên bản Public Vercel:** Công khai (Public read-only, PWA installable), đồng bộ an toàn qua **Phương án B (Vercel Blob + `POST /api/publish` ký Bearer `PUBLISH_TOKEN`)**.
-8. **Mở rộng Chặng 5 (`Tin tức AI` & `Hình ảnh & Video`):** Tích hợp thành **tab thứ 2 & 3** trên cùng trang Vercel Public, nạp FB/X **bán tự động (Web UI + Telegram Bot whitelist)**, fetcher phân tầng **RSS/API → Readability/RSSHub** (chỉ dựng Camoufox/Chromium sidecar khi thực sự cần), quản lý nguồn động trong **`Cài đặt`**, **auto-publish** sau cổng lọc `Strata` (`safety_ok`, `is_ai_slop_media`, `importance_score >= 60`).
+8. **Chặng 4.6 → 5 (thứ tự đã chốt):** làm **4.6 (đo lường + Telegram broadcast)** trước, sau đó **5A-lite** (tab Tin tức dạng văn bản, video gộp vào đây), **5B** (nạp link tay qua web + Telegram, kết quả chờ duyệt), và chỉ làm **5C** (tab Hình ảnh & Video riêng, transcript) khi số liệu cho thấy có người đọc. Mỗi lượt tối đa **8 cụm tin + 4 video**, tin tức chỉ chạy **2 trong 3 lượt/ngày**; chỉ tự đẩy lên Vercel các cụm official/multi_source đạt cổng lọc, còn umor và tin nạp tay từ mạng xã hội chờ duyệt; không đưa trình duyệt ẩn vào container chính.
