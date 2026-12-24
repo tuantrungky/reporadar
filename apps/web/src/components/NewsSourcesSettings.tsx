@@ -30,10 +30,12 @@ interface NewsSourcesSettingsProps {
   newsCron: string;
   newsMaxClusters: number;
   videoMaxPerRun: number;
+  newsMaxItemAgeHours: number;
   onChangeNewsEnabled: (val: boolean) => void;
   onChangeNewsCron: (val: string) => void;
   onChangeNewsMaxClusters: (val: number) => void;
   onChangeVideoMaxPerRun: (val: number) => void;
+  onChangeNewsMaxItemAgeHours: (val: number) => void;
 }
 
 type SourceFilterKey = 'all' | 'intl' | 'vn' | 'youtube' | 'reddit';
@@ -60,10 +62,12 @@ export function NewsSourcesSettings({
   newsCron,
   newsMaxClusters,
   videoMaxPerRun,
+  newsMaxItemAgeHours,
   onChangeNewsEnabled,
   onChangeNewsCron,
   onChangeNewsMaxClusters,
   onChangeVideoMaxPerRun,
+  onChangeNewsMaxItemAgeHours,
 }: NewsSourcesSettingsProps) {
   const [sources, setSources] = useState<NewsSourceItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -260,7 +264,7 @@ export function NewsSourcesSettings({
           <span>Bật lịch quét Tin tức AI tự động (NEWS_ENABLED)</span>
         </label>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
             <label htmlFor="news-cron" className="text-[12px] font-medium text-[var(--text-secondary)]">
               NEWS_CRON (mặc định 2 lượt/ngày)
@@ -301,6 +305,21 @@ export function NewsSourcesSettings({
               max={12}
               value={videoMaxPerRun}
               onChange={(e) => onChangeVideoMaxPerRun(Number(e.target.value))}
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="news-max-age-hours" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Tin mới tối đa (giờ, 12–720)
+            </label>
+            <input
+              id="news-max-age-hours"
+              type="number"
+              min={12}
+              max={720}
+              value={newsMaxItemAgeHours}
+              onChange={(e) => onChangeNewsMaxItemAgeHours(Number(e.target.value))}
               className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>

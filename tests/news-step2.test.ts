@@ -559,6 +559,7 @@ describe('Chặng 5A-lite Bước 2: End-to-End News Sync Pipeline', () => {
       now,
       maxClusters: 8,
       maxVideos: 4,
+      sleepFn: async () => {},
       sourceFetcher: async (src: NewsSourceRecord) => {
         if (src.id === 'src-broken') throw new Error('Simulated 503 upstream');
         if (src.id === 'src-openai-news') return articleItems;

@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { clusterNewsItems, type ClusterableNewsItem, type NewsClusterDraft } from './clustering.js';
 import { fetchNewsSource, type DispatchFetchOptions } from './fetchers/index.js';
 import { decideClusterStatus } from './publish-gate.js';
+import { SafeFetchError } from './safe-fetch.js';
 import { evaluateAiSlopMedia } from './slop-filter.js';
 import {
   buildFallbackClusterSummary,
@@ -21,13 +22,47 @@ import type {
   NormalizedNewsItem,
 } from './types.js';
 
+export type NewsSyncPhase =
+  | 'idle'
+  | 'fetching'
+  | 'clustering'
+  | 'summarizing'
+  | 'publishing'
+  | 'done'
+  | 'error';
+
+export interface NewsSyncProgress {
+  running: boolean;
+  phase: NewsSyncPhase;
+  sourceIndex: number;
+  sourceTotal: number;
+  currentSourceName: string;
+  currentSourceKind: string;
+  clusterIndex: number;
+  clusterTotal: number;
+  currentClusterTitle: string;
+  sourcesOk: number;
+  sourcesFailed: number;
+  itemsKept: number;
+  itemsSkippedOld: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastError: string | null;
+  recentLogs: string[];
+}
+
 export interface NewsSyncPipelineOptions {
   now?: Date;
   maxClusters?: number;
   maxVideos?: number;
+  maxItemAgeHours?: number;
   similarityThreshold?: number;
   vnWindowHours?: number;
   ttlDays?: number;
+  rateLimitMs?: number;
+  retryDelayMs?: number;
+  sleepFn?: (ms: number) => Promise<void>;
+  onProgress?: (progress: NewsSyncProgress) => void;
   fetchOptions?: DispatchFetchOptions;
   summarizeOptions?: SummarizeNewsOptions;
   sourceFetcher?: (
@@ -44,6 +79,7 @@ export interface NewsSyncPipelineResult {
   sourcesScanned: number;
   sourcesFailed: number;
   itemsIngested: number;
+  itemsSkippedOld: number;
   clustersCreated: number;
   publishedCount: number;
   pendingCount: number;
@@ -76,8 +112,45 @@ interface DbNewsItemWithSource {
 
 const DEFAULT_MAX_CLUSTERS = 8;
 const DEFAULT_MAX_VIDEOS = 4;
+const DEFAULT_MAX_ITEM_AGE_HOURS = 72;
 const DEFAULT_VN_WINDOW_HOURS = 72;
 const DEFAULT_TTL_DAYS = 7;
+const DEFAULT_POLITE_DELAY_MS = 5_000;
+const MAX_RECENT_LOGS = 12;
+
+const defaultSleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+function isTransientFetchError(err: unknown): boolean {
+  if (err instanceof SafeFetchError) {
+    if (err.code === 'TIMEOUT') return true;
+    if (
+      err.code === 'HTTP_ERROR' &&
+      (err.status === 429 || err.status === 502 || err.status === 503 || err.status === 504)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b(?:429|502|503|504|timeout|aborted|ECONNRESET|ETIMEDOUT)\b/i.test(msg);
+}
+
+function isPoliteGroupKind(kind: NewsSourceKind): kind is 'youtube' | 'reddit' {
+  return kind === 'youtube' || kind === 'reddit';
+}
+
+function isItemTooOld(
+  item: NormalizedNewsItem,
+  cutoffMs: number,
+): boolean {
+  if (!item.published_at) return false;
+  const parsed = Date.parse(item.published_at);
+  if (!Number.isFinite(parsed)) return false;
+  return parsed < cutoffMs;
+}
 
 export async function runNewsSyncPipeline(
   db: Database.Database,
@@ -85,17 +158,53 @@ export async function runNewsSyncPipeline(
 ): Promise<NewsSyncPipelineResult> {
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
-  const maxClusters = options.maxClusters ?? options.summarizeOptions?.maxClusters ?? DEFAULT_MAX_CLUSTERS;
+  const maxClusters =
+    options.maxClusters ?? options.summarizeOptions?.maxClusters ?? DEFAULT_MAX_CLUSTERS;
   const maxVideos = options.maxVideos ?? options.summarizeOptions?.maxVideos ?? DEFAULT_MAX_VIDEOS;
+  const maxItemAgeHours = Math.max(1, options.maxItemAgeHours ?? DEFAULT_MAX_ITEM_AGE_HOURS);
   const vnWindowHours = options.vnWindowHours ?? DEFAULT_VN_WINDOW_HOURS;
   const ttlDays = options.ttlDays ?? DEFAULT_TTL_DAYS;
+  const rateLimitMs = options.rateLimitMs ?? DEFAULT_POLITE_DELAY_MS;
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_POLITE_DELAY_MS;
+  const sleepFn = options.sleepFn ?? defaultSleep;
   const sourceFetcher = options.sourceFetcher ?? fetchNewsSource;
   const clusterSummarizer = options.clusterSummarizer ?? summarizeNewsClusterWithStrata;
+
+  const progress: NewsSyncProgress = {
+    running: true,
+    phase: 'fetching',
+    sourceIndex: 0,
+    sourceTotal: 0,
+    currentSourceName: '',
+    currentSourceKind: '',
+    clusterIndex: 0,
+    clusterTotal: 0,
+    currentClusterTitle: '',
+    sourcesOk: 0,
+    sourcesFailed: 0,
+    itemsKept: 0,
+    itemsSkippedOld: 0,
+    startedAt: nowIso,
+    finishedAt: null,
+    lastError: null,
+    recentLogs: [],
+  };
+
+  const pushLog = (line: string) => {
+    progress.recentLogs = [...progress.recentLogs, line].slice(-MAX_RECENT_LOGS);
+  };
+  const emitProgress = () => {
+    options.onProgress?.({
+      ...progress,
+      recentLogs: [...progress.recentLogs],
+    });
+  };
 
   const notes: string[] = [];
   let sourcesScanned = 0;
   let sourcesFailed = 0;
   let itemsIngested = 0;
+  let itemsSkippedOld = 0;
 
   // 1. Mark expired clusters hidden
   const expiredRes = db
@@ -105,10 +214,13 @@ export async function runNewsSyncPipeline(
     .run(nowIso, nowIso);
   const expiredCount = expiredRes.changes;
 
-  // 2. Poll enabled news_sources with per-source error isolation
-  const sources = db
+  // 2. Poll enabled news_sources with polite per-kind delays, 1 transient retry & error isolation
+  const rawSources = db
     .prepare(`SELECT * FROM news_sources WHERE enabled = 1 ORDER BY weight DESC, id ASC`)
     .all() as NewsSourceRecord[];
+  const sources = rawSources.filter((s) => s.kind !== 'manual');
+  progress.sourceTotal = sources.length;
+  emitProgress();
 
   const findExistingItem = db.prepare(`SELECT id FROM news_items WHERE url = ?`);
   const insertOrUpdateItem = db.prepare(`
@@ -128,14 +240,64 @@ export async function runNewsSyncPipeline(
   );
   const markSourceErr = db.prepare(`UPDATE news_sources SET last_error = ? WHERE id = ?`);
 
-  for (const source of sources) {
-    if (source.kind === 'manual') continue;
+  const lastPolledAtByKind: Partial<Record<'youtube' | 'reddit', number>> = {};
+  const itemCutoffMs = now.getTime() - maxItemAgeHours * 3_600_000;
+
+  for (let i = 0; i < sources.length; i += 1) {
+    const source = sources[i]!;
     sourcesScanned += 1;
+    progress.phase = 'fetching';
+    progress.sourceIndex = i + 1;
+    progress.currentSourceName = source.name;
+    progress.currentSourceKind = source.kind;
+    emitProgress();
+
+    if (isPoliteGroupKind(source.kind) && rateLimitMs > 0) {
+      const prevAt = lastPolledAtByKind[source.kind];
+      if (prevAt !== undefined) {
+        const elapsed = Date.now() - prevAt;
+        const waitMs = rateLimitMs - elapsed;
+        if (waitMs > 0) {
+          pushLog(`Chờ ${Math.ceil(waitMs / 1000)}s trước khi đọc ${source.name}`);
+          emitProgress();
+          await sleepFn(waitMs);
+        }
+      }
+      lastPolledAtByKind[source.kind] = Date.now();
+    }
+
+    const fetchWithOneRetry = async (): Promise<NormalizedNewsItem[]> => {
+      try {
+        return await sourceFetcher(source, options.fetchOptions);
+      } catch (firstErr) {
+        if (!isTransientFetchError(firstErr)) {
+          throw firstErr;
+        }
+        pushLog(`${source.name}: gặp lỗi tạm thời, thử lại sau 5s`);
+        emitProgress();
+        if (retryDelayMs > 0) {
+          await sleepFn(retryDelayMs);
+        }
+        if (isPoliteGroupKind(source.kind)) {
+          lastPolledAtByKind[source.kind] = Date.now();
+        }
+        return await sourceFetcher(source, options.fetchOptions);
+      }
+    };
 
     try {
-      const fetched = await sourceFetcher(source, options.fetchOptions);
+      const fetched = await fetchWithOneRetry();
+      let keptForSource = 0;
+      let skippedForSource = 0;
+
       const tx = db.transaction(() => {
         for (const item of fetched) {
+          if (isItemTooOld(item, itemCutoffMs)) {
+            itemsSkippedOld += 1;
+            skippedForSource += 1;
+            continue;
+          }
+          keptForSource += 1;
           const existing = findExistingItem.get(item.url) as { id: string } | undefined;
           const itemId = existing?.id ?? `ni-${crypto.randomUUID().slice(0, 12)}`;
           insertOrUpdateItem.run(
@@ -161,15 +323,29 @@ export async function runNewsSyncPipeline(
         markSourceOk.run(nowIso, source.id);
       });
       tx();
+
+      progress.sourcesOk += 1;
+      progress.itemsKept += keptForSource;
+      progress.itemsSkippedOld = itemsSkippedOld;
+      pushLog(`${source.name}: giữ ${keptForSource} tin (bỏ ${skippedForSource} cũ)`);
+      emitProgress();
     } catch (err) {
       sourcesFailed += 1;
+      progress.sourcesFailed = sourcesFailed;
       const errMsg = (err instanceof Error ? err.message : String(err)).slice(0, 400);
+      progress.lastError = `${source.name}: ${errMsg}`;
       markSourceErr.run(errMsg, source.id);
       notes.push(`${source.id}: ${errMsg}`);
+      pushLog(`Lỗi ${source.name}: ${errMsg.slice(0, 80)}`);
+      emitProgress();
     }
   }
 
-  // 3. Load unclustered intl items + recent VN items (within vnWindowHours) from DB
+  // 3. Load unclustered fresh intl items + recent VN items (within vnWindowHours) from DB
+  progress.phase = 'clustering';
+  emitProgress();
+
+  const intlCutoffIso = new Date(itemCutoffMs).toISOString();
   const vnCutoffIso = new Date(now.getTime() - vnWindowHours * 3_600_000).toISOString();
   const dbRows = db
     .prepare(`
@@ -179,10 +355,17 @@ export async function runNewsSyncPipeline(
         s.weight AS source_weight
       FROM news_items i
       LEFT JOIN news_sources s ON s.id = i.source_id
-      WHERE (i.region != 'vn' AND i.cluster_id IS NULL)
-         OR (i.region = 'vn' AND (i.published_at IS NULL OR i.published_at >= ? OR i.fetched_at >= ?))
+      WHERE (
+        i.region != 'vn'
+        AND i.cluster_id IS NULL
+        AND (i.published_at IS NULL OR i.published_at >= ?)
+      )
+      OR (
+        i.region = 'vn'
+        AND (i.published_at IS NULL OR i.published_at >= ? OR i.fetched_at >= ?)
+      )
     `)
-    .all(vnCutoffIso, vnCutoffIso) as DbNewsItemWithSource[];
+    .all(intlCutoffIso, vnCutoffIso, vnCutoffIso) as DbNewsItemWithSource[];
 
   let slopFilteredCount = 0;
   const clusterable: ClusterableNewsItem[] = dbRows.map((row) => {
@@ -213,7 +396,7 @@ export async function runNewsSyncPipeline(
     };
   });
 
-  // 4. Cluster & select capped candidates (maxClusters articles + maxVideos non-slop videos)
+  // 4. Cluster & select capped candidates
   const drafts = clusterNewsItems(clusterable, {
     similarityThreshold: options.similarityThreshold,
     vnWindowHours,
@@ -227,8 +410,6 @@ export async function runNewsSyncPipeline(
 
   const freshDrafts = drafts.filter((d) => !existingClusterIds.has(d.id));
   const selected = selectClustersForRun(freshDrafts, { maxClusters, maxVideos });
-
-  // Also persist AI-slop video clusters directly as hidden without consuming Strata quota
   const slopVideos = freshDrafts.filter(
     (d) => d.primary_media_type === 'video' && d.is_ai_slop_media,
   );
@@ -241,14 +422,15 @@ export async function runNewsSyncPipeline(
 
   const upsertCluster = db.prepare(`
     INSERT INTO news_clusters (
-      id, headline_vi, summary_vi, takeaway_vi, category, trust_level,
+      id, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
       importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
       primary_media_type, hero_image_url, video_embed_url, source_links_json,
       status, expires_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       headline_vi = excluded.headline_vi,
       summary_vi = excluded.summary_vi,
+      detail_vi = excluded.detail_vi,
       takeaway_vi = excluded.takeaway_vi,
       category = excluded.category,
       trust_level = excluded.trust_level,
@@ -283,6 +465,7 @@ export async function runNewsSyncPipeline(
         draft.id,
         summary.headline_vi,
         summary.summary_vi,
+        summary.detail_vi || summary.summary_vi,
         summary.takeaway_vi,
         summary.category,
         trustLevel,
@@ -312,7 +495,16 @@ export async function runNewsSyncPipeline(
     else hiddenCount += 1;
   };
 
-  for (const draft of selected) {
+  progress.phase = 'summarizing';
+  progress.clusterTotal = selected.length;
+  emitProgress();
+
+  for (let i = 0; i < selected.length; i += 1) {
+    const draft = selected[i]!;
+    progress.clusterIndex = i + 1;
+    progress.currentClusterTitle = draft.primary_title;
+    emitProgress();
+
     let summary: NewsClusterSummary;
     if (draft.is_ai_slop_media) {
       summary = buildFallbackClusterSummary(draft);
@@ -337,10 +529,17 @@ export async function runNewsSyncPipeline(
     persistCluster(draft, summary, draft.trust_level);
   }
 
+  progress.running = false;
+  progress.phase = 'done';
+  progress.finishedAt = new Date().toISOString();
+  pushLog(`Hoàn tất: ${clustersCreated} cụm (${publishedCount} đã đăng, ${pendingCount} chờ duyệt)`);
+  emitProgress();
+
   return {
     sourcesScanned,
     sourcesFailed,
     itemsIngested,
+    itemsSkippedOld,
     clustersCreated,
     publishedCount,
     pendingCount,

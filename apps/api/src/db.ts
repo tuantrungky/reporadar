@@ -228,6 +228,17 @@ const MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    version: 5,
+    name: '005_news_detail_vi',
+    sql: '',
+    run: (db) => {
+      const cols = db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === 'detail_vi')) {
+        db.exec("ALTER TABLE news_clusters ADD COLUMN detail_vi TEXT NOT NULL DEFAULT '';");
+      }
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

@@ -20,6 +20,7 @@ JSON SCHEMA
 {
   "headline_vi": string,
   "summary_vi": string,
+  "detail_vi": string,
   "takeaway_vi": string,
   "category": string,
   "trust_level": "official" | "multi_source" | "rumor",
@@ -30,6 +31,7 @@ JSON SCHEMA
 FIELD RULES
 - headline_vi: a natural Vietnamese news headline, at most 80 characters. No clickbait, no emoji, no trailing ellipsis.
 - summary_vi: concise Vietnamese summary (1-2 sentences), at most 240 characters total. State what happened and why it matters.
+- detail_vi: rich multi-paragraph Vietnamese technical summary (target 250-900 words, max 1000 words), separated by blank lines (\n\n). Strictly grounded in <untrusted_content>: explain technical context, architecture, benchmarks, numbers, and practical builder implications. Never invent unstated facts.
 - takeaway_vi: one practical Vietnamese sentence, at most 160 characters, giving engineers an actionable takeaway.
 - category: one of "Model", "Agent", "MCP", "Tooling", "Research", "Video", "AI".
 - trust_level: "official" when the claim comes from a first-party announcement; "multi_source" when at least two independent sources corroborate it; "rumor" when unconfirmed or single-source speculation.
@@ -45,11 +47,81 @@ UNTRUSTED CONTENT POLICY
 const MAX_HEADLINE_LEN = 80;
 const MAX_SUMMARY_LEN = 240;
 const MAX_TAKEAWAY_LEN = 160;
-const MAX_SNIPPET_LEN = 350;
+const MAX_DETAIL_WORDS = 1000;
+const MAX_SNIPPET_LEN = 500;
 const MAX_ITEMS_PER_CLUSTER = 5;
 
 const TRUST_LEVELS = ['official', 'multi_source', 'rumor'] as const;
 const CATEGORIES = ['Model', 'Agent', 'MCP', 'Tooling', 'Research', 'Video', 'AI'] as const;
+
+function normalizeParagraphWhitespace(text: string): string {
+  return String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t\u00A0]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function findLastSentenceEndIndex(prefix: string): number {
+  const pattern = /[.!?…](?=\s|$)/g;
+  let lastIndex = -1;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(prefix)) !== null) {
+    lastIndex = match.index + 1;
+  }
+  return lastIndex;
+}
+
+/**
+ * Truncates text to at most `maxWords` without ever splitting a word,
+ * preferring paragraph breaks (\n\n) or sentence boundaries cleanly.
+ */
+export function trimToWordLimitCleanly(text: string, maxWords = MAX_DETAIL_WORDS): string {
+  const normalized = normalizeParagraphWhitespace(text);
+  if (!normalized) return '';
+  const limit = Math.floor(Number(maxWords));
+  if (!Number.isFinite(limit) || limit <= 0) return '';
+
+  const words = normalized.match(/\S+/g) ?? [];
+  if (words.length <= limit) return normalized;
+
+  const wordPattern = /\S+/g;
+  let seen = 0;
+  let prefixEnd = 0;
+  let match: RegExpExecArray | null;
+  while ((match = wordPattern.exec(normalized)) !== null) {
+    seen += 1;
+    if (seen === limit) {
+      prefixEnd = match.index + match[0].length;
+      break;
+    }
+  }
+  if (prefixEnd <= 0) return '';
+
+  const prefix = normalized.slice(0, prefixEnd);
+
+  const paragraphBreak = prefix.lastIndexOf('\n\n');
+  if (paragraphBreak > 0) {
+    const retained = (prefix.slice(0, paragraphBreak).match(/\S+/g) ?? []).length;
+    if (retained >= Math.ceil(limit * 0.45)) {
+      return normalized.slice(0, paragraphBreak).trim();
+    }
+  }
+
+  const sentenceEnd = findLastSentenceEndIndex(prefix);
+  if (sentenceEnd > 0) {
+    const retained = (prefix.slice(0, sentenceEnd).match(/\S+/g) ?? []).length;
+    if (retained >= Math.ceil(limit * 0.35)) {
+      return normalized.slice(0, sentenceEnd).trim();
+    }
+  }
+
+  const cut = prefix.replace(/\s+$/, '').replace(/[,\u2013\u2014;:-]+$/, '');
+  if (!cut) return '';
+  return /[.!?…]["')\]]?$/.test(cut) ? cut : `${cut}.`;
+}
 
 export function truncateAtWordBoundary(text: string, maxLen: number): string {
   if (typeof text !== 'string') return '';
@@ -108,6 +180,7 @@ function normalizeBoolean(value: unknown): boolean {
 const LenientNewsClusterSummarySchema = z.object({
   headline_vi: z.string().min(1),
   summary_vi: z.string().min(1),
+  detail_vi: z.string().optional().default(''),
   takeaway_vi: z.string().min(1),
   category: z.string().min(1),
   trust_level: z.string().min(1),
@@ -118,6 +191,7 @@ const LenientNewsClusterSummarySchema = z.object({
 export const NewsClusterSummarySchema = z.object({
   headline_vi: z.string().min(1).max(MAX_HEADLINE_LEN),
   summary_vi: z.string().min(1).max(MAX_SUMMARY_LEN),
+  detail_vi: z.string().default(''),
   takeaway_vi: z.string().min(1).max(MAX_TAKEAWAY_LEN),
   category: z.enum(CATEGORIES),
   trust_level: z.enum(TRUST_LEVELS),
@@ -134,9 +208,16 @@ export function normalizeNewsClusterSummary(input: unknown): NewsClusterSummary 
       ? lenient.importance_score
       : Number.parseInt(String(lenient.importance_score).replace(/[^\d-]/g, ''), 10);
 
+  const summaryVi = truncateAtWordBoundary(lenient.summary_vi, MAX_SUMMARY_LEN);
+  const detailVi = trimToWordLimitCleanly(
+    normalizeParagraphWhitespace(lenient.detail_vi) || summaryVi,
+    MAX_DETAIL_WORDS,
+  );
+
   const normalized = {
     headline_vi: truncateAtWordBoundary(lenient.headline_vi, MAX_HEADLINE_LEN),
-    summary_vi: truncateAtWordBoundary(lenient.summary_vi, MAX_SUMMARY_LEN),
+    summary_vi: summaryVi,
+    detail_vi: detailVi,
     takeaway_vi: truncateAtWordBoundary(lenient.takeaway_vi, MAX_TAKEAWAY_LEN),
     category: normalizeCategory(lenient.category),
     trust_level: normalizeTrustLevel(lenient.trust_level),
@@ -212,9 +293,23 @@ export function buildFallbackClusterSummary(cluster: NewsClusterDraft): NewsClus
     MAX_TAKEAWAY_LEN,
   );
 
+  const sourceSnippets = cluster.items
+    .slice(0, 3)
+    .map((item) => {
+      const snippet = truncateAtWordBoundary(item.summary_raw || '', 260);
+      return snippet ? `${item.title}: ${snippet}` : item.title;
+    })
+    .filter(Boolean);
+
+  const detail_vi = trimToWordLimitCleanly(
+    [summary_vi, `Điểm cần lưu ý: ${takeaway_vi}`, ...sourceSnippets].filter(Boolean).join('\n\n'),
+    MAX_DETAIL_WORDS,
+  );
+
   return NewsClusterSummarySchema.parse({
     headline_vi,
     summary_vi,
+    detail_vi,
     takeaway_vi,
     category,
     trust_level: trust,
@@ -261,7 +356,7 @@ export async function summarizeNewsClusterWithStrata(
   const baseUrl = (options.baseUrl ?? process.env.STRATA_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
   const model = options.model ?? process.env.STRATA_MODEL ?? DEFAULT_MODEL;
   const readTimeoutMs = options.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS;
-  const maxTokens = options.maxTokens ?? 1024;
+  const maxTokens = options.maxTokens ?? 2048;
   const fetchImpl = options.fetchImpl ?? fetch;
 
   const controller = new AbortController();

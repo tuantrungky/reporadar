@@ -25,7 +25,7 @@ import type {
   NewsTrustLevel,
 } from '../../../worker/news/types.js';
 import type { AppConfig } from './config.js';
-import { executeNewsSyncRun } from './scheduler.js';
+import { executeNewsSyncRun, getNewsSyncStatus } from './scheduler.js';
 import { formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
 
 export interface NewsRouterDeps {
@@ -71,6 +71,11 @@ const manualIngestSchema = z.object({
   titleHint: z.string().max(300).optional(),
 });
 
+const bulkClusterStatusSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(200),
+  status: clusterStatusSchema,
+});
+
 function toBoolean(value: unknown): boolean {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return value !== 0;
@@ -104,6 +109,7 @@ function mapClusterRow(row: Row | undefined) {
     id: String(row.id),
     headline_vi: String(row.headline_vi ?? ''),
     summary_vi: String(row.summary_vi ?? ''),
+    detail_vi: String(row.detail_vi ?? ''),
     takeaway_vi: String(row.takeaway_vi ?? ''),
     category: String(row.category ?? 'AI'),
     trust_level: (row.trust_level ?? 'multi_source') as NewsTrustLevel,
@@ -156,6 +162,51 @@ export function createNewsRouter(
   deps: NewsRouterDeps = {},
 ): Hono {
   const router = new Hono();
+
+  router.get('/status', (c) => {
+    return c.json(getNewsSyncStatus());
+  });
+
+  router.post('/clusters/bulk-status', async (c) => {
+    let payload: unknown;
+    try {
+      payload = await c.req.json();
+    } catch {
+      return c.json({ ok: false, error: 'Invalid JSON body', code: 'INVALID_BODY' }, 400);
+    }
+
+    const parsed = bulkClusterStatusSchema.safeParse(payload);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error:
+            parsed.error.issues.map((issue) => issue.message).join(', ') ||
+            'Invalid bulk status payload',
+          code: 'INVALID_BODY',
+        },
+        400,
+      );
+    }
+
+    try {
+      const uniqueIds = Array.from(new Set(parsed.data.ids));
+      const placeholders = uniqueIds.map(() => '?').join(', ');
+      const now = new Date().toISOString();
+      const updated = db.transaction(() => {
+        const res = db
+          .prepare(
+            `UPDATE news_clusters SET status = ?, updated_at = ? WHERE id IN (${placeholders})`,
+          )
+          .run(parsed.data.status, now, ...uniqueIds);
+        return res.changes;
+      })();
+
+      return c.json({ ok: true, updated });
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err) }, 500);
+    }
+  });
 
   router.get('/clusters', (c) => {
     try {

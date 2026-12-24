@@ -311,6 +311,7 @@ export interface PublicSettingsResponse {
     NEWS_CRON: string;
     NEWS_MAX_CLUSTERS_PER_RUN: number;
     VIDEO_MAX_PER_RUN: number;
+    NEWS_MAX_ITEM_AGE_HOURS: number;
     AUTH_MODE: 'none' | 'passcode' | 'basic';
     AUTH_USER: string;
   };
@@ -475,6 +476,7 @@ export interface NewsSyncSummary {
   sourcesScanned: number;
   sourcesFailed: number;
   itemsIngested: number;
+  itemsSkippedOld?: number;
   clustersCreated: number;
   publishedCount: number;
   pendingCount: number;
@@ -482,6 +484,26 @@ export interface NewsSyncSummary {
   slopFilteredCount: number;
   expiredCount: number;
   notes: string[];
+}
+
+export interface NewsSyncStatus {
+  running: boolean;
+  phase: 'idle' | 'fetching' | 'clustering' | 'summarizing' | 'publishing' | 'done' | 'error';
+  sourceIndex: number;
+  sourceTotal: number;
+  currentSourceName: string;
+  currentSourceKind: string;
+  clusterIndex: number;
+  clusterTotal: number;
+  currentClusterTitle: string;
+  sourcesOk: number;
+  sourcesFailed: number;
+  itemsKept: number;
+  itemsSkippedOld: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastError: string | null;
+  recentLogs: string[];
 }
 
 export type NewsClusterStatus = 'published' | 'pending' | 'hidden';
@@ -499,6 +521,7 @@ export interface NewsClusterItem {
   id: string;
   headline_vi: string;
   summary_vi: string;
+  detail_vi?: string;
   takeaway_vi: string;
   category: string;
   trust_level: NewsTrustLevel;

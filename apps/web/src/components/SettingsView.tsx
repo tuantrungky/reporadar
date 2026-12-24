@@ -186,6 +186,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [newsCron, setNewsCron] = useState('30 5 * * *; 1 15 * * *');
   const [newsMaxClusters, setNewsMaxClusters] = useState(8);
   const [videoMaxPerRun, setVideoMaxPerRun] = useState(4);
+  const [newsMaxItemAgeHours, setNewsMaxItemAgeHours] = useState(72);
 
   // Secret write-only drafts
   const [githubTokenDraft, setGithubTokenDraft] = useState('');
@@ -230,6 +231,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setNewsCron(res.values.NEWS_CRON ?? '30 5 * * *; 1 15 * * *');
     setNewsMaxClusters(res.values.NEWS_MAX_CLUSTERS_PER_RUN ?? 8);
     setVideoMaxPerRun(res.values.VIDEO_MAX_PER_RUN ?? 4);
+    setNewsMaxItemAgeHours(res.values.NEWS_MAX_ITEM_AGE_HOURS ?? 72);
 
     setGithubTokenDraft('');
     setClearGithubToken(false);
@@ -331,6 +333,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         NEWS_CRON: newsCron.trim(),
         NEWS_MAX_CLUSTERS_PER_RUN: Number(newsMaxClusters),
         VIDEO_MAX_PER_RUN: Number(videoMaxPerRun),
+        NEWS_MAX_ITEM_AGE_HOURS: Number(newsMaxItemAgeHours),
       };
 
       if (clearGithubToken) payload.GITHUB_TOKEN = { clear: true };
@@ -1149,6 +1152,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         newsCron={newsCron}
         newsMaxClusters={newsMaxClusters}
         videoMaxPerRun={videoMaxPerRun}
+        newsMaxItemAgeHours={newsMaxItemAgeHours}
         onChangeNewsEnabled={(v) => {
           setNewsEnabled(v);
           markDirty();
@@ -1165,7 +1169,45 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           setVideoMaxPerRun(v);
           markDirty();
         }}
+        onChangeNewsMaxItemAgeHours={(v) => {
+          setNewsMaxItemAgeHours(v);
+          markDirty();
+        }}
       />
+
+      {/* Sticky Bottom Save / Cancel Bar */}
+      <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border-t border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-3 shadow-lg">
+        <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+          {dirty ? 'Có thay đổi chưa lưu' : 'Mọi cài đặt đã lưu'}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!dirty || saving}
+            onClick={() => {
+              if (settings) {
+                hydrateFromResponse(settings);
+                setFeedback(null);
+              }
+            }}
+            className="radar-transition-surface inline-flex h-8 items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+          >
+            {saving ? (
+              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+            ) : (
+              <Save size={14} strokeWidth={1.5} />
+            )}
+            <span>{saving ? 'Đang lưu…' : 'Lưu cài đặt'}</span>
+          </button>
+        </div>
+      </div>
     </form>
   );
 }

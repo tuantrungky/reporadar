@@ -25,12 +25,23 @@ const FEED_KINDS: ReadonlySet<NewsSourceRecord['kind']> = new Set([
   'youtube',
 ]);
 
+export const DEFAULT_NEWS_USER_AGENT = 'GoodAIListRadar/1.0 (+rss-aggregator)';
+
 export async function fetchNewsSource(
   source: NewsSourceRecord,
   options: DispatchFetchOptions = {},
 ): Promise<NormalizedNewsItem[]> {
+  const mergedHeaders: Record<string, string> = {
+    'User-Agent': DEFAULT_NEWS_USER_AGENT,
+    Accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, text/xml;q=0.9, */*;q=0.8',
+    ...(options.headers ?? {}),
+  };
+  const fetchOptions: DispatchFetchOptions = {
+    ...options,
+    headers: mergedHeaders,
+  };
   const fetchText = async (url: string): Promise<string> => {
-    const response = await safeFetchText(url, options);
+    const response = await safeFetchText(url, fetchOptions);
     return response.text;
   };
 

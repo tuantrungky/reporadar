@@ -90,7 +90,7 @@ describe('SQLite Migrations & Seed Integration', () => {
       version: number;
       name: string;
     }>;
-    expect(migrations.map((m) => m.version)).toEqual([1, 2, 3, 4]);
+    expect(migrations.map((m) => m.version)).toEqual([1, 2, 3, 4, 5]);
 
     const repoCount = (db.prepare('SELECT COUNT(*) AS cnt FROM repos').get() as { cnt: number }).cnt;
     expect(repoCount).toBe(5);

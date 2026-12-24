@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ExternalLink,
@@ -16,10 +16,12 @@ import type {
   PublicNewsCluster,
   PublicNewsSnapshot,
 } from '../types';
+import { NewsDetailDrawer } from './NewsDetailDrawer';
 
 interface NewsTabProps {
   selectedDate: string;
   initialFocusId: string | null;
+  onSelectFocusId?: (id: string) => void;
   onClearFocusId: () => void;
 }
 
@@ -135,7 +137,10 @@ function YoutubeLitePlayer({
 
   if (playing) {
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative aspect-video w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+      >
         <iframe
           src={`${embedUrl}?autoplay=1`}
           title={title}
@@ -151,7 +156,10 @@ function YoutubeLitePlayer({
   return (
     <button
       type="button"
-      onClick={() => setPlaying(true)}
+      onClick={(e) => {
+        e.stopPropagation();
+        setPlaying(true);
+      }}
       aria-label={`Phát video: ${title}`}
       className="group relative block aspect-video w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-left"
     >
@@ -177,13 +185,21 @@ function YoutubeLitePlayer({
   );
 }
 
-export function NewsTab({ selectedDate, initialFocusId, onClearFocusId }: NewsTabProps) {
+export function NewsTab({
+  selectedDate,
+  initialFocusId,
+  onSelectFocusId,
+  onClearFocusId,
+}: NewsTabProps) {
   const [snapshot, setSnapshot] = useState<PublicNewsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [drawerCluster, setDrawerCluster] = useState<PublicNewsCluster | null>(null);
+  const [openedViaDeepLink, setOpenedViaDeepLink] = useState(false);
+  const deepLinkOpenedRef = useRef(false);
 
   const loadNews = useCallback(async (dateParam: string) => {
     setLoading(true);
@@ -210,6 +226,29 @@ export function NewsTab({ selectedDate, initialFocusId, onClearFocusId }: NewsTa
   useEffect(() => {
     void loadNews(selectedDate);
   }, [loadNews, selectedDate]);
+
+  useEffect(() => {
+    if (!snapshot || !initialFocusId || deepLinkOpenedRef.current) return;
+    const match = snapshot.clusters.find((c) => c.id === initialFocusId);
+    if (match) {
+      deepLinkOpenedRef.current = true;
+      setOpenedViaDeepLink(true);
+      setDrawerCluster(match);
+    }
+  }, [initialFocusId, snapshot]);
+
+  const handleOpenCluster = (cluster: PublicNewsCluster) => {
+    setOpenedViaDeepLink(false);
+    setDrawerCluster(cluster);
+    onSelectFocusId?.(cluster.id);
+    trackSafe('read_news', { id: cluster.id });
+  };
+
+  const handleCloseDrawer = () => {
+    setDrawerCluster(null);
+    setOpenedViaDeepLink(false);
+    onClearFocusId();
+  };
 
   const filteredClusters = useMemo(() => {
     if (!snapshot) return [];
@@ -368,7 +407,11 @@ export function NewsTab({ selectedDate, initialFocusId, onClearFocusId }: NewsTa
             const isFirst = idx === 0;
 
             return (
-              <article key={cluster.id} className="space-y-2.5 py-4 first:pt-1">
+              <article
+                key={cluster.id}
+                onClick={() => handleOpenCluster(cluster)}
+                className="radar-transition-surface group cursor-pointer space-y-2.5 py-4 first:pt-1 hover:bg-[var(--bg-surface)]/50"
+              >
                 <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
                   <span
                     className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
@@ -388,7 +431,7 @@ export function NewsTab({ selectedDate, initialFocusId, onClearFocusId }: NewsTa
                   </span>
                 </div>
 
-                <h2 className="text-[17px] sm:text-[18px] font-semibold leading-snug text-[var(--text-primary)]">
+                <h2 className="text-[17px] sm:text-[18px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
                   {cluster.headline_vi}
                 </h2>
 
@@ -435,6 +478,7 @@ export function NewsTab({ selectedDate, initialFocusId, onClearFocusId }: NewsTa
                         href={link.url}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
                         className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
                       >
                         <span className="max-w-[180px] truncate">{link.title}</span>
@@ -443,7 +487,7 @@ export function NewsTab({ selectedDate, initialFocusId, onClearFocusId }: NewsTa
                     ))}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     <ShareNewsButton
                       id={cluster.id}
                       editionDate={snapshot.edition_date}
@@ -465,6 +509,14 @@ export function NewsTab({ selectedDate, initialFocusId, onClearFocusId }: NewsTa
           })}
         </div>
       )}
+
+      <NewsDetailDrawer
+        cluster={drawerCluster}
+        editionDate={snapshot?.edition_date}
+        isArchiveEdition={selectedDate !== 'latest'}
+        isDeepLink={openedViaDeepLink}
+        onClose={handleCloseDrawer}
+      />
     </div>
   );
 }

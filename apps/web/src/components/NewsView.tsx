@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
   ExternalLink,
   EyeOff,
   Link2,
@@ -13,7 +16,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  bulkUpdateNewsClusterStatus,
   fetchNewsClusters,
+  fetchNewsStatus,
   ingestNewsLink,
   publishNewsToVercel,
   triggerNewsSync,
@@ -22,8 +27,10 @@ import {
 import type {
   NewsClusterItem,
   NewsClusterStatus,
+  NewsSyncStatus,
   NewsTrustLevel,
 } from '../types';
+import { NewsDetailDrawer } from './NewsDetailDrawer';
 
 type StatusTabKey = 'published' | 'pending' | 'hidden' | 'all';
 type MediaFilterKey = 'all' | 'article' | 'video';
@@ -69,6 +76,25 @@ function isSafeYoutubeNocookieEmbed(url: string | null): url is string {
   return typeof url === 'string' && /^https:\/\/www\.youtube-nocookie\.com\/embed\/[A-Za-z0-9_-]{6,20}/.test(url);
 }
 
+function phaseLabelVi(phase: NewsSyncStatus['phase']): string {
+  switch (phase) {
+    case 'fetching':
+      return 'Đang tải nguồn tin';
+    case 'clustering':
+      return 'Đang gom cụm & lọc trùng';
+    case 'summarizing':
+      return 'Đang tóm tắt AI';
+    case 'publishing':
+      return 'Đang xuất bản Vercel';
+    case 'done':
+      return 'Hoàn tất quét tin';
+    case 'error':
+      return 'Quét tin gặp lỗi';
+    default:
+      return 'Đang chờ';
+  }
+}
+
 function YoutubeLiteFacade({
   embedUrl,
   thumbUrl,
@@ -84,7 +110,10 @@ function YoutubeLiteFacade({
 
   if (playing) {
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative aspect-video w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+      >
         <iframe
           src={`${embedUrl}?autoplay=1`}
           title={title}
@@ -100,7 +129,10 @@ function YoutubeLiteFacade({
   return (
     <button
       type="button"
-      onClick={() => setPlaying(true)}
+      onClick={(e) => {
+        e.stopPropagation();
+        setPlaying(true);
+      }}
       aria-label={`Phát video: ${title}`}
       className="group relative block aspect-video w-full overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-left"
     >
@@ -143,7 +175,17 @@ export function NewsView() {
   const [syncing, setSyncing] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  // Live sync status + logs
+  const [syncStatus, setSyncStatus] = useState<NewsSyncStatus | null>(null);
+  const [logsExpanded, setLogsExpanded] = useState(false);
+  const wasRunningRef = useRef(false);
+
+  // Bulk selection + Detail drawer
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [drawerClusterId, setDrawerClusterId] = useState<string | null>(null);
 
   // Quick manual link ingest panel
   const [showIngest, setShowIngest] = useState(false);
@@ -163,6 +205,15 @@ export function NewsView() {
       });
       setItems(res.items);
       setCounts(res.counts);
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        const visible = new Set(res.items.map((item) => item.id));
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (visible.has(id)) next.add(id);
+        }
+        return next;
+      });
     } catch (err) {
       setFeedback({
         kind: 'error',
@@ -177,22 +228,60 @@ export function NewsView() {
     void loadClusters();
   }, [loadClusters]);
 
+  const pollStatusOnce = useCallback(async () => {
+    try {
+      const status = await fetchNewsStatus();
+      setSyncStatus(status);
+      if (wasRunningRef.current && !status.running) {
+        void loadClusters();
+      }
+      wasRunningRef.current = status.running;
+      return status;
+    } catch {
+      return null;
+    }
+  }, [loadClusters]);
+
+  // Initial status fetch on mount
+  useEffect(() => {
+    void pollStatusOnce();
+  }, [pollStatusOnce]);
+
+  // Poll every 2000ms while running
+  const isStatusRunning = Boolean(syncStatus?.running) || syncing;
+  useEffect(() => {
+    if (!isStatusRunning) return;
+    const timer = window.setInterval(() => {
+      void pollStatusOnce();
+    }, 2000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isStatusRunning, pollStatusOnce]);
+
   const handleSync = async () => {
     setSyncing(true);
     setFeedback(null);
+    wasRunningRef.current = true;
+    const statusKickoff = window.setTimeout(() => {
+      void pollStatusOnce();
+    }, 250);
     try {
       const res = await triggerNewsSync();
       setFeedback({
         kind: 'ok',
-        text: `Đã quét ${res.sourcesScanned} nguồn (${res.sourcesFailed} lỗi), nạp ${res.itemsIngested} tin, tạo ${res.clustersCreated} cụm (${res.publishedCount} đã đăng, ${res.pendingCount} chờ duyệt).`,
+        text: `Đã quét ${res.sourcesScanned} nguồn (${res.sourcesFailed} lỗi), nạp ${res.itemsIngested} tin (bỏ ${res.itemsSkippedOld ?? 0} cũ), tạo ${res.clustersCreated} cụm (${res.publishedCount} đã đăng, ${res.pendingCount} chờ duyệt).`,
       });
+      await pollStatusOnce();
       await loadClusters();
     } catch (err) {
       setFeedback({
         kind: 'error',
         text: err instanceof Error ? err.message : 'Quét tin tức thất bại.',
       });
+      await pollStatusOnce();
     } finally {
+      window.clearTimeout(statusKickoff);
       setSyncing(false);
     }
   };
@@ -235,6 +324,56 @@ export function NewsView() {
       setBusyId(null);
     }
   };
+
+  const handleBulkModerate = async (nextStatus: NewsClusterStatus) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setFeedback(null);
+    try {
+      const res = await bulkUpdateNewsClusterStatus(ids, nextStatus);
+      setSelectedIds(new Set());
+      setFeedback({
+        kind: 'ok',
+        text: `Đã cập nhật ${res.updated} cụm tin sang trạng thái "${nextStatus}".`,
+      });
+      await loadClusters();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không thể cập nhật hàng loạt.',
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allSelected = useMemo(
+    () => items.length > 0 && items.every((item) => selectedIds.has(item.id)),
+    [items, selectedIds],
+  );
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(items.map((item) => item.id)));
+    }
+  };
+
+  const drawerCluster = useMemo(() => {
+    if (!drawerClusterId) return null;
+    return items.find((item) => item.id === drawerClusterId) ?? null;
+  }, [drawerClusterId, items]);
 
   const handleIngestSubmit = async () => {
     const cleanUrl = ingestUrl.trim();
@@ -349,6 +488,84 @@ export function NewsView() {
         >
           {feedback.text}
         </div>
+      )}
+
+      {/* Live Sync Progress Bar */}
+      {syncStatus && (syncStatus.running || syncStatus.phase !== 'idle') && (
+        <section
+          aria-label="Tiến độ quét tin tức"
+          className="space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-[12px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              {syncStatus.running && (
+                <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+              )}
+              <span className="font-medium text-[var(--text-primary)]">
+                {phaseLabelVi(syncStatus.phase)}
+              </span>
+              {syncStatus.running && syncStatus.phase === 'fetching' && syncStatus.sourceTotal > 0 && (
+                <span className="num-tabular truncate text-[var(--text-secondary)]">
+                  {syncStatus.sourceIndex}/{syncStatus.sourceTotal}: {syncStatus.currentSourceName}
+                </span>
+              )}
+              {syncStatus.running && syncStatus.phase === 'summarizing' && syncStatus.clusterTotal > 0 && (
+                <span className="num-tabular truncate text-[var(--text-secondary)]">
+                  {syncStatus.clusterIndex}/{syncStatus.clusterTotal}: {syncStatus.currentClusterTitle}
+                </span>
+              )}
+            </div>
+
+            <div className="num-tabular flex flex-wrap items-center gap-3 text-[var(--text-muted)]">
+              <span>Giữ {syncStatus.itemsKept} tin</span>
+              <span>Bỏ cũ {syncStatus.itemsSkippedOld}</span>
+              <span>Nguồn OK {syncStatus.sourcesOk}</span>
+              {syncStatus.sourcesFailed > 0 && (
+                <span className="text-[var(--sem-danger)]">Lỗi {syncStatus.sourcesFailed}</span>
+              )}
+              {syncStatus.recentLogs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLogsExpanded((prev) => !prev)}
+                  className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                >
+                  {logsExpanded ? <ChevronDown size={13} strokeWidth={1.5} /> : <ChevronRight size={13} strokeWidth={1.5} />}
+                  <span>Nhật ký ({syncStatus.recentLogs.length})</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {syncStatus.running && (() => {
+            const total =
+              syncStatus.phase === 'summarizing' ? syncStatus.clusterTotal : syncStatus.sourceTotal;
+            const current =
+              syncStatus.phase === 'summarizing' ? syncStatus.clusterIndex : syncStatus.sourceIndex;
+            const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+            return (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
+                <div
+                  className="h-full bg-[var(--accent)]"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            );
+          })()}
+
+          {syncStatus.lastError && !syncStatus.running && syncStatus.phase === 'error' && (
+            <p className="text-[var(--sem-danger)]">{syncStatus.lastError}</p>
+          )}
+
+          {logsExpanded && syncStatus.recentLogs.length > 0 && (
+            <ul className="space-y-0.5 border-t border-[var(--border-hairline)] pt-2 text-[11px] text-[var(--text-secondary)]">
+              {syncStatus.recentLogs.map((line, i) => (
+                <li key={i} className="truncate">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {showIngest && (
@@ -502,125 +719,209 @@ export function NewsView() {
           Chưa có cụm tin phù hợp bộ lọc. Bấm Quét tin ngay để thu thập từ các nguồn đã cấu hình.
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border-hairline)]">
-          {items.map((item, idx) => {
-            const badge = trustBadge(item.trust_level);
-            const hasVideo =
-              item.primary_media_type === 'video' && isSafeYoutubeNocookieEmbed(item.video_embed_url);
-            const isBusy = busyId === item.id;
-            const isFirst = idx === 0;
+        <div className="space-y-3">
+          {/* Bulk Selection Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px]">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>Chọn tất cả ({items.length})</span>
+            </label>
 
-            return (
-              <article key={item.id} className="space-y-2.5 py-4 first:pt-2">
-                <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
-                  <span
-                    className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
-                  >
-                    {badge.label}
-                  </span>
-                  <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                    {item.category}
-                  </span>
-                  {item.vn_gap_estimate !== null && (
-                    <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                      Chưa nóng ở VN (ước lượng {item.vn_gap_estimate})
-                    </span>
-                  )}
-                  <span className="num-tabular">
-                    Điểm {item.importance_score}
-                  </span>
-                  <span>·</span>
-                  <span className="num-tabular">
-                    Cập nhật lúc {formatUpdatedAtVi(item.updated_at)}
-                  </span>
-                </div>
+            {selectedIds.size > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="num-tabular pr-1 font-medium text-[var(--accent-text)]">
+                  {selectedIds.size} đã chọn
+                </span>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkModerate('published')}
+                  className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <Check size={12} strokeWidth={1.5} />
+                  <span>Duyệt &amp; đăng hết</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkModerate('pending')}
+                  className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                >
+                  <Clock size={12} strokeWidth={1.5} />
+                  <span>Chờ duyệt hết</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkModerate('hidden')}
+                  className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
+                >
+                  <EyeOff size={12} strokeWidth={1.5} />
+                  <span>Ẩn hết</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => setSelectedIds(new Set())}
+                  className="inline-flex h-7 items-center px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  Bỏ chọn
+                </button>
+              </div>
+            )}
+          </div>
 
-                <h2 className="text-[16px] sm:text-[17px] font-semibold leading-snug text-[var(--text-primary)]">
-                  {item.headline_vi}
-                </h2>
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {items.map((item, idx) => {
+              const badge = trustBadge(item.trust_level);
+              const hasVideo =
+                item.primary_media_type === 'video' && isSafeYoutubeNocookieEmbed(item.video_embed_url);
+              const isBusy = busyId === item.id;
+              const isFirst = idx === 0;
+              const isSelected = selectedIds.has(item.id);
 
-                <p className="text-[14px] leading-[1.55] text-[var(--text-secondary)]">
-                  {item.summary_vi}
-                </p>
-
-                {item.takeaway_vi && (
-                  <p className="text-[13px] leading-[1.5] text-[var(--text-primary)]">
-                    <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
-                    {item.takeaway_vi}
-                  </p>
-                )}
-
-                {hasVideo && item.video_embed_url && (
-                  <div className="max-w-xl pt-1">
-                    <YoutubeLiteFacade
-                      embedUrl={item.video_embed_url}
-                      thumbUrl={item.hero_image_url}
-                      title={item.headline_vi}
-                      priority={isFirst}
+              return (
+                <article
+                  key={item.id}
+                  onClick={() => setDrawerClusterId(item.id)}
+                  className="radar-transition-surface group cursor-pointer space-y-2.5 py-4 first:pt-2 hover:bg-[var(--bg-surface)]/50"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      aria-label={`Chọn ${item.headline_vi}`}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => toggleSelectRow(item.id)}
+                      className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent)]"
                     />
-                  </div>
-                )}
 
-                {!hasVideo && item.hero_image_url && (
-                  <div className="pt-1">
-                    <img
-                      src={item.hero_image_url}
-                      alt={item.headline_vi}
-                      loading={isFirst ? 'eager' : 'lazy'}
-                      fetchPriority={isFirst ? 'high' : undefined}
-                      className="max-h-56 rounded-[8px] border border-[var(--border-hairline)] object-cover"
-                    />
-                  </div>
-                )}
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
+                        <span
+                          className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                          {item.category}
+                        </span>
+                        {item.vn_gap_estimate !== null && (
+                          <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                            Chưa nóng ở VN (ước lượng {item.vn_gap_estimate})
+                          </span>
+                        )}
+                        <span className="num-tabular">
+                          Điểm {item.importance_score}
+                        </span>
+                        <span>·</span>
+                        <span className="num-tabular">
+                          Cập nhật lúc {formatUpdatedAtVi(item.updated_at)}
+                        </span>
+                      </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px]">
-                  <div className="flex flex-wrap items-center gap-2 text-[var(--text-muted)]">
-                    <span>Bài do AI tổng hợp</span>
-                    {item.source_links.slice(0, 3).map((link) => (
-                      <a
-                        key={link.url}
-                        href={link.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
-                      >
-                        <span className="max-w-[180px] truncate">{link.title}</span>
-                        <ExternalLink size={11} strokeWidth={1.5} />
-                      </a>
-                    ))}
-                  </div>
+                      <h2 className="text-[16px] sm:text-[17px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
+                        {item.headline_vi}
+                      </h2>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {item.status !== 'published' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleModerate(item.id, 'published')}
-                        className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
-                      >
-                        <Check size={13} strokeWidth={1.5} />
-                        <span>Duyệt &amp; đăng</span>
-                      </button>
-                    )}
+                      <p className="text-[14px] leading-[1.55] text-[var(--text-secondary)]">
+                        {item.summary_vi}
+                      </p>
 
-                    {item.status !== 'hidden' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleModerate(item.id, 'hidden')}
-                        className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
-                      >
-                        <EyeOff size={13} strokeWidth={1.5} />
-                        <span>Ẩn nhanh</span>
-                      </button>
-                    )}
+                      {item.takeaway_vi && (
+                        <p className="text-[13px] leading-[1.5] text-[var(--text-primary)]">
+                          <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
+                          {item.takeaway_vi}
+                        </p>
+                      )}
+
+                      {hasVideo && item.video_embed_url && (
+                        <div className="max-w-xl pt-1">
+                          <YoutubeLiteFacade
+                            embedUrl={item.video_embed_url}
+                            thumbUrl={item.hero_image_url}
+                            title={item.headline_vi}
+                            priority={isFirst}
+                          />
+                        </div>
+                      )}
+
+                      {!hasVideo && item.hero_image_url && (
+                        <div className="pt-1">
+                          <img
+                            src={item.hero_image_url}
+                            alt={item.headline_vi}
+                            loading={isFirst ? 'eager' : 'lazy'}
+                            fetchPriority={isFirst ? 'high' : undefined}
+                            className="max-h-56 rounded-[8px] border border-[var(--border-hairline)] object-cover"
+                          />
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px]">
+                        <div className="flex flex-wrap items-center gap-2 text-[var(--text-muted)]">
+                          <span>Bài do AI tổng hợp</span>
+                          {item.source_links.slice(0, 3).map((link) => (
+                            <a
+                              key={link.url}
+                              href={link.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                            >
+                              <span className="max-w-[180px] truncate">{link.title}</span>
+                              <ExternalLink size={11} strokeWidth={1.5} />
+                            </a>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          {item.status !== 'published' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleModerate(item.id, 'published')}
+                              className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
+                            >
+                              <Check size={13} strokeWidth={1.5} />
+                              <span>Duyệt &amp; đăng</span>
+                            </button>
+                          )}
+
+                          {item.status !== 'hidden' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleModerate(item.id, 'hidden')}
+                              className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
+                            >
+                              <EyeOff size={13} strokeWidth={1.5} />
+                              <span>Ẩn nhanh</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </article>
-            );
-          })}
+                </article>
+              );
+            })}
+          </div>
         </div>
       )}
+
+      <NewsDetailDrawer
+        cluster={drawerCluster}
+        busy={Boolean(drawerCluster && busyId === drawerCluster.id)}
+        onClose={() => setDrawerClusterId(null)}
+        onModerate={(id, status) => void handleModerate(id, status)}
+      />
     </div>
   );
 }

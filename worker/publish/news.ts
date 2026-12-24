@@ -14,6 +14,7 @@ export const PublicNewsClusterSchema = z.object({
   id: z.string().min(1),
   headline_vi: z.string().min(1),
   summary_vi: z.string().min(1),
+  detail_vi: z.string().optional().default(''),
   takeaway_vi: z.string(),
   category: z.string(),
   trust_level: z.enum(['official', 'multi_source', 'rumor']),
@@ -154,6 +155,7 @@ interface NewsClusterRow {
   id: string;
   headline_vi: string | null;
   summary_vi: string | null;
+  detail_vi: string | null;
   takeaway_vi: string | null;
   category: string | null;
   trust_level: string | null;
@@ -232,7 +234,7 @@ export function buildPublicNewsSnapshot(
 
   const rows = db
     .prepare(
-      `SELECT id, headline_vi, summary_vi, takeaway_vi, category, trust_level,
+      `SELECT id, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
               importance_score, vn_gap_estimate, primary_media_type,
               hero_image_url, video_embed_url, source_links_json,
               updated_at, expires_at
@@ -259,6 +261,7 @@ export function buildPublicNewsSnapshot(
     if (!headline || !summary) continue;
 
     const takeaway = scrubPublicText(stripXmlIllegalChars(row.takeaway_vi ?? ''), extraSecrets).trim();
+    const detail = scrubPublicText(stripXmlIllegalChars(row.detail_vi ?? ''), extraSecrets).trim();
     const category = scrubPublicText(stripXmlIllegalChars(row.category ?? ''), extraSecrets).trim() || 'AI';
     const trustLevel = normalizeTrustLevel(row.trust_level);
     const mediaType = normalizeMediaType(row.primary_media_type);
@@ -272,6 +275,7 @@ export function buildPublicNewsSnapshot(
       id,
       headline_vi: headline.slice(0, 300),
       summary_vi: summary.slice(0, 1200),
+      detail_vi: detail.slice(0, 12000),
       takeaway_vi: takeaway.slice(0, 600),
       category: category.slice(0, 80),
       trust_level: trustLevel,

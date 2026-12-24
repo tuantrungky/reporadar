@@ -11,6 +11,7 @@ import type {
   NewsRegion,
   NewsSourceItem,
   NewsSourceKind,
+  NewsSyncStatus,
   NewsSyncSummary,
   PublicSettingsResponse,
   RepoDetailResponse,
@@ -290,6 +291,20 @@ export function triggerNewsSync(): Promise<NewsSyncSummary> {
   return requestJson<NewsSyncSummary>('/api/news/sync', {
     method: 'POST',
     body: JSON.stringify({}),
+  });
+}
+
+export function fetchNewsStatus(): Promise<NewsSyncStatus> {
+  return requestJson<NewsSyncStatus>('/api/news/status');
+}
+
+export function bulkUpdateNewsClusterStatus(
+  ids: string[],
+  status: NewsClusterStatus,
+): Promise<{ ok: boolean; updated: number }> {
+  return requestJson<{ ok: boolean; updated: number }>('/api/news/clusters/bulk-status', {
+    method: 'POST',
+    body: JSON.stringify({ ids, status }),
   });
 }
 

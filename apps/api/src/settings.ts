@@ -92,6 +92,7 @@ export interface PublicSettingsResponse {
     NEWS_CRON: string;
     NEWS_MAX_CLUSTERS_PER_RUN: number;
     VIDEO_MAX_PER_RUN: number;
+    NEWS_MAX_ITEM_AGE_HOURS: number;
     AUTH_MODE: AppConfig['authMode'];
     AUTH_USER: string;
   };
@@ -187,6 +188,7 @@ export const UpdateSettingsSchema = z.object({
     .optional(),
   NEWS_MAX_CLUSTERS_PER_RUN: z.number().int().min(1).max(20).optional(),
   VIDEO_MAX_PER_RUN: z.number().int().min(0).max(12).optional(),
+  NEWS_MAX_ITEM_AGE_HOURS: z.number().int().min(12).max(720).optional(),
   GITHUB_TOKEN: SecretPatchSchema,
   AGENT_BRIDGE_TOKEN: SecretPatchSchema,
   WEBHOOK_URL: SecretPatchSchema,
@@ -318,6 +320,7 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     newsCron: getStr('NEWS_CRON', base.newsCron ?? '30 5 * * *; 1 15 * * *'),
     newsMaxClustersPerRun: getInt('NEWS_MAX_CLUSTERS_PER_RUN', base.newsMaxClustersPerRun ?? 8),
     videoMaxPerRun: getInt('VIDEO_MAX_PER_RUN', base.videoMaxPerRun ?? 4),
+    newsMaxItemAgeHours: getInt('NEWS_MAX_ITEM_AGE_HOURS', base.newsMaxItemAgeHours ?? 72),
   };
 }
 
@@ -363,6 +366,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       NEWS_CRON: effective.newsCron ?? '30 5 * * *; 1 15 * * *',
       NEWS_MAX_CLUSTERS_PER_RUN: effective.newsMaxClustersPerRun ?? 8,
       VIDEO_MAX_PER_RUN: effective.videoMaxPerRun ?? 4,
+      NEWS_MAX_ITEM_AGE_HOURS: effective.newsMaxItemAgeHours ?? 72,
       AUTH_MODE: effective.authMode,
       AUTH_USER: effective.authUser,
     },
@@ -404,6 +408,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       NEWS_CRON: src('NEWS_CRON'),
       NEWS_MAX_CLUSTERS_PER_RUN: src('NEWS_MAX_CLUSTERS_PER_RUN'),
       VIDEO_MAX_PER_RUN: src('VIDEO_MAX_PER_RUN'),
+      NEWS_MAX_ITEM_AGE_HOURS: src('NEWS_MAX_ITEM_AGE_HOURS'),
     },
   };
 }
@@ -453,6 +458,7 @@ export function updateSettings(
       ['NEWS_CRON', input.NEWS_CRON?.trim()],
       ['NEWS_MAX_CLUSTERS_PER_RUN', input.NEWS_MAX_CLUSTERS_PER_RUN],
       ['VIDEO_MAX_PER_RUN', input.VIDEO_MAX_PER_RUN],
+      ['NEWS_MAX_ITEM_AGE_HOURS', input.NEWS_MAX_ITEM_AGE_HOURS],
     ];
 
     for (const [k, v] of plainEntries) {

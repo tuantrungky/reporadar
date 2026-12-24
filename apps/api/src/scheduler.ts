@@ -6,6 +6,7 @@ import {
   runNewsSyncPipeline,
   type NewsSyncPipelineOptions,
   type NewsSyncPipelineResult,
+  type NewsSyncProgress,
 } from '../../../worker/news/pipeline.js';
 import { sendDigestNotification } from '../../../worker/notify.js';
 import type { AnalysisEngine, AnalysisMode } from '../../../worker/schemas.js';
@@ -36,6 +37,35 @@ let syncInFlight = false;
 let activeTasks: ScheduledTask[] = [];
 let newsSyncInFlight = false;
 let activeNewsTasks: ScheduledTask[] = [];
+
+const INITIAL_NEWS_SYNC_STATUS: NewsSyncProgress = {
+  running: false,
+  phase: 'idle',
+  sourceIndex: 0,
+  sourceTotal: 0,
+  currentSourceName: '',
+  currentSourceKind: '',
+  clusterIndex: 0,
+  clusterTotal: 0,
+  currentClusterTitle: '',
+  sourcesOk: 0,
+  sourcesFailed: 0,
+  itemsKept: 0,
+  itemsSkippedOld: 0,
+  startedAt: null,
+  finishedAt: null,
+  lastError: null,
+  recentLogs: [],
+};
+
+let newsSyncStatus: NewsSyncProgress = { ...INITIAL_NEWS_SYNC_STATUS, recentLogs: [] };
+
+export function getNewsSyncStatus(): NewsSyncProgress {
+  return {
+    ...newsSyncStatus,
+    recentLogs: [...newsSyncStatus.recentLogs],
+  };
+}
 
 interface CandidateItem {
   fullName: string;
@@ -553,12 +583,45 @@ export async function executeNewsSyncRun(
     throw new Error('News sync already in progress');
   }
   newsSyncInFlight = true;
+  const startedAt = new Date().toISOString();
+  newsSyncStatus = {
+    ...INITIAL_NEWS_SYNC_STATUS,
+    running: true,
+    phase: 'fetching',
+    startedAt,
+    recentLogs: [],
+  };
+
   try {
     const effective = getEffectiveConfig(db, baseConfig);
+    const willAutoPublish = Boolean(
+      effective.vercelAutoPublish &&
+        effective.vercelPublishUrl &&
+        effective.vercelPublishToken,
+    );
+
     const result = await runNewsSyncPipeline(db, {
       maxClusters: effective.newsMaxClustersPerRun ?? 8,
       maxVideos: effective.videoMaxPerRun ?? 4,
+      maxItemAgeHours: effective.newsMaxItemAgeHours ?? 72,
       ...options,
+      onProgress: (progress) => {
+        if (willAutoPublish && !progress.running && progress.phase === 'done') {
+          newsSyncStatus = {
+            ...progress,
+            running: true,
+            phase: 'publishing',
+            finishedAt: null,
+            recentLogs: [...progress.recentLogs],
+          };
+        } else {
+          newsSyncStatus = {
+            ...progress,
+            recentLogs: [...progress.recentLogs],
+          };
+        }
+        options.onProgress?.(progress);
+      },
       summarizeOptions: {
         baseUrl: effective.strataBaseUrl,
         model: effective.strataModel,
@@ -568,11 +631,13 @@ export async function executeNewsSyncRun(
       },
     });
 
-    if (
-      effective.vercelAutoPublish &&
-      effective.vercelPublishUrl &&
-      effective.vercelPublishToken
-    ) {
+    if (willAutoPublish) {
+      newsSyncStatus = {
+        ...newsSyncStatus,
+        running: true,
+        phase: 'publishing',
+        recentLogs: [...newsSyncStatus.recentLogs, 'Đang xuất bản bản tin lên Vercel...'].slice(-12),
+      };
       try {
         const snapshot = buildPublicNewsSnapshot(db, {
           tz: effective.tz,
@@ -596,14 +661,43 @@ export async function executeNewsSyncRun(
             ? `news_vercel=ok(${pubRes.count})`
             : `news_vercel=err(${pubRes.error ?? 'failed'})`,
         );
+        newsSyncStatus = {
+          ...newsSyncStatus,
+          recentLogs: [
+            ...newsSyncStatus.recentLogs,
+            pubRes.ok
+              ? `Đã xuất bản ${pubRes.count} cụm tin lên Vercel`
+              : `Lỗi xuất bản Vercel: ${pubRes.error ?? 'failed'}`,
+          ].slice(-12),
+        };
       } catch (pubErr) {
-        result.notes.push(
-          `news_vercel=err(${pubErr instanceof Error ? pubErr.message : 'failed'})`,
-        );
+        const msg = pubErr instanceof Error ? pubErr.message : 'failed';
+        result.notes.push(`news_vercel=err(${msg})`);
+        newsSyncStatus = {
+          ...newsSyncStatus,
+          recentLogs: [...newsSyncStatus.recentLogs, `Lỗi xuất bản Vercel: ${msg}`].slice(-12),
+        };
       }
     }
 
+    newsSyncStatus = {
+      ...newsSyncStatus,
+      running: false,
+      phase: 'done',
+      finishedAt: new Date().toISOString(),
+    };
     return result;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    newsSyncStatus = {
+      ...newsSyncStatus,
+      running: false,
+      phase: 'error',
+      finishedAt: new Date().toISOString(),
+      lastError: errMsg,
+      recentLogs: [...newsSyncStatus.recentLogs, `Lỗi quét tin: ${errMsg.slice(0, 120)}`].slice(-12),
+    };
+    throw err;
   } finally {
     newsSyncInFlight = false;
   }

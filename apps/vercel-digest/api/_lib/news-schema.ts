@@ -11,6 +11,7 @@ export const PublicNewsClusterSchema = z.object({
   id: z.string().min(1),
   headline_vi: z.string().min(1),
   summary_vi: z.string().min(1),
+  detail_vi: z.string().optional().default(''),
   takeaway_vi: z.string(),
   category: z.string(),
   trust_level: z.enum(['official', 'multi_source', 'rumor']),

@@ -49,6 +49,7 @@ export interface AppConfig {
   newsCron?: string;
   newsMaxClustersPerRun?: number;
   videoMaxPerRun?: number;
+  newsMaxItemAgeHours?: number;
 }
 
 function parseAuthMode(val: string | undefined): AuthMode {
@@ -161,5 +162,6 @@ export function loadConfig(): AppConfig {
     newsCron: process.env.NEWS_CRON || '30 5 * * *; 1 15 * * *',
     newsMaxClustersPerRun: parseIntSafe(process.env.NEWS_MAX_CLUSTERS_PER_RUN, 8),
     videoMaxPerRun: parseIntSafe(process.env.VIDEO_MAX_PER_RUN, 4),
+    newsMaxItemAgeHours: parseIntSafe(process.env.NEWS_MAX_ITEM_AGE_HOURS, 72),
   };
 }

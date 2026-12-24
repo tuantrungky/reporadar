@@ -159,6 +159,7 @@ export interface PublicNewsCluster {
   id: string;
   headline_vi: string;
   summary_vi: string;
+  detail_vi?: string;
   takeaway_vi: string;
   category: string;
   trust_level: 'official' | 'multi_source' | 'rumor';

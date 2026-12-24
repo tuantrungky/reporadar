@@ -485,14 +485,15 @@ export async function ingestManualNewsLink(
 
     db.prepare(`
       INSERT INTO news_clusters (
-        id, headline_vi, summary_vi, takeaway_vi, category, trust_level,
+        id, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
         importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
         primary_media_type, hero_image_url, video_embed_url, source_links_json,
         status, expires_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 'rumor', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, 'rumor', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         headline_vi = excluded.headline_vi,
         summary_vi = excluded.summary_vi,
+        detail_vi = excluded.detail_vi,
         takeaway_vi = excluded.takeaway_vi,
         category = excluded.category,
         importance_score = excluded.importance_score,
@@ -508,6 +509,7 @@ export async function ingestManualNewsLink(
       clusterId,
       summary.headline_vi,
       summary.summary_vi,
+      summary.detail_vi || summary.summary_vi,
       summary.takeaway_vi,
       summary.category,
       summary.importance_score,

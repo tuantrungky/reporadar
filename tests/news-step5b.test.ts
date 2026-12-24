@@ -132,6 +132,7 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
           summary: {
             headline_vi: 'Kinh nghiệm tối ưu KV cache từ cộng đồng',
             summary_vi: 'Bài chia sẻ kỹ thuật thực tế. Giảm đáng kể thời gian prefill.',
+            detail_vi: 'Bài chia sẻ kỹ thuật thực tế về tối ưu KV cache trong triển khai LLM nội bộ.',
             takeaway_vi: 'Kiểm thử cấu hình static prefix.',
             category: 'AI',
             trust_level: 'official', // Even if LLM returns official + high score, gate MUST keep pending!
@@ -161,6 +162,7 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
           summary: {
             headline_vi: 'Bài đăng X x.com',
             summary_vi: 'Tóm tắt offline.',
+            detail_vi: 'Tóm tắt offline cho liên kết X chưa có nội dung dán kèm.',
             takeaway_vi: 'Dán thêm nội dung.',
             category: 'AI',
             trust_level: 'rumor',
@@ -193,6 +195,7 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
           summary: {
             headline_vi: 'Hướng dẫn triển khai MCP Server',
             summary_vi: 'Hướng dẫn chi tiết kết nối MCP. Phù hợp agent cục bộ.',
+            detail_vi: 'Hướng dẫn chi tiết kết nối MCP Server cho môi trường phát triển cục bộ.',
             takeaway_vi: 'Áp dụng thử cho tool nội bộ.',
             category: 'MCP',
             trust_level: 'official',
@@ -219,6 +222,7 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
           summary: {
             headline_vi: 'Video giải thích kiến trúc Transformer',
             summary_vi: 'Phân tích chi tiết attention. Dễ theo dõi.',
+            detail_vi: 'Video phân tích cơ chế attention và cách tối ưu bộ nhớ khi chạy mô hình lớn.',
             takeaway_vi: 'Xem phần tối ưu bộ nhớ.',
             category: 'Video',
             trust_level: 'official',
@@ -262,6 +266,7 @@ describe('Chặng 5B: POST /api/news/ingest & Telegram Ingest Bot Security', () 
           summary: {
             headline_vi: 'Bài viết AI nạp tay qua API',
             summary_vi: 'Tóm tắt ngắn gọn.',
+            detail_vi: 'Tóm tắt chi tiết bài viết AI được nạp thủ công qua endpoint nội bộ.',
             takeaway_vi: 'Kiểm tra trước khi đăng.',
             category: 'AI',
             trust_level: 'rumor',
@@ -383,6 +388,7 @@ describe('Chặng 5B: POST /api/news/ingest & Telegram Ingest Bot Security', () 
             summary: {
               headline_vi: 'Ghi chú agentic RAG từ Telegram',
               summary_vi: 'Tóm tắt gọn.',
+              detail_vi: 'Ghi chú chi tiết về kiến trúc agentic RAG được gửi qua Telegram bot.',
               takeaway_vi: 'Thử nghiệm nội bộ.',
               category: 'Agent',
               trust_level: 'rumor',

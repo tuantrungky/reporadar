@@ -875,6 +875,7 @@ export function App() {
           <NewsTab
             selectedDate={selectedDate}
             initialFocusId={focusNewsId}
+            onSelectFocusId={(id) => setFocusNewsId(id)}
             onClearFocusId={() => setFocusNewsId(null)}
           />
         ) : loading && !snapshot ? (
