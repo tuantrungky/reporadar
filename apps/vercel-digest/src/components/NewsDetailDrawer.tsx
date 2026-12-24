@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -8,7 +8,10 @@ import {
   Share2,
 } from 'lucide-react';
 import { trackSafe } from '../analytics';
+import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
 import type { NewsDeepAnalysis, PublicNewsCluster } from '../types';
+
+const NEWS_EXTRA_PARAMS = { view: 'news' };
 
 interface NewsDetailDrawerProps {
   cluster: PublicNewsCluster | null;
@@ -349,7 +352,7 @@ function ShareNewsLinkButton({
       onClick={() => void handleShare()}
       aria-label="Sao chép liên kết chia sẻ"
       title={copied ? 'Đã sao chép liên kết' : 'Chia sẻ bài viết'}
-      className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+      className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
     >
       {copied ? (
         <Check size={14} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
@@ -423,80 +426,16 @@ export function NewsDetailDrawer({
   isDeepLink = false,
   onClose,
 }: NewsDetailDrawerProps) {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  // Body scroll-lock preserving exact scroll position on iOS/Android
-  useEffect(() => {
-    if (!cluster) return;
-    const savedScrollY = window.scrollY;
-    const prevStyle = {
-      position: document.body.style.position,
-      top: document.body.style.top,
-      left: document.body.style.left,
-      right: document.body.style.right,
-      overflowY: document.body.style.overflowY,
-    };
-
-    document.body.style.position = 'fixed';
-    document.body.style.top = `-${savedScrollY}px`;
-    document.body.style.left = '0';
-    document.body.style.right = '0';
-    document.body.style.overflowY = 'hidden';
-
-    return () => {
-      document.body.style.position = prevStyle.position;
-      document.body.style.top = prevStyle.top;
-      document.body.style.left = prevStyle.left;
-      document.body.style.right = prevStyle.right;
-      document.body.style.overflowY = prevStyle.overflowY;
-      window.scrollTo(0, savedScrollY);
-    };
-  }, [cluster]);
-
-  // PWA-safe Back-button trap: only push & pop if opened interactively
-  useEffect(() => {
-    if (!cluster) return;
-    let pushed = false;
-    if (!isDeepLink) {
-      window.history.pushState({ radarNewsDrawer: cluster.id }, '');
-      pushed = true;
-    }
-
-    const onPopState = () => {
-      if (pushed) {
-        onCloseRef.current();
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        const state = window.history.state as { radarNewsDrawer?: string } | null;
-        if (state?.radarNewsDrawer) {
-          window.history.back();
-        } else {
-          onCloseRef.current();
-        }
-      }
-    };
-
-    window.addEventListener('popstate', onPopState);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('popstate', onPopState);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [cluster, isDeepLink]);
+  const { requestClose, panelStyle, swipeHandlers } = useDrawerBackTrap({
+    drawerKey: cluster ? `tin:${cluster.id}` : null,
+    isDeepLink,
+    urlParam: 'tin',
+    urlValue: cluster?.id ?? null,
+    extraParams: NEWS_EXTRA_PARAMS,
+    onClose,
+  });
 
   if (!cluster) return null;
-
-  const requestClose = () => {
-    const state = window.history.state as { radarNewsDrawer?: string } | null;
-    if (state?.radarNewsDrawer) {
-      window.history.back();
-    } else {
-      onCloseRef.current();
-    }
-  };
 
   const badge = trustBadge(cluster.trust_level);
   const hasVideo =
@@ -518,14 +457,18 @@ export function NewsDetailDrawer({
         if (e.target === e.currentTarget) requestClose();
       }}
     >
-      <div className="flex h-[100dvh] w-full min-w-0 max-w-3xl flex-col overflow-x-hidden border-l border-[var(--border-strong)] bg-[var(--bg-surface)]">
+      <div
+        style={panelStyle}
+        {...swipeHandlers}
+        className="flex h-[100dvh] w-full min-w-0 max-w-3xl flex-col overflow-x-hidden border-l border-[var(--border-strong)] bg-[var(--bg-surface)] will-change-transform"
+      >
         {/* Single Top Fixed Header with ONE close button */}
-        <header className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-2.5 sm:px-5">
+        <header className="safe-top flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 pb-2.5 pt-2.5 sm:px-5">
           <button
             type="button"
             onClick={requestClose}
             aria-label="Quay lại danh sách tin"
-            className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 sm:px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <ArrowLeft size={16} strokeWidth={1.5} />
             <span>Quay lại</span>
@@ -542,7 +485,7 @@ export function NewsDetailDrawer({
               target="_blank"
               rel="noopener noreferrer"
               aria-label="Báo sai thông tin"
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
             >
               <Flag size={14} strokeWidth={1.5} />
               <span className="hidden sm:inline">Báo sai</span>
@@ -551,7 +494,7 @@ export function NewsDetailDrawer({
         </header>
 
         {/* Scrollable Editorial Body */}
-        <div className="drawer-scroll min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
+        <div className="drawer-scroll safe-bottom min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
           <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
               <span

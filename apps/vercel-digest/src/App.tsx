@@ -173,11 +173,8 @@ export function App() {
       if (rootView === 'news') {
         url.searchParams.set('view', 'news');
         url.searchParams.delete('filter');
-        if (focusNewsId) {
-          url.searchParams.set('tin', focusNewsId);
-        } else {
-          url.searchParams.delete('tin');
-        }
+        url.searchParams.delete('repo');
+        // Note: `tin` query param is owned exclusively by useDrawerBackTrap.
       } else {
         url.searchParams.delete('view');
         url.searchParams.delete('tin');
@@ -201,7 +198,7 @@ export function App() {
     } catch {
       // ignore
     }
-  }, [activeTab, focusNewsId, rootView, selectedDate]);
+  }, [activeTab, rootView, selectedDate]);
 
   useEffect(() => {
     if (!filterOpen && !openScoreHelpKey) return;
@@ -372,7 +369,7 @@ export function App() {
           <div
             role="note"
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-full left-0 z-30 mb-1.5 w-64 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-2.5 text-[12px] leading-[1.45] text-[var(--text-secondary)] shadow-lg"
+            className="fixed inset-x-4 bottom-4 z-50 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-3 text-[13px] leading-[1.5] text-[var(--text-secondary)] shadow-lg sm:absolute sm:inset-auto sm:bottom-full sm:left-0 sm:z-30 sm:mb-1.5 sm:w-64 sm:rounded-[8px] sm:p-2.5 sm:text-[12px] sm:leading-[1.45]"
           >
             <div className="font-medium text-[var(--text-primary)]">Cách chấm Độ phù hợp (0 đến 100)</div>
             <p className="mt-1">
@@ -488,7 +485,7 @@ export function App() {
                 }}
                 aria-label={`Mở ${card.full_name} trên GitHub`}
                 title="Mở trên GitHub"
-                className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className="ml-auto inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <ExternalLink size={13} strokeWidth={1.5} />
               </a>
@@ -610,7 +607,7 @@ export function App() {
               }}
               aria-label={`Mở ${card.full_name} trên GitHub`}
               title="Mở trên GitHub"
-              className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className="ml-auto inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <ExternalLink size={13} strokeWidth={1.5} />
             </a>
@@ -629,12 +626,12 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Single Compact Header Bar */}
-      <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex min-h-[52px] max-w-[960px] items-center justify-between gap-2 px-4 py-2">
-          <div className="flex min-w-0 items-center gap-2">
+      {/* Single Compact Header Bar (2 clean rows on mobile to prevent overlap) */}
+      <header className="safe-top sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="mx-auto flex min-h-[52px] max-w-[960px] items-center justify-between gap-2 px-3 py-2 sm:px-4">
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
             <Newspaper size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent-text)]" />
-            <span className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+            <span className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
               Báo sáng
             </span>
             {snapshot?.edition_date && (
@@ -645,14 +642,14 @@ export function App() {
             <div
               role="tablist"
               aria-label="Chuyển đổi mục Báo sáng"
-              className="ml-1 inline-flex items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-0.5"
+              className="ml-1 hidden shrink-0 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-0.5 sm:inline-flex"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={rootView === 'repo'}
                 onClick={() => setRootView('repo')}
-                className={`radar-transition-surface rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                className={`radar-transition-surface whitespace-nowrap rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
                   rootView === 'repo'
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -665,7 +662,7 @@ export function App() {
                 role="tab"
                 aria-selected={rootView === 'news'}
                 onClick={() => setRootView('news')}
-                className={`radar-transition-surface rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                className={`radar-transition-surface whitespace-nowrap rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
                   rootView === 'news'
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -676,7 +673,7 @@ export function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             <label htmlFor="edition-select" className="sr-only">
               Số báo
             </label>
@@ -685,7 +682,7 @@ export function App() {
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
               aria-label="Chọn số báo"
-              className="num-tabular h-9 sm:h-8 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[14px] sm:text-[12px] text-[var(--text-primary)]"
+              className="num-tabular h-10 sm:h-8 w-full min-w-0 max-w-[138px] sm:w-auto sm:max-w-none truncate rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
             >
               <option value="latest">Số mới nhất</option>
               {editions.map((ed) => (
@@ -701,9 +698,43 @@ export function App() {
           </div>
         </div>
 
+        {/* Mobile-only full-width Repo / Tin tức switcher (zero overlap even at 320px) */}
+        <div
+          role="tablist"
+          aria-label="Chuyển đổi mục Báo sáng"
+          className="mx-auto grid max-w-[960px] grid-cols-2 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rootView === 'repo'}
+            onClick={() => setRootView('repo')}
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center rounded-[6px] border text-[14px] font-medium ${
+              rootView === 'repo'
+                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+            }`}
+          >
+            Repo
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rootView === 'news'}
+            onClick={() => setRootView('news')}
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center rounded-[6px] border text-[14px] font-medium ${
+              rootView === 'news'
+                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+            }`}
+          >
+            Tin tức
+          </button>
+        </div>
+
         {/* 1 Row of Counted Filter Chips + Compact Filter Popover Button */}
         {rootView === 'repo' && snapshot && (
-          <div className="mx-auto flex max-w-[960px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-4 py-2">
+          <div className="mx-auto flex max-w-[960px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-3 py-2 sm:px-4">
             <nav
               aria-label="Chuyên mục Báo sáng"
               className="scrollbar-none flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto"
@@ -715,7 +746,7 @@ export function App() {
                     key={chip.key}
                     type="button"
                     onClick={() => setActiveTab(chip.key)}
-                    className={`radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                    className={`radar-transition-surface inline-flex h-9 sm:h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border px-2.5 text-[13px] font-medium ${
                       active
                         ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                         : 'border-transparent bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -736,7 +767,7 @@ export function App() {
                 onClick={() => setFilterOpen((o) => !o)}
                 aria-expanded={filterOpen}
                 aria-label="Mở bộ lọc và sắp xếp"
-                className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                className={`radar-transition-surface inline-flex h-9 sm:h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium ${
                   hasActiveFilter || filterOpen
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -753,7 +784,7 @@ export function App() {
                 <div
                   role="region"
                   aria-label="Tìm kiếm, lọc và sắp xếp"
-                  className="absolute right-0 top-full z-40 mt-2 w-[300px] sm:w-[340px] space-y-3 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-3.5 shadow-lg"
+                  className="absolute right-0 top-full z-40 mt-2 w-[min(320px,calc(100vw-2rem))] sm:w-[340px] space-y-3 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-3.5 shadow-lg"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[13px] font-semibold text-[var(--text-primary)]">
@@ -870,7 +901,7 @@ export function App() {
         )}
       </header>
 
-      <main className="mx-auto max-w-[960px] space-y-8 px-4 py-5">
+      <main className="safe-bottom mx-auto max-w-[960px] space-y-8 px-3 py-5 sm:px-4">
         {rootView === 'news' ? (
           <NewsTab
             selectedDate={selectedDate}

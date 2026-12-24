@@ -110,7 +110,7 @@ function ShareNewsButton({
     <button
       type="button"
       onClick={() => void handleShare()}
-      className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+      className="radar-transition-surface inline-flex h-9 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 sm:px-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
     >
       {copied ? (
         <Check size={12} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
@@ -238,6 +238,9 @@ export function NewsTab({
   }, [initialFocusId, snapshot]);
 
   const handleOpenCluster = (cluster: PublicNewsCluster) => {
+    // Mark deepLinkOpenedRef so updating focusNewsId never triggers the deep-link effect
+    // and accidentally flips isDeepLink from false -> true (which broke swipe-back!).
+    deepLinkOpenedRef.current = true;
     setOpenedViaDeepLink(false);
     setDrawerCluster(cluster);
     onSelectFocusId?.(cluster.id);
@@ -321,8 +324,8 @@ export function NewsTab({
           </a>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="scrollbar-none flex items-center gap-1.5 overflow-x-auto">
             {(
               [
                 { key: 'all', label: 'Tất cả', count: snapshot.stats.total },
@@ -336,7 +339,7 @@ export function NewsTab({
                   key={chip.key}
                   type="button"
                   onClick={() => setMediaFilter(chip.key)}
-                  className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                  className={`radar-transition-surface inline-flex h-9 sm:h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border px-2.5 text-[13px] font-medium ${
                     active
                       ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                       : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
@@ -349,7 +352,7 @@ export function NewsTab({
             })}
           </div>
 
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative w-full sm:min-w-[200px] sm:flex-1">
             <Search
               size={14}
               strokeWidth={1.5}
@@ -464,7 +467,7 @@ export function NewsTab({
                       alt={cluster.headline_vi}
                       loading={isFirst ? 'eager' : 'lazy'}
                       fetchPriority={isFirst ? 'high' : undefined}
-                      className="max-h-56 rounded-[8px] border border-[var(--border-hairline)] object-cover"
+                      className="max-h-60 w-full rounded-[8px] border border-[var(--border-hairline)] object-cover sm:w-auto sm:max-w-full"
                     />
                   </div>
                 )}
@@ -497,7 +500,7 @@ export function NewsTab({
                       href={buildNewsReportIssueUrl(cluster, snapshot.edition_date)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                      className="radar-transition-surface inline-flex h-9 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 sm:px-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                     >
                       <Flag size={11} strokeWidth={1.5} />
                       <span>Báo sai</span>

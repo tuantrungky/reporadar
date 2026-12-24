@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -19,6 +19,7 @@ import {
   translateArtifactType,
   useEditorialV2,
 } from '../editorial';
+import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
 import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { PublicDigestRepoCard } from '../types';
 import { RepoThumbnail } from './RepoThumbnail';
@@ -95,7 +96,7 @@ function ShareLinkButton({
       onClick={() => void handleShare()}
       aria-label="Sao chép liên kết chia sẻ"
       title={copied ? 'Đã sao chép liên kết' : 'Chia sẻ bài viết'}
-      className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+      className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
     >
       {copied ? (
         <Check size={14} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
@@ -140,85 +141,19 @@ export function ArticleDrawer({
   isDeepLink = false,
   onClose,
 }: ArticleDrawerProps) {
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
   const [isDesktopDefault] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   );
   const editorial = useEditorialV2(card);
-
-  // Body scroll-lock preserving exact scroll position on iOS/Android
-  useEffect(() => {
-    if (!card) return;
-    const savedScrollY = window.scrollY;
-    const prevStyle = {
-      position: document.body.style.position,
-      top: document.body.style.top,
-      left: document.body.style.left,
-      right: document.body.style.right,
-      overflowY: document.body.style.overflowY,
-    };
-
-    document.body.style.position = 'fixed';
-    document.body.style.top = `-${savedScrollY}px`;
-    document.body.style.left = '0';
-    document.body.style.right = '0';
-    document.body.style.overflowY = 'hidden';
-
-    return () => {
-      document.body.style.position = prevStyle.position;
-      document.body.style.top = prevStyle.top;
-      document.body.style.left = prevStyle.left;
-      document.body.style.right = prevStyle.right;
-      document.body.style.overflowY = prevStyle.overflowY;
-      window.scrollTo(0, savedScrollY);
-    };
-  }, [card]);
-
-  // PWA-safe Back-button trap: only push & pop if opened interactively
-  useEffect(() => {
-    if (!card) return;
-    let pushed = false;
-    if (!isDeepLink) {
-      window.history.pushState({ radarDrawer: card.full_name }, '');
-      pushed = true;
-    }
-
-    const onPopState = () => {
-      if (pushed) {
-        onCloseRef.current();
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        const state = window.history.state as { radarDrawer?: string } | null;
-        if (state?.radarDrawer) {
-          window.history.back();
-        } else {
-          onCloseRef.current();
-        }
-      }
-    };
-
-    window.addEventListener('popstate', onPopState);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('popstate', onPopState);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [card, isDeepLink]);
+  const { requestClose, panelStyle, swipeHandlers } = useDrawerBackTrap({
+    drawerKey: card ? `repo:${card.full_name}` : null,
+    isDeepLink,
+    urlParam: 'repo',
+    urlValue: card?.full_name ?? null,
+    onClose,
+  });
 
   if (!card || !editorial) return null;
-
-  const requestClose = () => {
-    const state = window.history.state as { radarDrawer?: string } | null;
-    if (state?.radarDrawer) {
-      window.history.back();
-    } else {
-      onCloseRef.current();
-    }
-  };
 
   const article = card.article;
   const meta = article?.raw_metadata_snapshot;
@@ -240,14 +175,18 @@ export function ArticleDrawer({
         if (e.target === e.currentTarget) requestClose();
       }}
     >
-      <div className="flex h-[100dvh] w-full min-w-0 max-w-3xl flex-col overflow-x-hidden border-l border-[var(--border-strong)] bg-[var(--bg-surface)]">
+      <div
+        style={panelStyle}
+        {...swipeHandlers}
+        className="flex h-[100dvh] w-full min-w-0 max-w-3xl flex-col overflow-x-hidden border-l border-[var(--border-strong)] bg-[var(--bg-surface)] will-change-transform"
+      >
         {/* Single Top Fixed Header with ONE close button */}
-        <header className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-2.5 sm:px-5">
+        <header className="safe-top flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 pb-2.5 pt-2.5 sm:px-5">
           <button
             type="button"
             onClick={requestClose}
             aria-label="Quay lại danh sách"
-            className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 sm:px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <ArrowLeft size={16} strokeWidth={1.5} />
             <span>Quay lại</span>
@@ -267,7 +206,7 @@ export function ArticleDrawer({
               onClick={() => trackSafe('open_github', { repo: card.full_name })}
               aria-label="Mở repository trên GitHub"
               title="Mở trên GitHub"
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
             >
               <ExternalLink size={14} strokeWidth={1.5} />
               <span className="hidden sm:inline">GitHub</span>
@@ -276,7 +215,7 @@ export function ArticleDrawer({
         </header>
 
         {/* Scrollable Editorial Body */}
-        <div className="drawer-scroll min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
+        <div className="drawer-scroll safe-bottom min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
           {/* 1. Title + owner/repo + 2-sentence summary + verdict badge with 1-line reason */}
           <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[var(--text-muted)]">

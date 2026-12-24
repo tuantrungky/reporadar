@@ -91,7 +91,7 @@ export function ReaderPreferences() {
         <div
           role="region"
           aria-label="Tùy chỉnh hiển thị chữ"
-          className="absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-3 shadow-lg"
+          className="absolute right-0 top-full z-40 mt-2 w-64 max-w-[calc(100vw-2rem)] space-y-3 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-3 shadow-lg"
         >
           <div className="space-y-1.5">
             <div className="text-[12px] font-medium text-[var(--text-secondary)]">Cỡ chữ bài đọc</div>
