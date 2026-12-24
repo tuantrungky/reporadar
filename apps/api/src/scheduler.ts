@@ -16,6 +16,7 @@ import {
 import {
   formatCronScheduleTimes,
   getEffectiveConfig,
+  maybeSendTelegramBroadcast,
   parseCronExpressions,
   toSyncPipelineConfig,
 } from './settings.js';
@@ -309,6 +310,7 @@ async function runPrioritySyncRun(
             effective.webhookUrl,
             effective.authPass,
             effective.vercelPublishToken,
+            effective.telegramBotToken ?? '',
           ],
         });
         const pubRes = await publishSnapshotToVercel(
@@ -317,6 +319,12 @@ async function runPrioritySyncRun(
           effective.vercelPublishToken,
         );
         notes.push(pubRes.ok ? `vercel=ok(${pubRes.edition_date})` : `vercel=err(${pubRes.error ?? 'failed'})`);
+        if (pubRes.ok) {
+          const tgRes = await maybeSendTelegramBroadcast(db, effective, snapshot);
+          if (tgRes.attempted) {
+            notes.push(tgRes.ok ? 'tg=ok' : `tg=err(${tgRes.error ?? 'failed'})`);
+          }
+        }
       } catch (pubErr) {
         notes.push(`vercel=err(${pubErr instanceof Error ? pubErr.message : 'failed'})`);
       }

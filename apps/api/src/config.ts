@@ -39,6 +39,9 @@ export interface AppConfig {
   vercelPublishUrl: string;
   vercelPublishToken: string;
   vercelAutoPublish: boolean;
+  telegramBotToken?: string;
+  telegramChannelId?: string;
+  telegramBroadcastEnabled?: boolean;
 }
 
 function parseAuthMode(val: string | undefined): AuthMode {
@@ -141,5 +144,8 @@ export function loadConfig(): AppConfig {
     vercelPublishUrl: process.env.VERCEL_PUBLISH_URL || '',
     vercelPublishToken: process.env.VERCEL_PUBLISH_TOKEN || '',
     vercelAutoPublish: parseBool(process.env.VERCEL_AUTO_PUBLISH, false),
+    telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+    telegramChannelId: process.env.TELEGRAM_CHANNEL_ID || '',
+    telegramBroadcastEnabled: parseBool(process.env.TELEGRAM_BROADCAST_ENABLED, false),
   };
 }

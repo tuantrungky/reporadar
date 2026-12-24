@@ -332,8 +332,8 @@ RepoRadar/
 
 > Mục tiêu: có số liệu thật và kênh phân phối nhẹ trước khi mở rộng nội dung. Ước lượng ~nửa ngày.
 
-- [ ] **Đo lường:** bật Vercel Web Analytics cho `apps/vercel-digest/` (chưa cần đăng nhập, chưa cần bình luận). Theo dõi: người quay lại sau 7 ngày, lượt bấm `Đọc bài phân tích`, lượt mở bài từ link chia sẻ `/r/...`.
-- [ ] **Telegram broadcast (chỉ gửi, chưa nhận link):**
+- [x] **Đo lường:** bật Vercel Web Analytics cho `apps/vercel-digest/` (chưa cần đăng nhập, chưa cần bình luận). Theo dõi: người quay lại sau 7 ngày, lượt bấm `Đọc bài phân tích`, lượt mở bài từ link chia sẻ `/r/...`.
+- [x] **Telegram broadcast (chỉ gửi, chưa nhận link):**
   - Cấu hình mới: `TELEGRAM_BOT_TOKEN` (secret, masked), `TELEGRAM_CHANNEL_ID`, `TELEGRAM_BROADCAST_ENABLED=false`.
   - Sau lượt publish buổi sáng thành công, gửi 1 tin "Sáng nay 5 phút" (3 đến 5 dòng tiêu đề + link `/r/...`) bằng Bot API `sendMessage`. Kết nối chỉ đi ra ngoài, không mở cổng vào NAS.
   - Nút **Gửi thử** trong `Cài đặt`; lỗi Telegram không được làm hỏng lượt publish Vercel.

@@ -16,6 +16,7 @@ import type { AppConfig } from './config.js';
 import {
   formatCronScheduleTimes,
   getEffectiveConfig,
+  maybeSendTelegramBroadcast,
   toSyncPipelineConfig,
 } from './settings.js';
 
@@ -284,13 +285,17 @@ async function runQueueLoop(db: Database.Database, baseConfig: AppConfig): Promi
                 effective.webhookUrl,
                 effective.authPass,
                 effective.vercelPublishToken,
+                effective.telegramBotToken ?? '',
               ],
             });
-            await publishSnapshotToVercel(
+            const pubRes = await publishSnapshotToVercel(
               snapshot,
               effective.vercelPublishUrl,
               effective.vercelPublishToken,
             );
+            if (pubRes.ok) {
+              await maybeSendTelegramBroadcast(db, effective, snapshot).catch(() => {});
+            }
           }
         }
       } catch {

@@ -12,6 +12,7 @@ import {
   Terminal,
   TriangleAlert,
 } from 'lucide-react';
+import { trackSafe } from '../analytics';
 import {
   buildReportIssueUrl,
   noveltyLabelVi,
@@ -78,6 +79,7 @@ function ShareLinkButton({
       isArchiveEdition && editionDate
         ? `${basePath}?date=${encodeURIComponent(editionDate)}`
         : basePath;
+    trackSafe('share_article', { repo: `${owner}/${name}` });
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
@@ -262,6 +264,7 @@ export function ArticleDrawer({
               href={card.github_url}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => trackSafe('open_github', { repo: card.full_name })}
               aria-label="Mở repository trên GitHub"
               title="Mở trên GitHub"
               className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -545,6 +548,7 @@ export function ArticleDrawer({
                 href={card.github_url}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => trackSafe('open_github', { repo: card.full_name })}
                 className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
               >
                 <ExternalLink size={12} strokeWidth={1.5} />

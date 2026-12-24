@@ -12,6 +12,8 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react';
+import { Analytics } from '@vercel/analytics/react';
+import { trackSafe } from './analytics';
 import { ArticleDrawer } from './components/ArticleDrawer';
 import { ReaderPreferences } from './components/ReaderPreferences';
 import { RepoThumbnail } from './components/RepoThumbnail';
@@ -116,6 +118,7 @@ export function App() {
       setOpenedViaDeepLink(false);
       setOpenScoreHelpKey(null);
       markRead(card.full_name);
+      trackSafe('read_article', { repo: card.full_name, source: card.novelty });
       setDrawerCard(card);
     },
     [markRead],
@@ -196,6 +199,7 @@ export function App() {
         initialRepoOpenedRef.current = true;
         setOpenedViaDeepLink(true);
         markRead(target.full_name);
+        trackSafe('read_article', { repo: target.full_name, source: target.novelty });
         setDrawerCard(target);
       }
     } catch {
@@ -404,7 +408,10 @@ export function App() {
                 href={card.github_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  trackSafe('open_github', { repo: card.full_name });
+                }}
                 aria-label={`Mở ${card.full_name} trên GitHub`}
                 title="Mở trên GitHub"
                 className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
@@ -523,7 +530,10 @@ export function App() {
               href={card.github_url}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                trackSafe('open_github', { repo: card.full_name });
+              }}
               aria-label={`Mở ${card.full_name} trên GitHub`}
               title="Mở trên GitHub"
               className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
@@ -958,6 +968,7 @@ export function App() {
         isDeepLink={openedViaDeepLink}
         onClose={handleCloseDrawer}
       />
+      <Analytics />
     </div>
   );
 }

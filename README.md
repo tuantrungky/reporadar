@@ -145,3 +145,20 @@
 > **Chia sẻ & RSS công khai:**
 > - **RSS 2.0 Feed:** `/feed.xml` (tự động cập nhật sau mỗi lượt xuất bản, phục vụ Feedly / Inoreader / Telegram RSS bot).
 > - **Rich Open Graph Preview:** `/r/<owner>/<repo>` (hỗ trợ `?date=YYYY-MM-DD` cho số báo cũ) trả HTML tĩnh chứa `og:title`, `og:description`, `og:image` cho Zalo / Facebook / Telegram rồi chuyển hướng về đúng bài trong giao diện đọc.
+
+---
+
+## 7. Đo lường (Vercel Web Analytics) & Kênh Telegram Broadcast
+
+### Vercel Web Analytics (`apps/vercel-digest`)
+- Ứng dụng đọc công khai đã tích hợp `@vercel/analytics` (`<Analytics />` và các sự kiện `read_article`, `share_article`, `open_github` được bọc `try/catch` an toàn).
+- Để bật thu thập số liệu lượt truy cập, tỷ lệ quay lại 7 ngày và sự kiện đọc bài: mở Project trên Vercel Dashboard → tab **Analytics** → bấm **Enable** (gói miễn phí không cần cookie hay đăng nhập).
+
+### Kênh Telegram Broadcast ("Sáng nay 5 phút")
+1. Mở **`@BotFather`** trên Telegram → chạy `/newbot` để tạo bot và lấy `TELEGRAM_BOT_TOKEN`.
+2. Thêm bot làm **Administrator** (quyền đăng bài) vào kênh Telegram của bạn; lấy `TELEGRAM_CHANNEL_ID` dạng `@ten_kenh` (kênh công khai) hoặc `-100xxxxxxxxxx` (kênh riêng tư).
+3. Trong RepoRadar nội bộ → tab **Cài đặt** → **Kênh Telegram Broadcast**:
+   - Dán `TELEGRAM_BOT_TOKEN` (được lưu dạng secret masked) và `TELEGRAM_CHANNEL_ID`.
+   - Bấm **Gửi thử Telegram** để xác nhận kết nối.
+   - Bật **`Tự động gửi bản tin "Sáng nay 5 phút" mỗi sáng sau khi xuất bản Vercel`** và bấm **Lưu cài đặt**.
+4. Hệ thống chỉ gửi **1 lần mỗi ngày** (lưu dấu `TELEGRAM_LAST_BROADCAST_DATE` theo `edition_date`) sau lượt xuất bản Vercel tự động thành công đầu tiên trong ngày; lỗi Telegram không làm ảnh hưởng kết quả xuất bản Vercel.

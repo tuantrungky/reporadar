@@ -296,6 +296,8 @@ export interface PublicSettingsResponse {
     ENABLE_HERMES_NOTIFY: boolean;
     VERCEL_PUBLISH_URL: string;
     VERCEL_AUTO_PUBLISH: boolean;
+    TELEGRAM_CHANNEL_ID: string;
+    TELEGRAM_BROADCAST_ENABLED: boolean;
     AUTH_MODE: 'none' | 'passcode' | 'basic';
     AUTH_USER: string;
   };
@@ -304,6 +306,7 @@ export interface PublicSettingsResponse {
     AGENT_BRIDGE_TOKEN: SecretStatus;
     WEBHOOK_URL: SecretStatus;
     VERCEL_PUBLISH_TOKEN: SecretStatus;
+    TELEGRAM_BOT_TOKEN: SecretStatus;
     AUTH_PASS: SecretStatus;
   };
   sources: Record<string, 'db' | 'env'>;

@@ -171,7 +171,7 @@ export function saveSettings(
 }
 
 export function testSettingsConnection(
-  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook',
+  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram',
 ): Promise<TestConnectionResult> {
   return requestJson<TestConnectionResult>('/api/settings/test', {
     method: 'POST',

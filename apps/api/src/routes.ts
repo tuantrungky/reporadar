@@ -33,6 +33,7 @@ import {
   formatCronScheduleTimes,
   getEffectiveConfig,
   getPublicSettings,
+  maybeSendTelegramBroadcast,
   TestConnectionSchema,
   testSettingConnection,
   updateSettings,
@@ -456,6 +457,7 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
         effective.webhookUrl,
         effective.authPass,
         effective.vercelPublishToken,
+        effective.telegramBotToken ?? '',
       ],
     });
 
@@ -490,6 +492,11 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
       );
     }
 
+    const body = await c.req.json().catch(() => ({}));
+    const wantBroadcast = Boolean(
+      body && typeof body === 'object' && (body as { broadcast?: unknown }).broadcast === true,
+    );
+
     const snapshot = buildPublicDigestSnapshot(db, {
       tz: effective.tz,
       scheduleTimes: formatCronScheduleTimes(effective.syncCron),
@@ -499,6 +506,7 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
         effective.webhookUrl,
         effective.authPass,
         effective.vercelPublishToken,
+        effective.telegramBotToken ?? '',
       ],
     });
     const res = await publishSnapshotToVercel(
@@ -506,7 +514,13 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
       effective.vercelPublishUrl,
       effective.vercelPublishToken,
     );
-    return c.json(res, res.ok ? 200 : 502);
+
+    let telegram: Awaited<ReturnType<typeof maybeSendTelegramBroadcast>> | undefined;
+    if (res.ok && wantBroadcast) {
+      telegram = await maybeSendTelegramBroadcast(db, effective, snapshot, { force: true });
+    }
+
+    return c.json(telegram ? { ...res, telegram } : res, res.ok ? 200 : 502);
   });
 
   // --- Directory (Kho GoodAIList) ---

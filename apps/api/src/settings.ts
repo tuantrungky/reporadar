@@ -2,6 +2,14 @@ import type Database from 'better-sqlite3';
 import cron from 'node-cron';
 import { z } from 'zod';
 import type { SyncPipelineConfig } from '../../../worker/pipeline/sync.js';
+import type { PublicDigestSnapshot } from '../../../worker/publish/schema.js';
+import {
+  derivePublicBaseUrl,
+  formatMorningTelegramHtml,
+  formatTestTelegramHtml,
+  scrubBotToken,
+  sendTelegramBroadcast,
+} from '../../../worker/telegram-broadcast.js';
 import { normalizeTimezone, type AppConfig, type BridgeMode } from './config.js';
 
 export function toSyncPipelineConfig(config: AppConfig): SyncPipelineConfig {
@@ -75,6 +83,8 @@ export interface PublicSettingsResponse {
     ENABLE_HERMES_NOTIFY: boolean;
     VERCEL_PUBLISH_URL: string;
     VERCEL_AUTO_PUBLISH: boolean;
+    TELEGRAM_CHANNEL_ID: string;
+    TELEGRAM_BROADCAST_ENABLED: boolean;
     AUTH_MODE: AppConfig['authMode'];
     AUTH_USER: string;
   };
@@ -83,6 +93,7 @@ export interface PublicSettingsResponse {
     AGENT_BRIDGE_TOKEN: SecretStatus;
     WEBHOOK_URL: SecretStatus;
     VERCEL_PUBLISH_TOKEN: SecretStatus;
+    TELEGRAM_BOT_TOKEN: SecretStatus;
     AUTH_PASS: SecretStatus;
   };
   sources: Record<string, 'db' | 'env'>;
@@ -139,16 +150,19 @@ export const UpdateSettingsSchema = z.object({
   ENABLE_HERMES_NOTIFY: z.boolean().optional(),
   VERCEL_PUBLISH_URL: z.union([z.string().url(), z.literal('')]).optional(),
   VERCEL_AUTO_PUBLISH: z.boolean().optional(),
+  TELEGRAM_CHANNEL_ID: z.string().max(120).optional(),
+  TELEGRAM_BROADCAST_ENABLED: z.boolean().optional(),
   GITHUB_TOKEN: SecretPatchSchema,
   AGENT_BRIDGE_TOKEN: SecretPatchSchema,
   WEBHOOK_URL: SecretPatchSchema,
   VERCEL_PUBLISH_TOKEN: SecretPatchSchema,
+  TELEGRAM_BOT_TOKEN: SecretPatchSchema,
 });
 
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
 
 export const TestConnectionSchema = z.object({
-  target: z.enum(['goodailist', 'github', 'strata', 'bridge', 'webhook']),
+  target: z.enum(['goodailist', 'github', 'strata', 'bridge', 'webhook', 'telegram']),
 });
 
 export function maskSecretValue(raw: string | undefined | null): { isSet: boolean; masked: string | null } {
@@ -174,13 +188,14 @@ function readDbSettingsMap(db: Database.Database): Map<string, SettingRow> {
 }
 
 function scrubSecretsFromText(text: string, config: AppConfig): string {
-  let out = text;
+  let out = scrubBotToken(text, config.telegramBotToken ?? '');
   const secrets = [
     config.githubToken,
     config.agentBridgeToken,
     config.webhookUrl,
     config.authPass,
     config.vercelPublishToken,
+    config.telegramBotToken ?? '',
   ];
   for (const s of secrets) {
     if (s && s.length >= 4) {
@@ -249,6 +264,12 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     vercelPublishUrl: getStr('VERCEL_PUBLISH_URL', base.vercelPublishUrl),
     vercelPublishToken: getStr('VERCEL_PUBLISH_TOKEN', base.vercelPublishToken),
     vercelAutoPublish: getBool('VERCEL_AUTO_PUBLISH', base.vercelAutoPublish),
+    telegramBotToken: getStr('TELEGRAM_BOT_TOKEN', base.telegramBotToken ?? ''),
+    telegramChannelId: getStr('TELEGRAM_CHANNEL_ID', base.telegramChannelId ?? ''),
+    telegramBroadcastEnabled: getBool(
+      'TELEGRAM_BROADCAST_ENABLED',
+      Boolean(base.telegramBroadcastEnabled),
+    ),
   };
 }
 
@@ -285,6 +306,8 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       ENABLE_HERMES_NOTIFY: effective.enableHermesNotify,
       VERCEL_PUBLISH_URL: effective.vercelPublishUrl,
       VERCEL_AUTO_PUBLISH: effective.vercelAutoPublish,
+      TELEGRAM_CHANNEL_ID: effective.telegramChannelId ?? '',
+      TELEGRAM_BROADCAST_ENABLED: Boolean(effective.telegramBroadcastEnabled),
       AUTH_MODE: effective.authMode,
       AUTH_USER: effective.authUser,
     },
@@ -293,6 +316,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       AGENT_BRIDGE_TOKEN: secretInfo('AGENT_BRIDGE_TOKEN', effective.agentBridgeToken),
       WEBHOOK_URL: secretInfo('WEBHOOK_URL', effective.webhookUrl),
       VERCEL_PUBLISH_TOKEN: secretInfo('VERCEL_PUBLISH_TOKEN', effective.vercelPublishToken),
+      TELEGRAM_BOT_TOKEN: secretInfo('TELEGRAM_BOT_TOKEN', effective.telegramBotToken ?? ''),
       AUTH_PASS: secretInfo('AUTH_PASS', effective.authPass),
     },
     sources: {
@@ -316,6 +340,8 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       ENABLE_HERMES_NOTIFY: src('ENABLE_HERMES_NOTIFY'),
       VERCEL_PUBLISH_URL: src('VERCEL_PUBLISH_URL'),
       VERCEL_AUTO_PUBLISH: src('VERCEL_AUTO_PUBLISH'),
+      TELEGRAM_CHANNEL_ID: src('TELEGRAM_CHANNEL_ID'),
+      TELEGRAM_BROADCAST_ENABLED: src('TELEGRAM_BROADCAST_ENABLED'),
     },
   };
 }
@@ -356,6 +382,8 @@ export function updateSettings(
       ['ENABLE_HERMES_NOTIFY', input.ENABLE_HERMES_NOTIFY],
       ['VERCEL_PUBLISH_URL', input.VERCEL_PUBLISH_URL?.trim()],
       ['VERCEL_AUTO_PUBLISH', input.VERCEL_AUTO_PUBLISH],
+      ['TELEGRAM_CHANNEL_ID', input.TELEGRAM_CHANNEL_ID?.trim()],
+      ['TELEGRAM_BROADCAST_ENABLED', input.TELEGRAM_BROADCAST_ENABLED],
     ];
 
     for (const [k, v] of plainEntries) {
@@ -373,6 +401,7 @@ export function updateSettings(
       ['AGENT_BRIDGE_TOKEN', input.AGENT_BRIDGE_TOKEN],
       ['WEBHOOK_URL', input.WEBHOOK_URL],
       ['VERCEL_PUBLISH_TOKEN', input.VERCEL_PUBLISH_TOKEN],
+      ['TELEGRAM_BOT_TOKEN', input.TELEGRAM_BOT_TOKEN],
     ];
 
     for (const [k, patch] of secretEntries) {
@@ -392,7 +421,7 @@ export function updateSettings(
 export async function testSettingConnection(
   db: Database.Database,
   base: AppConfig,
-  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook',
+  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram',
   fetchImpl: typeof fetch = fetch,
 ): Promise<{
   ok: boolean;
@@ -551,6 +580,36 @@ export async function testSettingConnection(
       };
     }
 
+    if (target === 'telegram') {
+      const botToken = (effective.telegramBotToken ?? '').trim();
+      const channelId = (effective.telegramChannelId ?? '').trim();
+      if (!botToken || !channelId) {
+        return {
+          ok: false,
+          target,
+          latencyMs: 0,
+          message: 'Chưa cấu hình Telegram',
+          detail: 'Nhập TELEGRAM_BOT_TOKEN và TELEGRAM_CHANNEL_ID rồi lưu trước khi gửi thử.',
+        };
+      }
+      const html = formatTestTelegramHtml(derivePublicBaseUrl(effective.vercelPublishUrl));
+      const tgRes = await sendTelegramBroadcast({
+        botToken,
+        channelId,
+        html,
+        fetchImpl,
+      });
+      return {
+        ok: tgRes.ok,
+        target,
+        latencyMs: tgRes.latencyMs,
+        message: tgRes.ok ? 'Gửi thử Telegram thành công' : 'Gửi Telegram thất bại',
+        detail: tgRes.ok
+          ? `Đã gửi tới ${channelId}${tgRes.messageId ? ` (tin #${tgRes.messageId})` : ''}`
+          : scrubSecretsFromText(tgRes.error ?? 'Telegram request failed', effective),
+      };
+    }
+
     return { ok: false, target, latencyMs: 0, message: 'Unknown target', detail: '' };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : 'Connection failed';
@@ -560,6 +619,73 @@ export async function testSettingConnection(
       latencyMs: Date.now() - start,
       message: 'Không kết nối được',
       detail: scrubSecretsFromText(rawMsg, effective),
+    };
+  }
+}
+
+export async function maybeSendTelegramBroadcast(
+  db: Database.Database,
+  effective: AppConfig,
+  snapshot: PublicDigestSnapshot,
+  options: { force?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<{
+  attempted: boolean;
+  ok: boolean;
+  skippedReason?: string;
+  messageId?: number;
+  error?: string;
+  latencyMs?: number;
+}> {
+  const botToken = (effective.telegramBotToken ?? '').trim();
+  const channelId = (effective.telegramChannelId ?? '').trim();
+  if (!effective.telegramBroadcastEnabled || !botToken || !channelId) {
+    return { attempted: false, ok: true, skippedReason: 'disabled_or_unconfigured' };
+  }
+
+  try {
+    const editionDate = snapshot.edition_date;
+    if (!options.force) {
+      const prevRow = db
+        .prepare(`SELECT value FROM app_settings WHERE key = 'TELEGRAM_LAST_BROADCAST_DATE'`)
+        .get() as { value: string } | undefined;
+      if (prevRow?.value === editionDate) {
+        return { attempted: false, ok: true, skippedReason: 'already_sent_today' };
+      }
+    }
+
+    const publicBaseUrl = derivePublicBaseUrl(effective.vercelPublishUrl);
+    const html = formatMorningTelegramHtml(snapshot, publicBaseUrl);
+    const res = await sendTelegramBroadcast({
+      botToken,
+      channelId,
+      html,
+      fetchImpl: options.fetchImpl,
+    });
+
+    if (res.ok) {
+      db.prepare(`
+        INSERT INTO app_settings (key, value, is_secret, updated_at)
+        VALUES ('TELEGRAM_LAST_BROADCAST_DATE', ?, 0, ?)
+        ON CONFLICT(key) DO UPDATE SET
+          value = excluded.value,
+          is_secret = 0,
+          updated_at = excluded.updated_at
+      `).run(editionDate, new Date().toISOString());
+    }
+
+    return {
+      attempted: true,
+      ok: res.ok,
+      messageId: res.messageId,
+      error: res.error ? scrubSecretsFromText(res.error, effective) : undefined,
+      latencyMs: res.latencyMs,
+    };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Telegram broadcast failed';
+    return {
+      attempted: true,
+      ok: false,
+      error: scrubSecretsFromText(rawMsg, effective),
     };
   }
 }

@@ -10,6 +10,7 @@ import {
   Loader2,
   PlugZap,
   Save,
+  Send,
   Server,
   ShieldCheck,
   Trash2,
@@ -24,7 +25,7 @@ interface SettingsViewProps {
 
 const ALL_ENGINES = ['strata', 'opencode', 'agy', 'hermes'] as const;
 
-type TestTarget = 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook';
+type TestTarget = 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram';
 
 function TestButtonWithResult({
   target,
@@ -173,6 +174,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [enableNotify, setEnableNotify] = useState(false);
   const [vercelPublishUrl, setVercelPublishUrl] = useState('');
   const [vercelAutoPublish, setVercelAutoPublish] = useState(false);
+  const [telegramBroadcastEnabled, setTelegramBroadcastEnabled] = useState(false);
+  const [telegramChannelId, setTelegramChannelId] = useState('');
 
   // Secret write-only drafts
   const [githubTokenDraft, setGithubTokenDraft] = useState('');
@@ -183,6 +186,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [clearWebhookUrl, setClearWebhookUrl] = useState(false);
   const [vercelTokenDraft, setVercelTokenDraft] = useState('');
   const [clearVercelToken, setClearVercelToken] = useState(false);
+  const [telegramTokenDraft, setTelegramTokenDraft] = useState('');
+  const [clearTelegramToken, setClearTelegramToken] = useState(false);
 
   const hydrateFromResponse = useCallback((res: PublicSettingsResponse) => {
     setSettings(res);
@@ -206,6 +211,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setEnableNotify(res.values.ENABLE_HERMES_NOTIFY);
     setVercelPublishUrl(res.values.VERCEL_PUBLISH_URL ?? '');
     setVercelAutoPublish(Boolean(res.values.VERCEL_AUTO_PUBLISH));
+    setTelegramBroadcastEnabled(Boolean(res.values.TELEGRAM_BROADCAST_ENABLED));
+    setTelegramChannelId(res.values.TELEGRAM_CHANNEL_ID ?? '');
 
     setGithubTokenDraft('');
     setClearGithubToken(false);
@@ -215,6 +222,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setClearWebhookUrl(false);
     setVercelTokenDraft('');
     setClearVercelToken(false);
+    setTelegramTokenDraft('');
+    setClearTelegramToken(false);
     setDirty(false);
   }, []);
 
@@ -296,6 +305,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         ENABLE_HERMES_NOTIFY: enableNotify,
         VERCEL_PUBLISH_URL: vercelPublishUrl.trim(),
         VERCEL_AUTO_PUBLISH: vercelAutoPublish,
+        TELEGRAM_BROADCAST_ENABLED: telegramBroadcastEnabled,
+        TELEGRAM_CHANNEL_ID: telegramChannelId.trim(),
       };
 
       if (clearGithubToken) payload.GITHUB_TOKEN = { clear: true };
@@ -311,6 +322,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
       if (clearVercelToken) payload.VERCEL_PUBLISH_TOKEN = { clear: true };
       else if (vercelTokenDraft.trim()) payload.VERCEL_PUBLISH_TOKEN = { value: vercelTokenDraft.trim() };
+
+      if (clearTelegramToken) payload.TELEGRAM_BOT_TOKEN = { clear: true };
+      else if (telegramTokenDraft.trim()) payload.TELEGRAM_BOT_TOKEN = { value: telegramTokenDraft.trim() };
 
       const updated = await saveSettings(payload);
       hydrateFromResponse(updated);
@@ -959,6 +973,80 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             />
             <span>Tự động xuất bản lên Vercel sau mỗi lượt cron (05:30, 12:01, 15:01)</span>
           </label>
+        </div>
+
+        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+          <div className="flex items-center gap-2">
+            <Send size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+              Kênh Telegram Broadcast
+            </h3>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={telegramBroadcastEnabled}
+              onChange={(e) => {
+                setTelegramBroadcastEnabled(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Tự động gửi bản tin &quot;Sáng nay 5 phút&quot; mỗi sáng sau khi xuất bản Vercel</span>
+          </label>
+
+          <p className="text-[12px] text-[var(--text-muted)]">
+            Mỗi sáng tự gửi 1 lần khi xuất bản Vercel đầu tiên trong ngày (chống lặp giữa các lượt trưa/chiều).
+          </p>
+
+          {settings && (
+            <div className="space-y-1">
+              <SecretField
+                id="telegram-bot-token"
+                label="TELEGRAM_BOT_TOKEN (tạo qua @BotFather)"
+                secret={settings.secrets.TELEGRAM_BOT_TOKEN}
+                draftValue={telegramTokenDraft}
+                markedClear={clearTelegramToken}
+                onChangeDraft={(v) => {
+                  setTelegramTokenDraft(v);
+                  markDirty();
+                }}
+                onToggleClear={() => {
+                  setClearTelegramToken((c) => !c);
+                  markDirty();
+                }}
+              />
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Mở @BotFather trên Telegram → /newbot để lấy token và thêm bot làm quản trị viên kênh.
+              </p>
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <label htmlFor="telegram-channel-id" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              TELEGRAM_CHANNEL_ID (@ten_kenh hoặc -100xxxxxxxxxx)
+            </label>
+            <input
+              id="telegram-channel-id"
+              type="text"
+              value={telegramChannelId}
+              onChange={(e) => {
+                setTelegramChannelId(e.target.value);
+                markDirty();
+              }}
+              placeholder="@ten_kenh hoặc -100xxxxxxxxxx"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
+
+          <TestButtonWithResult
+            target="telegram"
+            label="Gửi thử Telegram"
+            busy={testingTarget === 'telegram'}
+            result={testResults.telegram}
+            onTest={handleTest}
+          />
         </div>
 
         {settings && (
