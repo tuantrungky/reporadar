@@ -7,7 +7,7 @@
  */
 
 import type { NewsSourceRecord, NormalizedNewsItem } from '../types.js';
-import { safeFetchText, type SafeFetchOptions } from '../safe-fetch.js';
+import { safeFetchText, SafeFetchError, type SafeFetchOptions } from '../safe-fetch.js';
 import { canonicalizeNewsUrl, parseFeedXml } from './rss.js';
 import { fetchHnNews, isAiRelatedHnTitle, parseHnStoryToNewsItem } from './hn.js';
 
@@ -16,6 +16,8 @@ export interface DispatchFetchOptions extends SafeFetchOptions {
   maxHnIdsToInspect?: number;
   /** Upper bound on normalized items returned by the HN fetcher. */
   maxHnItems?: number;
+  /** Admin-configured internal RSSHub base URL (e.g. http://rsshub:1200). */
+  rsshubBaseUrl?: string;
 }
 
 const FEED_KINDS: ReadonlySet<NewsSourceRecord['kind']> = new Set([
@@ -26,14 +28,156 @@ const FEED_KINDS: ReadonlySet<NewsSourceRecord['kind']> = new Set([
 ]);
 
 export const DEFAULT_NEWS_USER_AGENT = 'GoodAIListRadar/1.0 (+rss-aggregator)';
+export const REDDIT_USER_AGENT = 'linux:reporadar:v1.0 (rss-aggregator)';
+
+const RSSHUB_TIMEOUT_MS = 15_000;
+const RSSHUB_MAX_BYTES = 2 * 1024 * 1024;
+const YOUTUBE_CHANNEL_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const REDDIT_SUBREDDIT_RE = /\/r\/([A-Za-z0-9_]{2,40})(?:\/|\.rss|$)/i;
+
+function normalizeRsshubBaseUrl(raw: string | undefined | null): string | null {
+  const trimmed = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return null;
+  }
+}
+
+export function extractYoutubeChannelId(
+  source: Pick<NewsSourceRecord, 'channel_id' | 'url'>,
+): string | null {
+  const direct = typeof source.channel_id === 'string' ? source.channel_id.trim() : '';
+  if (direct && YOUTUBE_CHANNEL_ID_RE.test(direct)) return direct;
+
+  const rawUrl = typeof source.url === 'string' ? source.url.trim() : '';
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    const param = (parsed.searchParams.get('channel_id') ?? '').trim();
+    if (param && YOUTUBE_CHANNEL_ID_RE.test(param)) return param;
+  } catch {
+    const m = /[?&]channel_id=([A-Za-z0-9_-]{6,64})/.exec(rawUrl);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
+export function extractRedditSubreddit(source: Pick<NewsSourceRecord, 'url'>): string | null {
+  const rawUrl = typeof source.url === 'string' ? source.url.trim() : '';
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    const match = REDDIT_SUBREDDIT_RE.exec(parsed.pathname);
+    return match?.[1] ?? null;
+  } catch {
+    const match = REDDIT_SUBREDDIT_RE.exec(rawUrl);
+    return match?.[1] ?? null;
+  }
+}
+
+export function buildRsshubFeedUrl(
+  source: Pick<NewsSourceRecord, 'kind' | 'channel_id' | 'url'>,
+  rsshubBaseUrl: string | undefined | null,
+): string | null {
+  const base = normalizeRsshubBaseUrl(rsshubBaseUrl);
+  if (!base) return null;
+
+  if (source.kind === 'youtube') {
+    const channelId = extractYoutubeChannelId(source);
+    return channelId ? `${base}/youtube/channel/${encodeURIComponent(channelId)}` : null;
+  }
+
+  if (source.kind === 'reddit') {
+    const subreddit = extractRedditSubreddit(source);
+    return subreddit ? `${base}/reddit/subreddit/${encodeURIComponent(subreddit)}/hot` : null;
+  }
+
+  return null;
+}
+
+export function buildDirectRedditFallbackUrl(
+  source: Pick<NewsSourceRecord, 'kind' | 'url'>,
+): string | null {
+  if (source.kind !== 'reddit') return null;
+  const subreddit = extractRedditSubreddit(source);
+  return subreddit
+    ? `https://old.reddit.com/r/${encodeURIComponent(subreddit)}/hot.rss?limit=15`
+    : null;
+}
+
+async function fetchInternalRsshubText(
+  targetUrl: string,
+  expectedBaseUrl: string,
+  fetchImpl: typeof fetch,
+): Promise<string> {
+  const base = normalizeRsshubBaseUrl(expectedBaseUrl);
+  if (!base) {
+    throw new SafeFetchError('INVALID_URL', 'Invalid RSSHUB_BASE_URL');
+  }
+  const baseParsed = new URL(base);
+  const targetParsed = new URL(targetUrl);
+  if (
+    targetParsed.origin !== baseParsed.origin ||
+    !targetUrl.startsWith(`${base}/`)
+  ) {
+    throw new SafeFetchError('BLOCKED_PRIVATE_HOST', 'RSSHub target URL mismatch');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), RSSHUB_TIMEOUT_MS);
+
+  try {
+    const res = await fetchImpl(targetUrl, {
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': DEFAULT_NEWS_USER_AGENT,
+        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+      },
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      throw new SafeFetchError('HTTP_ERROR', `RSSHub redirect rejected (${res.status})`, res.status);
+    }
+    if (!res.ok) {
+      throw new SafeFetchError('HTTP_ERROR', `RSSHub HTTP ${res.status}`, res.status);
+    }
+
+    const contentLength = res.headers.get('content-length');
+    if (contentLength !== null) {
+      const declared = Number(contentLength);
+      if (Number.isFinite(declared) && declared > RSSHUB_MAX_BYTES) {
+        throw new SafeFetchError('RESPONSE_TOO_LARGE', 'RSSHub response exceeds 2MB cap', res.status);
+      }
+    }
+
+    const buffer = await res.arrayBuffer();
+    if (buffer.byteLength > RSSHUB_MAX_BYTES) {
+      throw new SafeFetchError('RESPONSE_TOO_LARGE', 'RSSHub response exceeds 2MB cap', res.status);
+    }
+    const text = new TextDecoder('utf-8').decode(buffer);
+    if (!text.trim() || !/<(?:rss|feed)\b/i.test(text)) {
+      throw new Error('RSSHub returned empty or non-feed XML');
+    }
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function fetchNewsSource(
   source: NewsSourceRecord,
   options: DispatchFetchOptions = {},
 ): Promise<NormalizedNewsItem[]> {
+  const defaultUa = source.kind === 'reddit' ? REDDIT_USER_AGENT : DEFAULT_NEWS_USER_AGENT;
   const mergedHeaders: Record<string, string> = {
-    'User-Agent': DEFAULT_NEWS_USER_AGENT,
-    Accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, text/xml;q=0.9, */*;q=0.8',
+    'User-Agent': defaultUa,
+    Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
     ...(options.headers ?? {}),
   };
   const fetchOptions: DispatchFetchOptions = {
@@ -52,10 +196,44 @@ export async function fetchNewsSource(
         maxItems: options.maxHnItems,
       });
 
-    case 'rss':
-    case 'vn_rss':
     case 'reddit':
     case 'youtube': {
+      const rsshubUrl = buildRsshubFeedUrl(source, options.rsshubBaseUrl);
+      if (rsshubUrl && options.rsshubBaseUrl) {
+        try {
+          const xml = await fetchInternalRsshubText(
+            rsshubUrl,
+            options.rsshubBaseUrl,
+            options.fetchImpl ?? globalThis.fetch,
+          );
+          return parseFeedXml(xml, source);
+        } catch {
+          // RSSHub failed, timed out, or returned empty XML: fall back gracefully to direct origin.
+        }
+      }
+
+      if (source.kind === 'reddit') {
+        const directFallback = buildDirectRedditFallbackUrl(source);
+        const primaryUrl = rsshubUrl && directFallback ? directFallback : source.url;
+        try {
+          const xml = await fetchText(primaryUrl);
+          return parseFeedXml(xml, source);
+        } catch (firstErr) {
+          const secondaryUrl = primaryUrl === source.url ? directFallback : source.url;
+          if (!secondaryUrl || secondaryUrl === primaryUrl) {
+            throw firstErr;
+          }
+          const xml = await fetchText(secondaryUrl);
+          return parseFeedXml(xml, source);
+        }
+      }
+
+      const xml = await fetchText(source.url);
+      return parseFeedXml(xml, source);
+    }
+
+    case 'rss':
+    case 'vn_rss': {
       const xml = await fetchText(source.url);
       return parseFeedXml(xml, source);
     }

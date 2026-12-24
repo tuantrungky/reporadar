@@ -21,6 +21,7 @@ import {
   fetchNewsStatus,
   ingestNewsLink,
   publishNewsToVercel,
+  triggerNewsDeepDive,
   triggerNewsSync,
   updateNewsClusterStatus,
 } from '../api';
@@ -186,6 +187,8 @@ export function NewsView() {
   // Bulk selection + Detail drawer
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [drawerClusterId, setDrawerClusterId] = useState<string | null>(null);
+  const [deepDiveBusyId, setDeepDiveBusyId] = useState<string | null>(null);
+  const [deepDiveError, setDeepDiveError] = useState<string | null>(null);
 
   // Quick manual link ingest panel
   const [showIngest, setShowIngest] = useState(false);
@@ -374,6 +377,32 @@ export function NewsView() {
     if (!drawerClusterId) return null;
     return items.find((item) => item.id === drawerClusterId) ?? null;
   }, [drawerClusterId, items]);
+
+  const handleDeepDive = async (id: string) => {
+    setDeepDiveBusyId(id);
+    setDeepDiveError(null);
+    try {
+      const res = await triggerNewsDeepDive(id);
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                deep_analysis: res.deep_analysis,
+                deep_analyzed_at: res.deep_analyzed_at,
+                deep_engine: res.deep_engine,
+              }
+            : item,
+        ),
+      );
+    } catch (err) {
+      setDeepDiveError(
+        err instanceof Error ? err.message : 'Không thể phân tích sâu cụm tin này.',
+      );
+    } finally {
+      setDeepDiveBusyId(null);
+    }
+  };
 
   const handleIngestSubmit = async () => {
     const cleanUrl = ingestUrl.trim();
@@ -788,7 +817,10 @@ export function NewsView() {
               return (
                 <article
                   key={item.id}
-                  onClick={() => setDrawerClusterId(item.id)}
+                  onClick={() => {
+                    setDeepDiveError(null);
+                    setDrawerClusterId(item.id);
+                  }}
                   className="radar-transition-surface group cursor-pointer space-y-2.5 py-4 first:pt-2 hover:bg-[var(--bg-surface)]/50"
                 >
                   <div className="flex items-start gap-2.5">
@@ -919,8 +951,14 @@ export function NewsView() {
       <NewsDetailDrawer
         cluster={drawerCluster}
         busy={Boolean(drawerCluster && busyId === drawerCluster.id)}
-        onClose={() => setDrawerClusterId(null)}
+        deepDiving={Boolean(drawerCluster && deepDiveBusyId === drawerCluster.id)}
+        deepDiveError={deepDiveError}
+        onClose={() => {
+          setDeepDiveError(null);
+          setDrawerClusterId(null);
+        }}
         onModerate={(id, status) => void handleModerate(id, status)}
+        onDeepDive={(id) => void handleDeepDive(id)}
       />
     </div>
   );

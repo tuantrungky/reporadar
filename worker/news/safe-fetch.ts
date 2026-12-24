@@ -301,6 +301,15 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
     return url;
   }
 
+  if (!host.includes('.')) {
+    throw new SafeFetchError(
+      'BLOCKED_PRIVATE_HOST',
+      `Blocked single-label hostname: ${host}`,
+      undefined,
+      url.toString(),
+    );
+  }
+
   return url;
 }
 

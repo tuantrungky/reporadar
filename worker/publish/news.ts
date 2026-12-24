@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
+import { NewsDeepAnalysisSchema, type NewsDeepAnalysis } from '../news/deep-dive.js';
 import { scrubPublicText } from './exporter.js';
 import { escapeXml } from './rss.js';
 
@@ -9,6 +10,9 @@ export const PublicNewsSourceLinkSchema = z.object({
   source_id: z.string(),
   kind: z.string(),
 });
+
+export const PublicNewsDeepAnalysisSchema = NewsDeepAnalysisSchema;
+export type PublicNewsDeepAnalysis = NewsDeepAnalysis;
 
 export const PublicNewsClusterSchema = z.object({
   id: z.string().min(1),
@@ -24,6 +28,7 @@ export const PublicNewsClusterSchema = z.object({
   hero_image_url: z.string().nullable(),
   video_embed_url: z.string().nullable(),
   source_links: z.array(PublicNewsSourceLinkSchema),
+  deep_analysis: PublicNewsDeepAnalysisSchema.nullable().optional().default(null),
   updated_at: z.string(),
   expires_at: z.string(),
 });
@@ -165,8 +170,66 @@ interface NewsClusterRow {
   hero_image_url: string | null;
   video_embed_url: string | null;
   source_links_json: string | null;
+  deep_analysis_json: string | null;
   updated_at: string | null;
   expires_at: string | null;
+}
+
+function scrubDeepText(value: string, extraSecrets: string[]): string {
+  return scrubPublicText(stripXmlIllegalChars(value), extraSecrets).trim();
+}
+
+function parsePublicDeepAnalysis(
+  raw: string | null,
+  extraSecrets: string[],
+): PublicNewsDeepAnalysis | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const checked = NewsDeepAnalysisSchema.safeParse(parsed);
+  if (!checked.success) return null;
+
+  const da = checked.data;
+  const scrubList = (items: string[]): string[] =>
+    items.map((item) => scrubDeepText(item, extraSecrets)).filter(Boolean);
+
+  const scrubbed = {
+    tom_tat_sau: scrubDeepText(da.tom_tat_sau, extraSecrets) || 'Đã lược bớt nội dung nhạy cảm.',
+    boi_canh_va_tac_dong:
+      scrubDeepText(da.boi_canh_va_tac_dong, extraSecrets) || 'Đã lược bớt nội dung nhạy cảm.',
+    diem_then_chot: scrubList(da.diem_then_chot),
+    muc_do_lien_quan: da.muc_do_lien_quan,
+    ly_do_lien_quan:
+      scrubDeepText(da.ly_do_lien_quan, extraSecrets) || 'Đã lược bớt nội dung nhạy cảm.',
+    swot: {
+      strengths: scrubList(da.swot.strengths),
+      weaknesses: scrubList(da.swot.weaknesses),
+      opportunities: scrubList(da.swot.opportunities),
+      threats: scrubList(da.swot.threats),
+    },
+    hanh_dong_de_xuat: da.hanh_dong_de_xuat.map((action) => ({
+      buoc: scrubDeepText(action.buoc, extraSecrets) || '-',
+      muc_uu_tien: action.muc_uu_tien,
+      ly_do: scrubDeepText(action.ly_do, extraSecrets) || '-',
+    })),
+    cau_hoi_mo: scrubList(da.cau_hoi_mo),
+    do_tin_cay_nguon:
+      scrubDeepText(da.do_tin_cay_nguon, extraSecrets) || 'Dựa trên các nguồn công khai.',
+    fetched_sources: da.fetched_sources.map((src) => ({
+      url: safeHttpsUrl(src.url) ?? scrubDeepText(src.url, extraSecrets),
+      title: scrubDeepText(src.title, extraSecrets) || 'Nguồn tham khảo',
+      chars: src.chars,
+    })),
+    engine: da.engine,
+    analyzed_at: toIsoOrNull(da.analyzed_at) ?? da.analyzed_at,
+  };
+
+  const revalidated = PublicNewsDeepAnalysisSchema.safeParse(scrubbed);
+  return revalidated.success ? revalidated.data : null;
 }
 
 function parseSourceLinks(raw: unknown, extraSecrets: string[]): PublicNewsSourceLink[] {
@@ -236,7 +299,7 @@ export function buildPublicNewsSnapshot(
     .prepare(
       `SELECT id, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
               importance_score, vn_gap_estimate, primary_media_type,
-              hero_image_url, video_embed_url, source_links_json,
+              hero_image_url, video_embed_url, source_links_json, deep_analysis_json,
               updated_at, expires_at
          FROM news_clusters
         WHERE status = 'published'
@@ -288,6 +351,7 @@ export function buildPublicNewsSnapshot(
       hero_image_url: safeHttpsUrl(row.hero_image_url),
       video_embed_url: safeYoutubeNocookieEmbedUrl(row.video_embed_url),
       source_links: sourceLinks,
+      deep_analysis: parsePublicDeepAnalysis(row.deep_analysis_json, extraSecrets),
       updated_at: toIsoOrNull(row.updated_at) ?? nowIso,
       expires_at: toIsoOrNull(row.expires_at) ?? nowIso,
     });

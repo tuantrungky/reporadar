@@ -7,6 +7,41 @@ export const PublicNewsSourceLinkSchema = z.object({
   kind: z.string(),
 });
 
+export const PublicNewsDeepAnalysisSchema = z.object({
+  tom_tat_sau: z.string().min(1),
+  boi_canh_va_tac_dong: z.string().min(1),
+  diem_then_chot: z.array(z.string().min(1)).min(1).max(6),
+  muc_do_lien_quan: z.number().int().min(0).max(100),
+  ly_do_lien_quan: z.string().min(1),
+  swot: z.object({
+    strengths: z.array(z.string().min(1)).min(1).max(4),
+    weaknesses: z.array(z.string().min(1)).min(1).max(4),
+    opportunities: z.array(z.string().min(1)).min(1).max(4),
+    threats: z.array(z.string().min(1)).min(1).max(4),
+  }),
+  hanh_dong_de_xuat: z
+    .array(
+      z.object({
+        buoc: z.string().min(1),
+        muc_uu_tien: z.enum(['thu_ngay', 'theo_doi', 'bo_qua']),
+        ly_do: z.string().min(1),
+      }),
+    )
+    .min(1)
+    .max(6),
+  cau_hoi_mo: z.array(z.string().min(1)).min(1).max(3),
+  do_tin_cay_nguon: z.string().min(1),
+  fetched_sources: z.array(
+    z.object({
+      url: z.string().min(1),
+      title: z.string().min(1),
+      chars: z.number().int().min(0),
+    }),
+  ),
+  engine: z.enum(['strata', 'fallback']),
+  analyzed_at: z.string().min(1),
+});
+
 export const PublicNewsClusterSchema = z.object({
   id: z.string().min(1),
   headline_vi: z.string().min(1),
@@ -21,6 +56,7 @@ export const PublicNewsClusterSchema = z.object({
   hero_image_url: z.string().nullable(),
   video_embed_url: z.string().nullable(),
   source_links: z.array(PublicNewsSourceLinkSchema),
+  deep_analysis: PublicNewsDeepAnalysisSchema.nullable().optional().default(null),
   updated_at: z.string(),
   expires_at: z.string(),
 });
@@ -53,6 +89,7 @@ export const PublicNewsEditionIndexSchema = z.object({
 });
 
 export type PublicNewsSourceLink = z.infer<typeof PublicNewsSourceLinkSchema>;
+export type PublicNewsDeepAnalysis = z.infer<typeof PublicNewsDeepAnalysisSchema>;
 export type PublicNewsCluster = z.infer<typeof PublicNewsClusterSchema>;
 export type PublicNewsSnapshot = z.infer<typeof PublicNewsSnapshotSchema>;
 export type PublicNewsEditionSummary = z.infer<typeof PublicNewsEditionSummarySchema>;

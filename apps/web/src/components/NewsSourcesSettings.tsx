@@ -22,6 +22,7 @@ import type {
   NewsRegion,
   NewsSourceItem,
   NewsSourceKind,
+  TestConnectionResult,
   TestNewsSourceResult,
 } from '../types';
 
@@ -31,11 +32,18 @@ interface NewsSourcesSettingsProps {
   newsMaxClusters: number;
   videoMaxPerRun: number;
   newsMaxItemAgeHours: number;
+  readerProfile: string;
+  rsshubBaseUrl: string;
+  testingRsshub?: boolean;
+  rsshubTestResult?: TestConnectionResult;
   onChangeNewsEnabled: (val: boolean) => void;
   onChangeNewsCron: (val: string) => void;
   onChangeNewsMaxClusters: (val: number) => void;
   onChangeVideoMaxPerRun: (val: number) => void;
   onChangeNewsMaxItemAgeHours: (val: number) => void;
+  onChangeReaderProfile: (val: string) => void;
+  onChangeRsshubBaseUrl: (val: string) => void;
+  onTestRsshub: () => void;
 }
 
 type SourceFilterKey = 'all' | 'intl' | 'vn' | 'youtube' | 'reddit';
@@ -63,11 +71,18 @@ export function NewsSourcesSettings({
   newsMaxClusters,
   videoMaxPerRun,
   newsMaxItemAgeHours,
+  readerProfile,
+  rsshubBaseUrl,
+  testingRsshub = false,
+  rsshubTestResult,
   onChangeNewsEnabled,
   onChangeNewsCron,
   onChangeNewsMaxClusters,
   onChangeVideoMaxPerRun,
   onChangeNewsMaxItemAgeHours,
+  onChangeReaderProfile,
+  onChangeRsshubBaseUrl,
+  onTestRsshub,
 }: NewsSourcesSettingsProps) {
   const [sources, setSources] = useState<NewsSourceItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -323,6 +338,81 @@ export function NewsSourcesSettings({
               className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
+        </div>
+
+        <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="reader-profile" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Hồ sơ người đọc (SWOT) — READER_PROFILE
+            </label>
+            <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+              {readerProfile.length}/1500
+            </span>
+          </div>
+          <textarea
+            id="reader-profile"
+            rows={3}
+            maxLength={1500}
+            value={readerProfile}
+            onChange={(e) => onChangeReaderProfile(e.target.value)}
+            placeholder="Mô tả stack, phần cứng, mục tiêu kỹ thuật để cá nhân hóa SWOT khi Tìm hiểu sâu…"
+            className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.5] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Dùng để chấm mức độ liên quan và sinh bảng SWOT theo stack khi bấm Tìm hiểu sâu. Xóa trống và lưu để quay về hồ sơ mặc định.
+          </p>
+        </div>
+
+        <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
+          <label htmlFor="rsshub-base-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
+            RSSHUB_BASE_URL (tùy chọn, dùng sidecar nội bộ cho YouTube &amp; Reddit)
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              id="rsshub-base-url"
+              type="text"
+              value={rsshubBaseUrl}
+              onChange={(e) => onChangeRsshubBaseUrl(e.target.value)}
+              placeholder="http://rsshub:1200"
+              className="num-tabular h-10 sm:h-8 min-w-0 flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+            <button
+              type="button"
+              onClick={onTestRsshub}
+              disabled={testingRsshub}
+              className="radar-transition-surface inline-flex h-10 sm:h-8 shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            >
+              {testingRsshub ? (
+                <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+              ) : (
+                <PlugZap size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              )}
+              <span>Test RSSHub</span>
+            </button>
+          </div>
+          {rsshubTestResult && (
+            <div
+              className={`inline-flex flex-wrap items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[12px] ${
+                rsshubTestResult.ok
+                  ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+                  : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+              }`}
+            >
+              {rsshubTestResult.ok ? (
+                <Check size={13} strokeWidth={1.5} />
+              ) : (
+                <XCircle size={13} strokeWidth={1.5} />
+              )}
+              <span>{rsshubTestResult.message}</span>
+              <span className="num-tabular opacity-80">({rsshubTestResult.latencyMs} ms)</span>
+              {rsshubTestResult.detail && (
+                <span className="text-[var(--text-secondary)]">{rsshubTestResult.detail}</span>
+              )}
+            </div>
+          )}
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Khi để trống hoặc RSSHub tạm lỗi, hệ thống tự động fallback về nguồn trực tiếp.
+          </p>
         </div>
       </div>
 

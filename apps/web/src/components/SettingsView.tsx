@@ -26,7 +26,7 @@ interface SettingsViewProps {
 
 const ALL_ENGINES = ['strata', 'opencode', 'agy', 'hermes'] as const;
 
-type TestTarget = 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram';
+type TestTarget = 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram' | 'rsshub';
 
 function TestButtonWithResult({
   target,
@@ -187,6 +187,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [newsMaxClusters, setNewsMaxClusters] = useState(8);
   const [videoMaxPerRun, setVideoMaxPerRun] = useState(4);
   const [newsMaxItemAgeHours, setNewsMaxItemAgeHours] = useState(72);
+  const [readerProfile, setReaderProfile] = useState('');
+  const [rsshubBaseUrl, setRsshubBaseUrl] = useState('');
 
   // Secret write-only drafts
   const [githubTokenDraft, setGithubTokenDraft] = useState('');
@@ -232,6 +234,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setNewsMaxClusters(res.values.NEWS_MAX_CLUSTERS_PER_RUN ?? 8);
     setVideoMaxPerRun(res.values.VIDEO_MAX_PER_RUN ?? 4);
     setNewsMaxItemAgeHours(res.values.NEWS_MAX_ITEM_AGE_HOURS ?? 72);
+    setReaderProfile(res.values.READER_PROFILE ?? '');
+    setRsshubBaseUrl(res.values.RSSHUB_BASE_URL ?? '');
 
     setGithubTokenDraft('');
     setClearGithubToken(false);
@@ -334,6 +338,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         NEWS_MAX_CLUSTERS_PER_RUN: Number(newsMaxClusters),
         VIDEO_MAX_PER_RUN: Number(videoMaxPerRun),
         NEWS_MAX_ITEM_AGE_HOURS: Number(newsMaxItemAgeHours),
+        READER_PROFILE: readerProfile.trim().slice(0, 1500),
+        RSSHUB_BASE_URL: rsshubBaseUrl.trim(),
       };
 
       if (clearGithubToken) payload.GITHUB_TOKEN = { clear: true };
@@ -1173,6 +1179,19 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           setNewsMaxItemAgeHours(v);
           markDirty();
         }}
+        readerProfile={readerProfile}
+        onChangeReaderProfile={(v) => {
+          setReaderProfile(v);
+          markDirty();
+        }}
+        rsshubBaseUrl={rsshubBaseUrl}
+        onChangeRsshubBaseUrl={(v) => {
+          setRsshubBaseUrl(v);
+          markDirty();
+        }}
+        testingRsshub={testingTarget === 'rsshub'}
+        rsshubTestResult={testResults.rsshub}
+        onTestRsshub={() => void handleTest('rsshub')}
       />
 
       {/* Sticky Bottom Save / Cancel Bar */}

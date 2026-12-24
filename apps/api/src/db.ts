@@ -239,6 +239,23 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 6,
+    name: '006_news_deep_analysis',
+    sql: '',
+    run: (db) => {
+      const cols = db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === 'deep_analysis_json')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN deep_analysis_json TEXT;');
+      }
+      if (!cols.some((c) => c.name === 'deep_analyzed_at')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN deep_analyzed_at TEXT;');
+      }
+      if (!cols.some((c) => c.name === 'deep_engine')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN deep_engine TEXT;');
+      }
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

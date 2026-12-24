@@ -7,6 +7,11 @@ import {
   type DispatchFetchOptions,
 } from '../../../worker/news/fetchers/index.js';
 import { ingestManualNewsLink, type ManualIngestDeps } from '../../../worker/news/ingest.js';
+import {
+  NewsDeepAnalysisSchema,
+  runNewsDeepDive,
+  type NewsDeepAnalysis,
+} from '../../../worker/news/deep-dive.js';
 import type {
   NewsSyncPipelineOptions,
   NewsSyncPipelineResult,
@@ -32,6 +37,7 @@ export interface NewsRouterDeps {
   fetchImpl?: typeof fetch;
   dnsLookup?: (hostname: string) => Promise<string[]>;
   clusterSummarizer?: ManualIngestDeps['clusterSummarizer'];
+  deepDiveRunner?: typeof runNewsDeepDive;
 }
 
 type Row = Record<string, unknown>;
@@ -103,8 +109,21 @@ function parseSourceLinks(raw: unknown): unknown[] {
   }
 }
 
+function parseDeepAnalysis(raw: unknown): NewsDeepAnalysis | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const checked = NewsDeepAnalysisSchema.safeParse(parsed);
+    return checked.success ? checked.data : null;
+  } catch {
+    return null;
+  }
+}
+
 function mapClusterRow(row: Row | undefined) {
   if (!row) return null;
+  const deepEngine =
+    row.deep_engine === 'strata' || row.deep_engine === 'fallback' ? row.deep_engine : null;
   return {
     id: String(row.id),
     headline_vi: String(row.headline_vi ?? ''),
@@ -121,6 +140,9 @@ function mapClusterRow(row: Row | undefined) {
     hero_image_url: row.hero_image_url ? String(row.hero_image_url) : null,
     video_embed_url: row.video_embed_url ? String(row.video_embed_url) : null,
     source_links: parseSourceLinks(row.source_links_json),
+    deep_analysis: parseDeepAnalysis(row.deep_analysis_json),
+    deep_analyzed_at: row.deep_analyzed_at ? String(row.deep_analyzed_at) : null,
+    deep_engine: deepEngine,
     status: (row.status ?? 'pending') as NewsClusterStatus,
     expires_at: String(row.expires_at ?? ''),
     created_at: String(row.created_at ?? ''),
@@ -332,6 +354,102 @@ export function createNewsRouter(
 
       const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
       return c.json({ ok: true, id, status: parsed.data, item: mapClusterRow(row) });
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err) }, 500);
+    }
+  });
+
+  router.post('/clusters/:id/deep-dive', async (c) => {
+    const id = c.req.param('id');
+    try {
+      const clusterRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as
+        | Row
+        | undefined;
+      if (!clusterRow) {
+        return c.json({ ok: false, error: 'Cluster not found' }, 404);
+      }
+
+      const itemRows = db
+        .prepare(
+          `SELECT title, url, summary_raw, media_type, source_id, published_at
+           FROM news_items
+           WHERE cluster_id = ?
+           ORDER BY engagement_score DESC, published_at DESC`,
+        )
+        .all(id) as Array<{
+        title: string;
+        url: string;
+        summary_raw: string;
+        media_type: string;
+        source_id: string;
+        published_at: string | null;
+      }>;
+
+      const sourceLinks = parseSourceLinks(clusterRow.source_links_json)
+        .filter((entry): entry is Record<string, unknown> =>
+          Boolean(entry && typeof entry === 'object'),
+        )
+        .map((entry) => ({
+          title: String(entry.title ?? ''),
+          url: String(entry.url ?? ''),
+          source_id: entry.source_id ? String(entry.source_id) : undefined,
+          kind: entry.kind ? String(entry.kind) : undefined,
+        }))
+        .filter((entry) => entry.url.length > 0);
+
+      const effective = getEffectiveConfig(db, config);
+      const runner = deps.deepDiveRunner ?? runNewsDeepDive;
+      const fetchOptions: DispatchFetchOptions = {};
+      if (deps.fetchImpl) fetchOptions.fetchImpl = deps.fetchImpl;
+      if (deps.dnsLookup) fetchOptions.dnsLookup = deps.dnsLookup;
+
+      const deepAnalysis = await runner(
+        {
+          cluster: {
+            id,
+            headline_vi: String(clusterRow.headline_vi ?? ''),
+            summary_vi: String(clusterRow.summary_vi ?? ''),
+            detail_vi: String(clusterRow.detail_vi ?? ''),
+            takeaway_vi: String(clusterRow.takeaway_vi ?? ''),
+            category: String(clusterRow.category ?? 'AI'),
+            trust_level: (clusterRow.trust_level ?? 'multi_source') as NewsTrustLevel,
+            importance_score: Number(clusterRow.importance_score ?? 0),
+            vn_gap_estimate:
+              clusterRow.vn_gap_estimate == null ? null : Number(clusterRow.vn_gap_estimate),
+            primary_media_type: String(clusterRow.primary_media_type ?? 'article'),
+            source_links: sourceLinks,
+          },
+          items: itemRows,
+          readerProfile: effective.readerProfile ?? '',
+        },
+        {
+          baseUrl: effective.strataBaseUrl,
+          model: effective.strataModel,
+          maxTokens: effective.strataMaxTokens,
+          readTimeoutMs: effective.strataReadTimeoutMs,
+          fetchImpl: deps.fetchImpl,
+          fetchOptions,
+        },
+      );
+
+      db.prepare(
+        `UPDATE news_clusters
+         SET deep_analysis_json = ?, deep_analyzed_at = ?, deep_engine = ?
+         WHERE id = ?`,
+      ).run(
+        JSON.stringify(deepAnalysis),
+        deepAnalysis.analyzed_at,
+        deepAnalysis.engine,
+        id,
+      );
+
+      return c.json({
+        ok: true,
+        cluster_id: id,
+        deep_analysis: deepAnalysis,
+        deep_engine: deepAnalysis.engine,
+        deep_analyzed_at: deepAnalysis.analyzed_at,
+      });
     } catch (err) {
       return c.json({ ok: false, error: errorMessage(err) }, 500);
     }
@@ -644,9 +762,11 @@ export function createNewsRouter(
 
     const start = Date.now();
     try {
+      const effective = getEffectiveConfig(db, config);
       const options: DispatchFetchOptions = {
         timeoutMs: 10000,
         maxBytes: 2 * 1024 * 1024,
+        rsshubBaseUrl: effective.rsshubBaseUrl,
       };
       if (deps.fetchImpl) options.fetchImpl = deps.fetchImpl;
       if (deps.dnsLookup) options.dnsLookup = deps.dnsLookup;

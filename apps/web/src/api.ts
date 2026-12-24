@@ -8,6 +8,7 @@ import type {
   NewsClusterItem,
   NewsClusterStatus,
   NewsClustersResponse,
+  NewsDeepAnalysis,
   NewsRegion,
   NewsSourceItem,
   NewsSourceKind,
@@ -188,7 +189,7 @@ export function saveSettings(
 }
 
 export function testSettingsConnection(
-  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram',
+  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram' | 'rsshub',
 ): Promise<TestConnectionResult> {
   return requestJson<TestConnectionResult>('/api/settings/test', {
     method: 'POST',
@@ -361,5 +362,18 @@ export function ingestNewsLink(payload: {
   return requestJson<{ ok: boolean } & IngestNewsLinkResult>('/api/news/ingest', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function triggerNewsDeepDive(id: string): Promise<{
+  ok: boolean;
+  cluster_id: string;
+  deep_analysis: NewsDeepAnalysis;
+  deep_engine: 'strata' | 'fallback';
+  deep_analyzed_at: string;
+}> {
+  return requestJson(`/api/news/clusters/${encodeURIComponent(id)}/deep-dive`, {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
 }

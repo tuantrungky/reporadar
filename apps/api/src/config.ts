@@ -5,6 +5,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
 
+export const DEFAULT_READER_PROFILE =
+  'Kỹ sư và builder tự host hệ thống AI & tự động hóa: phát triển trên Windows, vận hành Docker trên Linux/NAS gia đình, chạy LLM local (OpenAI-compatible) ưu tiên tối ưu KV cache/quantization/latency, dùng các AI coding agent CLI/IDE (MCP servers, skills), xây dựng web app thực chiến (React/Vite/TypeScript/Hono/SQLite/Vercel), ưu tiên giải pháp mã nguồn mở, chi phí thấp, an toàn bảo mật và đọc nhanh tiếng Việt mỗi sáng.';
+
 export type AuthMode = 'none' | 'passcode' | 'basic';
 export type BridgeMode = 'mock' | 'http';
 
@@ -50,6 +53,8 @@ export interface AppConfig {
   newsMaxClustersPerRun?: number;
   videoMaxPerRun?: number;
   newsMaxItemAgeHours?: number;
+  readerProfile?: string;
+  rsshubBaseUrl?: string;
 }
 
 function parseAuthMode(val: string | undefined): AuthMode {
@@ -163,5 +168,8 @@ export function loadConfig(): AppConfig {
     newsMaxClustersPerRun: parseIntSafe(process.env.NEWS_MAX_CLUSTERS_PER_RUN, 8),
     videoMaxPerRun: parseIntSafe(process.env.VIDEO_MAX_PER_RUN, 4),
     newsMaxItemAgeHours: parseIntSafe(process.env.NEWS_MAX_ITEM_AGE_HOURS, 72),
+    readerProfile:
+      (process.env.READER_PROFILE || '').trim().slice(0, 1500) || DEFAULT_READER_PROFILE,
+    rsshubBaseUrl: (process.env.RSSHUB_BASE_URL || '').trim().replace(/\/+$/, ''),
   };
 }

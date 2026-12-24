@@ -10,7 +10,7 @@ import {
   scrubBotToken,
   sendTelegramBroadcast,
 } from '../../../worker/telegram-broadcast.js';
-import { normalizeTimezone, type AppConfig, type BridgeMode } from './config.js';
+import { DEFAULT_READER_PROFILE, normalizeTimezone, type AppConfig, type BridgeMode } from './config.js';
 
 export function toSyncPipelineConfig(config: AppConfig): SyncPipelineConfig {
   return {
@@ -93,6 +93,8 @@ export interface PublicSettingsResponse {
     NEWS_MAX_CLUSTERS_PER_RUN: number;
     VIDEO_MAX_PER_RUN: number;
     NEWS_MAX_ITEM_AGE_HOURS: number;
+    READER_PROFILE: string;
+    RSSHUB_BASE_URL: string;
     AUTH_MODE: AppConfig['authMode'];
     AUTH_USER: string;
   };
@@ -189,6 +191,28 @@ export const UpdateSettingsSchema = z.object({
   NEWS_MAX_CLUSTERS_PER_RUN: z.number().int().min(1).max(20).optional(),
   VIDEO_MAX_PER_RUN: z.number().int().min(0).max(12).optional(),
   NEWS_MAX_ITEM_AGE_HOURS: z.number().int().min(12).max(720).optional(),
+  READER_PROFILE: z.string().trim().max(1500).optional(),
+  RSSHUB_BASE_URL: z
+    .string()
+    .trim()
+    .max(300)
+    .refine(
+      (v) => {
+        if (!v) return true;
+        try {
+          const parsed = new URL(v);
+          return (
+            (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+            !parsed.username &&
+            !parsed.password
+          );
+        } catch {
+          return false;
+        }
+      },
+      { message: 'RSSHUB_BASE_URL phải là URL http:// hoặc https:// hợp lệ.' },
+    )
+    .optional(),
   GITHUB_TOKEN: SecretPatchSchema,
   AGENT_BRIDGE_TOKEN: SecretPatchSchema,
   WEBHOOK_URL: SecretPatchSchema,
@@ -199,7 +223,7 @@ export const UpdateSettingsSchema = z.object({
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
 
 export const TestConnectionSchema = z.object({
-  target: z.enum(['goodailist', 'github', 'strata', 'bridge', 'webhook', 'telegram']),
+  target: z.enum(['goodailist', 'github', 'strata', 'bridge', 'webhook', 'telegram', 'rsshub']),
 });
 
 export function maskSecretValue(raw: string | undefined | null): { isSet: boolean; masked: string | null } {
@@ -321,6 +345,12 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     newsMaxClustersPerRun: getInt('NEWS_MAX_CLUSTERS_PER_RUN', base.newsMaxClustersPerRun ?? 8),
     videoMaxPerRun: getInt('VIDEO_MAX_PER_RUN', base.videoMaxPerRun ?? 4),
     newsMaxItemAgeHours: getInt('NEWS_MAX_ITEM_AGE_HOURS', base.newsMaxItemAgeHours ?? 72),
+    readerProfile:
+      getStr('READER_PROFILE', base.readerProfile ?? DEFAULT_READER_PROFILE).trim().slice(0, 1500) ||
+      DEFAULT_READER_PROFILE,
+    rsshubBaseUrl: getStr('RSSHUB_BASE_URL', base.rsshubBaseUrl ?? '')
+      .trim()
+      .replace(/\/+$/, ''),
   };
 }
 
@@ -367,6 +397,8 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       NEWS_MAX_CLUSTERS_PER_RUN: effective.newsMaxClustersPerRun ?? 8,
       VIDEO_MAX_PER_RUN: effective.videoMaxPerRun ?? 4,
       NEWS_MAX_ITEM_AGE_HOURS: effective.newsMaxItemAgeHours ?? 72,
+      READER_PROFILE: effective.readerProfile ?? DEFAULT_READER_PROFILE,
+      RSSHUB_BASE_URL: effective.rsshubBaseUrl ?? '',
       AUTH_MODE: effective.authMode,
       AUTH_USER: effective.authUser,
     },
@@ -409,6 +441,8 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       NEWS_MAX_CLUSTERS_PER_RUN: src('NEWS_MAX_CLUSTERS_PER_RUN'),
       VIDEO_MAX_PER_RUN: src('VIDEO_MAX_PER_RUN'),
       NEWS_MAX_ITEM_AGE_HOURS: src('NEWS_MAX_ITEM_AGE_HOURS'),
+      READER_PROFILE: src('READER_PROFILE'),
+      RSSHUB_BASE_URL: src('RSSHUB_BASE_URL'),
     },
   };
 }
@@ -459,6 +493,8 @@ export function updateSettings(
       ['NEWS_MAX_CLUSTERS_PER_RUN', input.NEWS_MAX_CLUSTERS_PER_RUN],
       ['VIDEO_MAX_PER_RUN', input.VIDEO_MAX_PER_RUN],
       ['NEWS_MAX_ITEM_AGE_HOURS', input.NEWS_MAX_ITEM_AGE_HOURS],
+      ['READER_PROFILE', input.READER_PROFILE?.trim().slice(0, 1500)],
+      ['RSSHUB_BASE_URL', input.RSSHUB_BASE_URL?.trim().replace(/\/+$/, '')],
     ];
 
     for (const [k, v] of plainEntries) {
@@ -496,7 +532,7 @@ export function updateSettings(
 export async function testSettingConnection(
   db: Database.Database,
   base: AppConfig,
-  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram',
+  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram' | 'rsshub',
   fetchImpl: typeof fetch = fetch,
 ): Promise<{
   ok: boolean;
@@ -682,6 +718,35 @@ export async function testSettingConnection(
         detail: tgRes.ok
           ? `Đã gửi tới ${channelId}${tgRes.messageId ? ` (tin #${tgRes.messageId})` : ''}`
           : scrubSecretsFromText(tgRes.error ?? 'Telegram request failed', effective),
+      };
+    }
+
+    if (target === 'rsshub') {
+      const rsshubBase = (effective.rsshubBaseUrl ?? '').trim().replace(/\/+$/, '');
+      if (!rsshubBase) {
+        return {
+          ok: false,
+          target,
+          latencyMs: 0,
+          message: 'Chưa cấu hình RSSHUB_BASE_URL',
+          detail: 'Nhập URL RSSHub (ví dụ http://rsshub:1200) và lưu trước khi kiểm tra.',
+        };
+      }
+      let res = await fetchImpl(`${rsshubBase}/healthz`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.status === 404) {
+        res = await fetchImpl(`${rsshubBase}/`, {
+          signal: AbortSignal.timeout(5000),
+        });
+      }
+      const latencyMs = Date.now() - start;
+      return {
+        ok: res.ok,
+        target,
+        latencyMs,
+        message: res.ok ? 'RSSHub sẵn sàng' : `HTTP ${res.status}`,
+        detail: rsshubBase,
       };
     }
 

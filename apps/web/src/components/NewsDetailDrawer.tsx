@@ -3,17 +3,28 @@ import {
   ArrowLeft,
   Check,
   Clock,
+  Compass,
   ExternalLink,
   EyeOff,
+  Loader2,
   Play,
+  RefreshCw,
 } from 'lucide-react';
-import type { NewsClusterItem, NewsClusterStatus, NewsTrustLevel } from '../types';
+import type {
+  NewsClusterItem,
+  NewsClusterStatus,
+  NewsDeepAnalysis,
+  NewsTrustLevel,
+} from '../types';
 
 interface NewsDetailDrawerProps {
   cluster: NewsClusterItem | null;
   busy?: boolean;
+  deepDiving?: boolean;
+  deepDiveError?: string | null;
   onClose: () => void;
   onModerate: (id: string, nextStatus: NewsClusterStatus) => void;
+  onDeepDive: (id: string) => void;
 }
 
 function formatUpdatedAtVi(iso: string): string {
@@ -60,6 +71,243 @@ function isSafeYoutubeNocookieEmbed(url: string | null): url is string {
   return (
     typeof url === 'string' &&
     /^https:\/\/www\.youtube-nocookie\.com\/embed\/[A-Za-z0-9_-]{6,20}/.test(url)
+  );
+}
+
+function actionPriorityBadge(priority: NewsDeepAnalysis['hanh_dong_de_xuat'][number]['muc_uu_tien']): {
+  label: string;
+  cls: string;
+} {
+  if (priority === 'thu_ngay') {
+    return {
+      label: 'Thử ngay',
+      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
+    };
+  }
+  if (priority === 'theo_doi') {
+    return {
+      label: 'Theo dõi',
+      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]',
+    };
+  }
+  return {
+    label: 'Bỏ qua',
+    cls: 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-muted)]',
+  };
+}
+
+function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
+  const deepParagraphs = da.tom_tat_sau
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const swotCards: Array<{
+    title: string;
+    items: string[];
+    cls: string;
+    titleCls: string;
+  }> = [
+    {
+      title: 'Điểm mạnh (S)',
+      items: da.swot.strengths,
+      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)]',
+      titleCls: 'text-[var(--sem-positive)]',
+    },
+    {
+      title: 'Điểm yếu / Rào cản (W)',
+      items: da.swot.weaknesses,
+      cls: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)]',
+      titleCls: 'text-[var(--sem-warning)]',
+    },
+    {
+      title: 'Cơ hội (O)',
+      items: da.swot.opportunities,
+      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)]',
+      titleCls: 'text-[var(--accent-text)]',
+    },
+    {
+      title: 'Rủi ro / Thách thức (T)',
+      items: da.swot.threats,
+      cls: 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)]',
+      titleCls: 'text-[var(--sem-danger)]',
+    },
+  ];
+
+  return (
+    <section
+      aria-label="Phân tích chuyên sâu và SWOT"
+      className="space-y-5 border-b border-[var(--border-hairline)] pb-5"
+    >
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
+            Phân tích chuyên sâu &amp; SWOT
+          </h3>
+          <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+            <span
+              className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+                da.engine === 'strata'
+                  ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+                  : 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
+              }`}
+            >
+              {da.engine === 'strata' ? 'Strata' : 'Dự phòng'}
+            </span>
+            <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
+              Liên quan {da.muc_do_lien_quan}/100
+            </span>
+            <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+              {formatUpdatedAtVi(da.analyzed_at)}
+            </span>
+          </div>
+        </div>
+        <p className="text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+          {da.ly_do_lien_quan}
+        </p>
+      </div>
+
+      <div
+        className="min-w-0 max-w-[70ch] space-y-3 leading-[1.65] text-[var(--text-primary)]"
+        style={{
+          fontSize: 'var(--reader-font-size)',
+          fontFamily: 'var(--reader-font-family)',
+        }}
+      >
+        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          Phân tích chuyên sâu
+        </h4>
+        {deepParagraphs.map((paragraph, idx) => (
+          <p key={idx} className="break-words text-[var(--text-primary)]">
+            {paragraph}
+          </p>
+        ))}
+      </div>
+
+      <div className="space-y-1.5">
+        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          Bối cảnh &amp; tác động
+        </h4>
+        <p className="text-[14px] leading-[1.6] text-[var(--text-secondary)]">
+          {da.boi_canh_va_tac_dong}
+        </p>
+      </div>
+
+      <div className="space-y-1.5">
+        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          Điểm then chốt
+        </h4>
+        <ul className="list-disc space-y-1.5 pl-5 text-[13px] leading-[1.55] text-[var(--text-primary)]">
+          {da.diem_then_chot.map((point, idx) => (
+            <li key={idx} className="break-words">
+              {point}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="space-y-2.5">
+        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          Phân tích SWOT theo stack của bạn
+        </h4>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {swotCards.map((card) => (
+            <div
+              key={card.title}
+              className={`space-y-2 rounded-[8px] border p-3.5 ${card.cls}`}
+            >
+              <div className={`text-[13px] font-semibold ${card.titleCls}`}>
+                {card.title}
+              </div>
+              <ul className="list-disc space-y-1.5 pl-4 text-[13px] leading-[1.5] text-[var(--text-primary)]">
+                {card.items.map((item, idx) => (
+                  <li key={idx} className="break-words">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          Hành động đề xuất
+        </h4>
+        <ul className="space-y-2 text-[13px]">
+          {da.hanh_dong_de_xuat.map((action, idx) => {
+            const pBadge = actionPriorityBadge(action.muc_uu_tien);
+            return (
+              <li key={idx} className="space-y-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${pBadge.cls}`}
+                  >
+                    {pBadge.label}
+                  </span>
+                  <span className="font-medium text-[var(--text-primary)]">{action.buoc}</span>
+                </div>
+                <p className="text-[12px] leading-[1.5] text-[var(--text-secondary)]">
+                  {action.ly_do}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      <div className="space-y-1.5">
+        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          Câu hỏi cần kiểm chứng thêm
+        </h4>
+        <ul className="list-disc space-y-1 pl-5 text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+          {da.cau_hoi_mo.map((question, idx) => (
+            <li key={idx} className="break-words">
+              {question}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="space-y-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-3 text-[12px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-[var(--text-primary)]">
+            Độ tin cậy &amp; nguồn đã đọc
+          </span>
+          <span className="num-tabular text-[var(--text-muted)]">
+            Đã đọc {da.fetched_sources.length} trang nguồn
+          </span>
+        </div>
+        <p className="leading-[1.55] text-[var(--text-secondary)]">{da.do_tin_cay_nguon}</p>
+        {da.fetched_sources.length > 0 && (
+          <ul className="space-y-1 pt-1">
+            {da.fetched_sources.map((src) => (
+              <li key={src.url} className="flex flex-wrap items-center justify-between gap-2">
+                {isSafeHttpsUrl(src.url) ? (
+                  <a
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-w-0 items-center gap-1 text-[var(--accent-text)] hover:underline"
+                  >
+                    <ExternalLink size={12} strokeWidth={1.5} className="shrink-0" />
+                    <span className="truncate">{src.title || src.url}</span>
+                  </a>
+                ) : (
+                  <span className="truncate text-[var(--text-secondary)]">
+                    {src.title || src.url}
+                  </span>
+                )}
+                <span className="num-tabular shrink-0 text-[11px] text-[var(--text-muted)]">
+                  {src.chars} ký tự
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -121,8 +369,11 @@ function DrawerYoutubeFacade({
 export function NewsDetailDrawer({
   cluster,
   busy = false,
+  deepDiving = false,
+  deepDiveError = null,
   onClose,
   onModerate,
+  onDeepDive,
 }: NewsDetailDrawerProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -227,6 +478,22 @@ export function NewsDetailDrawer({
           </button>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy || deepDiving}
+              onClick={() => onDeepDive(cluster.id)}
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+            >
+              {deepDiving ? (
+                <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+              ) : cluster.deep_analysis ? (
+                <RefreshCw size={14} strokeWidth={1.5} />
+              ) : (
+                <Compass size={14} strokeWidth={1.5} />
+              )}
+              <span>{cluster.deep_analysis ? 'Phân tích sâu lại' : 'Tìm hiểu sâu'}</span>
+            </button>
+
             {cluster.status !== 'published' && (
               <button
                 type="button"
@@ -356,6 +623,27 @@ export function NewsDetailDrawer({
               </ul>
             </section>
           )}
+
+          {deepDiving && (
+            <section
+              aria-live="polite"
+              className="flex items-center gap-2.5 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-3 text-[13px] text-[var(--text-primary)]"
+            >
+              <Loader2 size={16} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+              <span>Đang đọc nguồn &amp; phân tích SWOT qua Strata…</span>
+            </section>
+          )}
+
+          {deepDiveError && (
+            <section
+              role="alert"
+              className="rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3.5 py-2.5 text-[13px] text-[var(--sem-danger)]"
+            >
+              {deepDiveError}
+            </section>
+          )}
+
+          {cluster.deep_analysis && <NewsDeepAnalysisSection da={cluster.deep_analysis} />}
 
           <footer className="flex flex-wrap items-center justify-between gap-2 pb-4 text-[12px] text-[var(--text-muted)]">
             <span>Bài do AI tổng hợp từ các nguồn công khai đã trích dẫn.</span>

@@ -605,6 +605,10 @@ export async function executeNewsSyncRun(
       maxVideos: effective.videoMaxPerRun ?? 4,
       maxItemAgeHours: effective.newsMaxItemAgeHours ?? 72,
       ...options,
+      fetchOptions: {
+        rsshubBaseUrl: effective.rsshubBaseUrl,
+        ...(options.fetchOptions ?? {}),
+      },
       onProgress: (progress) => {
         if (willAutoPublish && !progress.running && progress.phase === 'done') {
           newsSyncStatus = {

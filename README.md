@@ -169,3 +169,8 @@
   1. Lấy ID số Telegram cá nhân qua `@userinfobot`.
   2. Vào **Cài đặt → Telegram (Broadcast & Nạp link)**, điền `TELEGRAM_BOT_TOKEN` và `TELEGRAM_ALLOWED_USER_ID` (bắt buộc — bot từ chối chạy nếu thiếu whitelist), bật **`Nhận link FB / X / Reddit / YouTube qua tin nhắn riêng`** rồi lưu.
   3. Nhắn link (có thể kèm đoạn trích cho FB/X) tới bot; mọi tin nhắn từ tài khoản ngoài whitelist đều bị bỏ qua im lặng.
+
+### RSSHub + Redis Sidecar (Portainer Stack)
+- File `deploy/docker-compose.portainer.yml` tích hợp sẵn cặp container nội bộ **`rsshub`** (`diygod/rsshub:latest`, `512m`) và **`rsshub-redis`** (`redis:7-alpine`, `128m`, cache RAM thuần không ghi đĩa trên Synology NAS).
+- Cả hai chỉ giao tiếp trên mạng nội bộ Docker (không mở cổng ra LAN), mặc định truyền `RSSHUB_BASE_URL=http://rsshub:1200` vào `radar` để giảm tải/tránh chặn khi lấy feed YouTube và Reddit; nếu RSSHub lỗi sẽ tự động fallback về nguồn gốc.
+- Có thể khai báo thêm biến môi trường tùy chọn `YOUTUBE_API_KEY` (hoặc `RSSHUB_CACHE_EXPIRE`, mặc định `1800` giây) trong Portainer Stack Environment variables để RSSHub lấy dữ liệu YouTube ổn định hơn.

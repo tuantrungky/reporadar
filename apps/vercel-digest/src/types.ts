@@ -155,6 +155,38 @@ export interface PublicNewsSourceLink {
   kind: string;
 }
 
+export interface NewsDeepAnalysisAction {
+  buoc: string;
+  muc_uu_tien: 'thu_ngay' | 'theo_doi' | 'bo_qua';
+  ly_do: string;
+}
+
+export interface NewsDeepAnalysisFetchedSource {
+  url: string;
+  title: string;
+  chars: number;
+}
+
+export interface NewsDeepAnalysis {
+  tom_tat_sau: string;
+  boi_canh_va_tac_dong: string;
+  diem_then_chot: string[];
+  muc_do_lien_quan: number;
+  ly_do_lien_quan: string;
+  swot: {
+    strengths: string[];
+    weaknesses: string[];
+    opportunities: string[];
+    threats: string[];
+  };
+  hanh_dong_de_xuat: NewsDeepAnalysisAction[];
+  cau_hoi_mo: string[];
+  do_tin_cay_nguon: string;
+  fetched_sources: NewsDeepAnalysisFetchedSource[];
+  engine: 'strata' | 'fallback';
+  analyzed_at: string;
+}
+
 export interface PublicNewsCluster {
   id: string;
   headline_vi: string;
@@ -169,6 +201,7 @@ export interface PublicNewsCluster {
   hero_image_url: string | null;
   video_embed_url: string | null;
   source_links: PublicNewsSourceLink[];
+  deep_analysis?: NewsDeepAnalysis | null;
   updated_at: string;
   expires_at: string;
 }

@@ -11,6 +11,8 @@ services:
     restart: unless-stopped
     init: true
     mem_limit: "768m"
+    depends_on:
+      - rsshub
     # On Synology NAS bind mounts (/volume1/docker/reporadar/data), match host UID:GID (e.g. 1026:100 or 0:0).
     user: "${PUID:-1000}:${PGID:-1000}"
     ports:
@@ -45,9 +47,31 @@ services:
       VERCEL_PUBLISH_URL: "${VERCEL_PUBLISH_URL:-}"
       VERCEL_PUBLISH_TOKEN: "${VERCEL_PUBLISH_TOKEN:-}"
       VERCEL_AUTO_PUBLISH: "${VERCEL_AUTO_PUBLISH:-false}"
+      RSSHUB_BASE_URL: "${RSSHUB_BASE_URL:-http://rsshub:1200}"
       AUTH_MODE: "${AUTH_MODE:-none}"
       AUTH_USER: "${AUTH_USER:-admin}"
       AUTH_PASS: "${AUTH_PASS:-}"
+
+  rsshub:
+    image: diygod/rsshub:latest
+    container_name: reporadar-rsshub
+    restart: unless-stopped
+    mem_limit: "512m"
+    depends_on:
+      - rsshub-redis
+    environment:
+      NODE_ENV: "production"
+      CACHE_TYPE: "redis"
+      REDIS_URL: "redis://rsshub-redis:6379/"
+      CACHE_EXPIRE: "${RSSHUB_CACHE_EXPIRE:-1800}"
+      YOUTUBE_KEY: "${YOUTUBE_API_KEY:-}"
+
+  rsshub-redis:
+    image: redis:7-alpine
+    container_name: reporadar-rsshub-redis
+    restart: unless-stopped
+    mem_limit: "128m"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
 
 volumes:
   radar_data:
