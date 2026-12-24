@@ -449,11 +449,12 @@ export function NewsDetailDrawer({
     }
   };
 
+  const isVn = cluster.region === 'vn';
   const badge = trustBadge(cluster.trust_level);
   const hasVideo =
     cluster.primary_media_type === 'video' &&
     isSafeYoutubeNocookieEmbed(cluster.video_embed_url);
-  const detailText = (cluster.detail_vi ?? '').trim() || cluster.summary_vi;
+  const detailText = isVn ? (cluster.detail_vi ?? '').trim() : (cluster.detail_vi ?? '').trim() || cluster.summary_vi;
   const paragraphs = detailText
     .split(/\n{2,}/)
     .map((p) => p.trim())
@@ -510,7 +511,7 @@ export function NewsDetailDrawer({
               )
             )}
 
-            {deepDiving && onStopDeepDive ? (
+            {!isVn && (deepDiving && onStopDeepDive ? (
               <button
                 type="button"
                 onClick={onStopDeepDive}
@@ -535,7 +536,7 @@ export function NewsDetailDrawer({
                 )}
                 <span>{cluster.deep_analysis ? 'Phân tích sâu lại' : 'Tìm hiểu sâu'}</span>
               </button>
-            )}
+            ))}
 
             {cluster.status !== 'published' && (
               <button
@@ -580,21 +581,32 @@ export function NewsDetailDrawer({
         >
           <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
-              <span
-                className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
-              >
-                {badge.label}
-              </span>
-              <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                {cluster.category}
-              </span>
-              {cluster.vn_gap_estimate !== null && (
-                <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                  Chưa nóng ở VN (ước lượng {cluster.vn_gap_estimate})
+              {!isVn && (
+                <>
+                  <span
+                    className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                  >
+                    {badge.label}
+                  </span>
+                  <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                    {cluster.category}
+                  </span>
+                  {cluster.vn_gap_estimate !== null && (
+                    <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                      Chưa nóng ở VN (ước lượng {cluster.vn_gap_estimate})
+                    </span>
+                  )}
+                  <span className="num-tabular">Điểm {cluster.importance_score}/100</span>
+                </>
+              )}
+              {isVn && cluster.source_links[0]?.source_name && (
+                <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                  {cluster.source_links[0].source_name}
                 </span>
               )}
-              <span className="num-tabular">Điểm {cluster.importance_score}/100</span>
-              <span>·</span>
+              {isVn && cluster.source_links[0]?.author && (
+                <span className="text-[var(--text-secondary)]">{cluster.source_links[0].author}</span>
+              )}
               <span className="num-tabular">Cập nhật lúc {formatUpdatedAtVi(cluster.updated_at)}</span>
             </div>
 
@@ -602,7 +614,22 @@ export function NewsDetailDrawer({
               {cluster.headline_vi}
             </h2>
 
-            {cluster.takeaway_vi && (
+            {isVn && cluster.summary_vi && (
+              <aside
+                aria-label="Tóm tắt nhanh AI"
+                className="space-y-1.5 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-4 py-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-[var(--accent-text)]">Tóm tắt nhanh</span>
+                  <span className="text-[var(--text-muted)]">AI tóm tắt dưới 100 chữ</span>
+                </div>
+                <p className="type-body break-words text-[var(--text-primary)]">
+                  {cluster.summary_vi}
+                </p>
+              </aside>
+            )}
+
+            {!isVn && cluster.takeaway_vi && (
               <div className="type-small rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[var(--text-primary)]">
                 <span className="font-semibold text-[var(--accent-text)]">Điểm cần biết: </span>
                 <span>{cluster.takeaway_vi}</span>
@@ -633,14 +660,25 @@ export function NewsDetailDrawer({
           )}
 
           <section
-            aria-label="Nội dung tóm tắt chi tiết"
+            aria-label={isVn ? 'Nội dung gốc từ RSS/Web' : 'Nội dung tóm tắt chi tiết'}
             className="type-body min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 text-[var(--text-primary)]"
           >
-            {paragraphs.map((paragraph, idx) => (
-              <p key={idx} className="break-words text-[var(--text-primary)]">
-                {paragraph}
+            {isVn && (
+              <h3 className="type-small font-semibold text-[var(--text-secondary)]">
+                Nội dung từ nguồn RSS/Web
+              </h3>
+            )}
+            {paragraphs.length > 0 ? (
+              paragraphs.map((paragraph, idx) => (
+                <p key={idx} className="break-words text-[var(--text-primary)]">
+                  {paragraph}
+                </p>
+              ))
+            ) : (
+              <p className="type-small text-[var(--text-muted)]">
+                Bản tin RSS gốc không kèm nội dung dài. Mở liên kết nguồn bên dưới để đọc đầy đủ.
               </p>
-            ))}
+            )}
           </section>
 
           {cluster.source_links.length > 0 && (
@@ -689,10 +727,14 @@ export function NewsDetailDrawer({
             </section>
           )}
 
-          {cluster.deep_analysis && <NewsDeepAnalysisSection da={cluster.deep_analysis} />}
+          {!isVn && cluster.deep_analysis && <NewsDeepAnalysisSection da={cluster.deep_analysis} />}
 
           <footer className="flex flex-wrap items-center justify-between gap-2 pb-4 text-[12px] text-[var(--text-muted)]">
-            <span>Bài do AI tổng hợp từ các nguồn công khai đã trích dẫn.</span>
+            <span>
+              {isVn
+                ? 'Nội dung gốc từ RSS/Web; khung đầu trang do AI tóm tắt ngắn dưới 100 chữ.'
+                : 'Bài do AI tổng hợp từ các nguồn công khai đã trích dẫn.'}
+            </span>
             <span className="num-tabular">Trạng thái: {cluster.status}</span>
           </footer>
         </div>

@@ -531,21 +531,25 @@ export function NewsTab({
                   className="radar-transition-surface group cursor-pointer space-y-2.5 py-4 first:pt-1 hover:bg-[var(--bg-surface)]/50"
                 >
                   <div className="type-meta flex flex-wrap items-center gap-1.5 text-[var(--text-muted)]">
-                    <span
-                      className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
-                    >
-                      {badge.label}
-                    </span>
-                    <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                      {cluster.category}
-                    </span>
+                    {region !== 'vn' && (
+                      <>
+                        <span
+                          className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                        <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                          {cluster.category}
+                        </span>
+                      </>
+                    )}
                     {cluster.source_links[0]?.source_name && (
                       <span className="font-medium text-[var(--text-secondary)]">
                         {cluster.source_links[0].source_name}
                       </span>
                     )}
                     {cluster.source_links[0]?.author && (
-                      <span>· Tác giả: {cluster.source_links[0].author}</span>
+                      <span>Tác giả: {cluster.source_links[0].author}</span>
                     )}
                     {cluster.vn_gap_estimate !== null && region !== 'vn' && (
                       <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
@@ -565,7 +569,7 @@ export function NewsTab({
                     {cluster.summary_vi}
                   </p>
 
-                  {cluster.takeaway_vi && (
+                  {region !== 'vn' && cluster.takeaway_vi && (
                     <p className="type-small text-[var(--text-primary)]">
                       <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
                       {cluster.takeaway_vi}

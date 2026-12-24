@@ -326,11 +326,11 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
 
   const needsRefresh = useCallback((item: NewsClusterItem) => {
     const isFallback = item.summary_vi.includes('Bản tóm tắt dự phòng');
-    const missingDetail = (item.detail_vi ?? '').trim().length < 180;
+    const missingDetail = region !== 'vn' && (item.detail_vi ?? '').trim().length < 180;
     const missingSourceName =
       item.source_links.length > 0 && !item.source_links[0]?.source_name;
     return isFallback || missingDetail || missingSourceName;
-  }, []);
+  }, [region]);
 
   const displayedItems = useMemo(() => {
     if (!onlyNeedsRefresh) return items;
@@ -943,7 +943,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
           </div>
           <p className="type-small mt-1 text-[var(--text-secondary)]">
             {region === 'vn'
-              ? 'Tổng hợp từ các báo công nghệ Việt Nam (GenK, Tinh tế, VnExpress, Viblo).'
+              ? 'Tin công nghệ Việt Nam từ RSS/Web để đọc thư giãn; AI chỉ tóm tắt ngắn dưới 100 chữ.'
               : 'Tổng hợp đa nguồn quốc tế, lọc nhiễu và duyệt trước khi xuất bản.'}
           </p>
         </div>
@@ -1430,8 +1430,8 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               }`}
             >
               <option value="recent">Mới nhất</option>
-              <option value="vn_gap">Ước lượng VN Gap</option>
-              <option value="importance">Quan trọng</option>
+              {region !== 'vn' && <option value="vn_gap">Ước lượng VN Gap</option>}
+              {region !== 'vn' && <option value="importance">Quan trọng</option>}
             </select>
           </div>
         </div>
@@ -1487,15 +1487,17 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                   <RefreshCw size={12} strokeWidth={1.5} />
                   <span>Tóm tắt lại AI</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={bulkBusy}
-                  onClick={handleBulkDeepDiveClick}
-                  className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90 disabled:opacity-50"
-                >
-                  <FileSearch size={12} strokeWidth={1.5} />
-                  <span>Tìm hiểu sâu</span>
-                </button>
+                {region !== 'vn' && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={handleBulkDeepDiveClick}
+                    className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90 disabled:opacity-50"
+                  >
+                    <FileSearch size={12} strokeWidth={1.5} />
+                    <span>Tìm hiểu sâu</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={bulkBusy}
@@ -1565,21 +1567,25 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
 
                     <div className="min-w-0 flex-1 space-y-2.5">
                       <div className="type-meta flex flex-wrap items-center gap-1.5 text-[var(--text-muted)]">
-                        <span
-                          className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
-                        >
-                          {badge.label}
-                        </span>
-                        <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                          {item.category}
-                        </span>
+                        {region !== 'vn' && (
+                          <>
+                            <span
+                              className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                            >
+                              {badge.label}
+                            </span>
+                            <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                              {item.category}
+                            </span>
+                          </>
+                        )}
                         {item.source_links[0]?.source_name && (
                           <span className="font-medium text-[var(--text-secondary)]">
                             {item.source_links[0].source_name}
                           </span>
                         )}
                         {item.source_links[0]?.author && (
-                          <span>· Tác giả: {item.source_links[0].author}</span>
+                          <span>Tác giả: {item.source_links[0].author}</span>
                         )}
                         {item.vn_gap_estimate !== null && region !== 'vn' && (
                           <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
@@ -1592,7 +1598,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                             <span>Cần làm lại</span>
                           </span>
                         )}
-                        {item.deep_analysis && (
+                        {region !== 'vn' && item.deep_analysis && (
                           <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-positive)]">
                             <BookOpenCheck size={11} strokeWidth={1.5} />
                             <span>
@@ -1600,10 +1606,11 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                             </span>
                           </span>
                         )}
-                        <span className="num-tabular">
-                          Điểm {item.importance_score}
-                        </span>
-                        <span>·</span>
+                        {region !== 'vn' && (
+                          <span className="num-tabular">
+                            Điểm {item.importance_score}
+                          </span>
+                        )}
                         <span className="num-tabular">
                           Cập nhật lúc {formatUpdatedAtVi(item.updated_at)}
                         </span>
@@ -1617,7 +1624,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                         {item.summary_vi}
                       </p>
 
-                      {item.takeaway_vi && (
+                      {region !== 'vn' && item.takeaway_vi && (
                         <p className="type-small text-[var(--text-primary)]">
                           <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
                           {item.takeaway_vi}

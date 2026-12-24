@@ -684,7 +684,7 @@ export async function runNewsSyncPipeline(
         draft.region ?? 'intl',
         summary.headline_vi,
         summary.summary_vi,
-        summary.detail_vi || summary.summary_vi,
+        draft.region === 'vn' ? summary.detail_vi : summary.detail_vi || summary.summary_vi,
         summary.takeaway_vi,
         summary.category,
         trustLevel,
