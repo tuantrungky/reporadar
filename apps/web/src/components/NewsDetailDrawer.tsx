@@ -9,6 +9,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  Square,
 } from 'lucide-react';
 import type {
   NewsClusterItem,
@@ -27,7 +28,9 @@ interface NewsDetailDrawerProps {
   onClose: () => void;
   onModerate: (id: string, nextStatus: NewsClusterStatus) => void;
   onDeepDive: (id: string) => void;
+  onStopDeepDive?: () => void;
   onResummarize?: (id: string) => void;
+  onStopResummarize?: () => void;
 }
 
 function formatUpdatedAtVi(iso: string): string {
@@ -372,7 +375,9 @@ export function NewsDetailDrawer({
   onClose,
   onModerate,
   onDeepDive,
+  onStopDeepDive,
   onResummarize,
+  onStopResummarize,
 }: NewsDetailDrawerProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -479,36 +484,58 @@ export function NewsDetailDrawer({
 
           <div className="flex flex-wrap items-center gap-1.5">
             {onResummarize && (
+              resummarizing && onStopResummarize ? (
+                <button
+                  type="button"
+                  onClick={onStopResummarize}
+                  className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+                >
+                  <Square size={12} strokeWidth={1.75} />
+                  <span>Dừng tóm tắt</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || deepDiving || resummarizing}
+                  onClick={() => onResummarize(cluster.id)}
+                  className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                >
+                  {resummarizing ? (
+                    <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
+                  ) : (
+                    <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                  )}
+                  <span>{resummarizing ? 'Đang tóm tắt…' : 'Tóm tắt lại AI'}</span>
+                </button>
+              )
+            )}
+
+            {deepDiving && onStopDeepDive ? (
+              <button
+                type="button"
+                onClick={onStopDeepDive}
+                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+              >
+                <Square size={12} strokeWidth={1.75} />
+                <span>Dừng phân tích</span>
+              </button>
+            ) : (
               <button
                 type="button"
                 disabled={busy || deepDiving || resummarizing}
-                onClick={() => onResummarize(cluster.id)}
-                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                onClick={() => onDeepDive(cluster.id)}
+                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
               >
-                {resummarizing ? (
-                  <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
+                {deepDiving ? (
+                  <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+                ) : cluster.deep_analysis ? (
+                  <RefreshCw size={14} strokeWidth={1.5} />
                 ) : (
-                  <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                  <Compass size={14} strokeWidth={1.5} />
                 )}
-                <span>{resummarizing ? 'Đang tóm tắt…' : 'Tóm tắt lại AI'}</span>
+                <span>{cluster.deep_analysis ? 'Phân tích sâu lại' : 'Tìm hiểu sâu'}</span>
               </button>
             )}
-
-            <button
-              type="button"
-              disabled={busy || deepDiving || resummarizing}
-              onClick={() => onDeepDive(cluster.id)}
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
-            >
-              {deepDiving ? (
-                <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-              ) : cluster.deep_analysis ? (
-                <RefreshCw size={14} strokeWidth={1.5} />
-              ) : (
-                <Compass size={14} strokeWidth={1.5} />
-              )}
-              <span>{cluster.deep_analysis ? 'Phân tích sâu lại' : 'Tìm hiểu sâu'}</span>
-            </button>
 
             {cluster.status !== 'published' && (
               <button

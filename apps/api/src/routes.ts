@@ -27,9 +27,15 @@ import { getDigestPayload } from './digest.js';
 import { refreshDigestImages } from './digest-images.js';
 import { getHealthSnapshot } from './mock-bridge.js';
 import { createNewsRouter, type NewsRouterDeps } from './news-routes.js';
-import { cancelQueuedJob, enqueueAnalysisJob, getActiveQueueSnapshot } from './queue.js';
+import {
+  cancelAllActiveJobs,
+  cancelQueuedJob,
+  enqueueAnalysisJob,
+  getActiveQueueSnapshot,
+} from './queue.js';
 import {
   executeSyncRun,
+  requestRepoSyncStop,
   startNewsScheduler,
   startSyncScheduler,
 } from './scheduler.js';
@@ -462,6 +468,14 @@ export function createApiRouter(
       : db.prepare('SELECT * FROM analysis_jobs ORDER BY created_at DESC LIMIT 30').all();
 
     return c.json({ items });
+  });
+
+  api.post('/jobs/stop-all', (c) => {
+    return c.json(cancelAllActiveJobs(db));
+  });
+
+  api.post('/sync/stop', (c) => {
+    return c.json(requestRepoSyncStop());
   });
 
   api.delete('/jobs/:id', (c) => {

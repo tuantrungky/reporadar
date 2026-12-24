@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ExternalLink, Loader2, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ExternalLink, Loader2, Search, Square, X } from 'lucide-react';
 import { fetchRawNewsItems, promoteRawNewsItems } from '../api';
 import type { NewsRegion, RawNewsItem, RawNewsItemsResponse } from '../types';
 
@@ -41,6 +41,7 @@ export function RawItemsModal({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [promoting, setPromoting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const promoteAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -102,19 +103,31 @@ export function RawItemsModal({
     setSelectedIds(next);
   };
 
+  const handleStopPromote = () => {
+    promoteAbortRef.current?.abort();
+  };
+
   const handlePromote = async () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
+    const ac = new AbortController();
+    promoteAbortRef.current = ac;
     setPromoting(true);
     setErrorMsg(null);
     try {
-      const res = await promoteRawNewsItems(ids);
+      const res = await promoteRawNewsItems(ids, ac.signal);
       setSelectedIds(new Set());
       onPromoted({ promoted: res.promoted, skipped: res.skipped, failed: res.failed });
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đưa tin vào Chờ duyệt.');
+      if (ac.signal.aborted) {
+        setErrorMsg('Đã dừng đưa tin vào Chờ duyệt.');
+        void loadRaw();
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Không thể đưa tin vào Chờ duyệt.');
+      }
     } finally {
+      promoteAbortRef.current = null;
       setPromoting(false);
     }
   };
@@ -321,6 +334,16 @@ export function RawItemsModal({
             Đã chọn {selectedIds.size}/20 bài
           </span>
           <div className="flex items-center gap-2">
+            {promoting && (
+              <button
+                type="button"
+                onClick={handleStopPromote}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+              >
+                <Square size={12} strokeWidth={1.75} />
+                <span>Dừng</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={promoting}

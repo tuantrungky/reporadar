@@ -17,6 +17,7 @@ import {
   Rss,
   Search,
   Send,
+  Square,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ import {
   ingestNewsLink,
   publishNewsToVercel,
   resummarizeNewsCluster,
+  stopNewsSync,
   triggerNewsDeepDive,
   triggerNewsSync,
   updateNewsClusterStatus,
@@ -199,6 +201,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     currentTitle: string;
   } | null>(null);
   const bulkResummarizeCancelRef = useRef(false);
+  const bulkResummarizeAbortRef = useRef<AbortController | null>(null);
 
   const [items, setItems] = useState<NewsClusterItem[]>([]);
   const [counts, setCounts] = useState<{ published: number; pending: number; hidden: number }>({
@@ -208,6 +211,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
   });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [stoppingSync, setStoppingSync] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -238,6 +242,9 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     skipped: number;
   } | null>(null);
   const bulkDeepDiveCancelRef = useRef(false);
+  const bulkDeepDiveAbortRef = useRef<AbortController | null>(null);
+  const singleDeepDiveAbortRef = useRef<AbortController | null>(null);
+  const singleResummarizeAbortRef = useRef<AbortController | null>(null);
 
   // Quick manual link ingest panel
   const [showIngest, setShowIngest] = useState(false);
@@ -362,6 +369,25 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
       window.clearInterval(timer);
     };
   }, [isStatusRunning, pollStatusOnce]);
+
+  const handleStopNewsSync = async () => {
+    setStoppingSync(true);
+    try {
+      await stopNewsSync();
+      setFeedback({
+        kind: 'ok',
+        text: 'Đã gửi yêu cầu dừng quét tin. Hệ thống sẽ dừng ngay sau nguồn/bài hiện tại và giữ lại các tin đã tải.',
+      });
+      await pollStatusOnce();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không gửi được lệnh dừng quét tin.',
+      });
+    } finally {
+      setStoppingSync(false);
+    }
+  };
 
   const handleSync = async () => {
     setSyncing(true);
@@ -498,11 +524,17 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     return items.find((item) => item.id === drawerClusterId) ?? null;
   }, [drawerClusterId, items]);
 
+  const handleStopSingleDeepDive = () => {
+    singleDeepDiveAbortRef.current?.abort();
+  };
+
   const handleDeepDive = async (id: string) => {
+    const ac = new AbortController();
+    singleDeepDiveAbortRef.current = ac;
     setDeepDiveBusyId(id);
     setDeepDiveError(null);
     try {
-      const res = await triggerNewsDeepDive(id);
+      const res = await triggerNewsDeepDive(id, ac.signal);
       setItems((prev) =>
         prev.map((item) =>
           item.id === id
@@ -517,10 +549,15 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         ),
       );
     } catch (err) {
-      setDeepDiveError(
-        err instanceof Error ? err.message : 'Không thể phân tích sâu cụm tin này.',
-      );
+      if (ac.signal.aborted) {
+        setDeepDiveError('Đã dừng Tìm hiểu sâu theo yêu cầu.');
+      } else {
+        setDeepDiveError(
+          err instanceof Error ? err.message : 'Không thể phân tích sâu cụm tin này.',
+        );
+      }
     } finally {
+      singleDeepDiveAbortRef.current = null;
       setDeepDiveBusyId(null);
     }
   };
@@ -566,7 +603,9 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
       });
 
       try {
-        const res = await triggerNewsDeepDive(target.id);
+        const ac = new AbortController();
+        bulkDeepDiveAbortRef.current = ac;
+        const res = await triggerNewsDeepDive(target.id, ac.signal);
         succeeded += 1;
         setItems((prev) =>
           prev.map((item) =>
@@ -582,8 +621,9 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
           ),
         );
       } catch {
-        failed += 1;
+        if (!bulkDeepDiveCancelRef.current) failed += 1;
       } finally {
+        bulkDeepDiveAbortRef.current = null;
         setDeepDiveBusyId(null);
       }
     }
@@ -633,11 +673,17 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     }
   };
 
+  const handleStopSingleResummarize = () => {
+    singleResummarizeAbortRef.current?.abort();
+  };
+
   const handleResummarizeOne = async (id: string) => {
+    const ac = new AbortController();
+    singleResummarizeAbortRef.current = ac;
     setResummarizeBusyId(id);
     setDeepDiveError(null);
     try {
-      const res = await resummarizeNewsCluster(id);
+      const res = await resummarizeNewsCluster(id, ac.signal);
       if (res.item) {
         setItems((prev) => prev.map((it) => (it.id === id ? res.item : it)));
       }
@@ -648,8 +694,13 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
           : `Đã tóm tắt lại AI theo định dạng mới: ${res.item.headline_vi}`,
       });
     } catch (err) {
-      setDeepDiveError(err instanceof Error ? err.message : 'Không tóm tắt lại được bài này.');
+      if (ac.signal.aborted) {
+        setDeepDiveError('Đã dừng tóm tắt lại AI theo yêu cầu.');
+      } else {
+        setDeepDiveError(err instanceof Error ? err.message : 'Không tóm tắt lại được bài này.');
+      }
     } finally {
+      singleResummarizeAbortRef.current = null;
       setResummarizeBusyId(null);
     }
   };
@@ -683,15 +734,18 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         currentTitle: target.headline_vi,
       });
       try {
-        const res = await resummarizeNewsCluster(target.id);
+        const ac = new AbortController();
+        bulkResummarizeAbortRef.current = ac;
+        const res = await resummarizeNewsCluster(target.id, ac.signal);
         if (res.item) {
           setItems((prev) => prev.map((it) => (it.id === target.id ? res.item : it)));
         }
         if (res.usedFallback) fallbackCount += 1;
         else succeeded += 1;
       } catch {
-        failed += 1;
+        if (!bulkResummarizeCancelRef.current) failed += 1;
       } finally {
+        bulkResummarizeAbortRef.current = null;
         setResummarizeBusyId(null);
       }
     }
@@ -900,6 +954,17 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               {syncStatus.sourcesFailed > 0 && (
                 <span className="text-[var(--sem-danger)]">Lỗi {syncStatus.sourcesFailed}</span>
               )}
+              {syncStatus.running && (
+                <button
+                  type="button"
+                  disabled={stoppingSync}
+                  onClick={() => void handleStopNewsSync()}
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <Square size={11} strokeWidth={2} />
+                  <span>{stoppingSync ? 'Đang dừng…' : 'Dừng quét'}</span>
+                </button>
+              )}
               {syncStatus.recentLogs.length > 0 && (
                 <button
                   type="button"
@@ -964,10 +1029,11 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               type="button"
               onClick={() => {
                 bulkResummarizeCancelRef.current = true;
+                bulkResummarizeAbortRef.current?.abort();
               }}
-              className="rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              className="rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
             >
-              Dừng sau bài này
+              Dừng ngay
             </button>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
@@ -1008,10 +1074,11 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               type="button"
               onClick={() => {
                 bulkDeepDiveCancelRef.current = true;
+                bulkDeepDiveAbortRef.current?.abort();
               }}
-              className="rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              className="rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
             >
-              Dừng sau bài này
+              Dừng ngay
             </button>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
@@ -1580,7 +1647,9 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         }}
         onModerate={(id, status) => void handleModerate(id, status)}
         onDeepDive={(id) => void handleDeepDive(id)}
+        onStopDeepDive={handleStopSingleDeepDive}
         onResummarize={(id) => void handleResummarizeOne(id)}
+        onStopResummarize={handleStopSingleResummarize}
       />
     </div>
   );

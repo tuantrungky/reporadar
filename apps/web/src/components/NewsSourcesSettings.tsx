@@ -9,6 +9,7 @@ import {
   PlugZap,
   Plus,
   RefreshCw,
+  Square,
   Trash2,
   X,
   XCircle,
@@ -18,6 +19,7 @@ import {
   deleteNewsSource,
   fetchNewsSources,
   reorderNewsSources,
+  stopNewsSync,
   testNewsSource,
   triggerNewsSync,
   updateNewsSource,
@@ -333,19 +335,31 @@ export function NewsSourcesSettings({
           </h2>
         </div>
 
-        <button
-          type="button"
-          onClick={handleNewsSync}
-          disabled={syncing}
-          className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-        >
-          {syncing ? (
-            <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-          ) : (
-            <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+        <div className="flex items-center gap-2">
+          {syncing && (
+            <button
+              type="button"
+              onClick={() => void stopNewsSync()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+            >
+              <Square size={12} strokeWidth={2} />
+              <span>Dừng quét</span>
+            </button>
           )}
-          <span>{syncing ? 'Đang quét tin…' : 'Quét tin ngay'}</span>
-        </button>
+          <button
+            type="button"
+            onClick={handleNewsSync}
+            disabled={syncing}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+          >
+            {syncing ? (
+              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+            ) : (
+              <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            )}
+            <span>{syncing ? 'Đang quét tin…' : 'Quét tin ngay'}</span>
+          </button>
+        </div>
       </div>
 
       {syncToast && (

@@ -329,6 +329,7 @@ export interface SummarizeNewsOptions {
   readTimeoutMs?: number;
   maxTokens?: number;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
   maxClusters?: number;
   maxVideos?: number;
 }
@@ -366,6 +367,18 @@ export async function summarizeNewsClusterWithStrata(
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), readTimeoutMs);
+  const onExternalAbort = () => controller.abort(options.signal?.reason);
+  if (options.signal) {
+    if (options.signal.aborted) {
+      clearTimeout(timer);
+      return {
+        summary: buildFallbackClusterSummary(cluster),
+        usedFallback: true,
+        error: 'Đã dừng bởi người dùng',
+      };
+    }
+    options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
 
   try {
     const response = await fetchImpl(`${baseUrl}/chat/completions`, {
@@ -430,6 +443,9 @@ export async function summarizeNewsClusterWithStrata(
     };
   } finally {
     clearTimeout(timer);
+    if (options.signal) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 

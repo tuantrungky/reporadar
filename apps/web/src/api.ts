@@ -103,6 +103,27 @@ export function cancelJob(jobId: string): Promise<{ ok: boolean; job?: AnalysisJ
   );
 }
 
+export function stopAllJobs(): Promise<{ ok: boolean; cancelled: number }> {
+  return requestJson<{ ok: boolean; cancelled: number }>('/api/jobs/stop-all', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function stopRepoSync(): Promise<{ ok: boolean; wasRunning: boolean }> {
+  return requestJson<{ ok: boolean; wasRunning: boolean }>('/api/sync/stop', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function stopNewsSync(): Promise<{ ok: boolean; wasRunning: boolean }> {
+  return requestJson<{ ok: boolean; wasRunning: boolean }>('/api/news/sync/stop', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export function fetchHealth(): Promise<HealthResponse> {
   return requestJson('/api/health');
 }
@@ -297,7 +318,10 @@ export function fetchRawNewsItems(params: {
   return requestJson<RawNewsItemsResponse>(`/api/news/raw-items?${qs.toString()}`);
 }
 
-export function promoteRawNewsItems(ids: string[]): Promise<{
+export function promoteRawNewsItems(
+  ids: string[],
+  signal?: AbortSignal,
+): Promise<{
   ok: boolean;
   promoted: number;
   skipped: number;
@@ -307,6 +331,7 @@ export function promoteRawNewsItems(ids: string[]): Promise<{
   return requestJson('/api/news/raw-items/promote', {
     method: 'POST',
     body: JSON.stringify({ ids }),
+    signal,
   });
 }
 
@@ -420,7 +445,10 @@ export function ingestNewsLink(payload: {
   });
 }
 
-export function triggerNewsDeepDive(id: string): Promise<{
+export function triggerNewsDeepDive(
+  id: string,
+  signal?: AbortSignal,
+): Promise<{
   ok: boolean;
   cluster_id: string;
   deep_analysis: NewsDeepAnalysis;
@@ -430,6 +458,7 @@ export function triggerNewsDeepDive(id: string): Promise<{
   return requestJson(`/api/news/clusters/${encodeURIComponent(id)}/deep-dive`, {
     method: 'POST',
     body: JSON.stringify({}),
+    signal,
   });
 }
 
@@ -444,7 +473,10 @@ export function backfillNewsMetadata(): Promise<{
   });
 }
 
-export function resummarizeNewsCluster(id: string): Promise<{
+export function resummarizeNewsCluster(
+  id: string,
+  signal?: AbortSignal,
+): Promise<{
   ok: boolean;
   usedFallback: boolean;
   error?: string;
@@ -453,5 +485,6 @@ export function resummarizeNewsCluster(id: string): Promise<{
   return requestJson(`/api/news/clusters/${encodeURIComponent(id)}/resummarize`, {
     method: 'POST',
     body: JSON.stringify({}),
+    signal,
   });
 }

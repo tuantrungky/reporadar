@@ -205,10 +205,9 @@ async function runMockAnalysisJob(db: Database.Database, job: AnalysisJobRow): P
       finishedAt,
     );
 
-    db.prepare(`UPDATE analysis_jobs SET status = 'done', updated_at = ? WHERE id = ?`).run(
-      finishedAt,
-      job.id,
-    );
+    db.prepare(
+      `UPDATE analysis_jobs SET status = 'done', updated_at = ? WHERE id = ? AND status IN ('queued', 'running')`,
+    ).run(finishedAt, job.id);
   })();
 }
 
@@ -250,11 +249,16 @@ async function runQueueLoop(db: Database.Database, baseConfig: AppConfig): Promi
         } else {
           await runMockAnalysisJob(db, nextJob);
         }
-        processedCount += 1;
+        const postStatusRow = db
+          .prepare(`SELECT status FROM analysis_jobs WHERE id = ?`)
+          .get(nextJob.id) as { status: string } | undefined;
+        if (postStatusRow?.status === 'done') {
+          processedCount += 1;
+        }
       } catch (err) {
         try {
           db.prepare(
-            `UPDATE analysis_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?`,
+            `UPDATE analysis_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('queued', 'running')`,
           ).run(
             err instanceof Error ? err.message : 'Queue execution failed',
             new Date().toISOString(),
@@ -442,6 +446,18 @@ export function cancelQueuedJob(db: Database.Database, jobId: string): CancelJob
     };
   }
   return { ok: true, job: current };
+}
+
+export function cancelAllActiveJobs(db: Database.Database): { ok: boolean; cancelled: number } {
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      `UPDATE analysis_jobs
+       SET status = 'failed', error = 'Đã dừng tất cả bởi người dùng', updated_at = ?
+       WHERE status IN ('queued', 'running')`,
+    )
+    .run(now);
+  return { ok: true, cancelled: res.changes };
 }
 
 export function getActiveQueueSnapshot(db: Database.Database): ActiveQueueSnapshot {

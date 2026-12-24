@@ -48,6 +48,7 @@ export interface NewsSyncProgress {
   finishedAt: string | null;
   lastError: string | null;
   recentLogs: string[];
+  cancelled?: boolean;
 }
 
 export interface NewsSyncPipelineOptions {
@@ -61,6 +62,7 @@ export interface NewsSyncPipelineOptions {
   rateLimitMs?: number;
   retryDelayMs?: number;
   maxRetries?: number;
+  signal?: AbortSignal;
   sleepFn?: (ms: number) => Promise<void>;
   onProgress?: (progress: NewsSyncProgress) => void;
   fetchOptions?: DispatchFetchOptions;
@@ -277,7 +279,24 @@ export async function runNewsSyncPipeline(
   const ttlDays = options.ttlDays ?? DEFAULT_TTL_DAYS;
   const rateLimitMs = options.rateLimitMs ?? DEFAULT_POLITE_DELAY_MS;
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_POLITE_DELAY_MS;
-  const sleepFn = options.sleepFn ?? defaultSleep;
+  const rawSleepFn = options.sleepFn ?? defaultSleep;
+  const signal = options.signal;
+  const sleepFn = (ms: number) => {
+    if (!signal) return rawSleepFn(ms);
+    if (signal.aborted) return Promise.resolve();
+    if (options.sleepFn) return rawSleepFn(ms);
+    return new Promise<void>((resolve) => {
+      const t = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(t);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  };
   const sourceFetcher = options.sourceFetcher ?? fetchNewsSource;
   const clusterSummarizer = options.clusterSummarizer ?? summarizeNewsClusterWithStrata;
 
@@ -373,6 +392,7 @@ export async function runNewsSyncPipeline(
   let completedSources = 0;
 
   const pollOneSource = async (source: NewsSourceRecord): Promise<void> => {
+    if (signal?.aborted) return;
     sourcesScanned += 1;
     progress.phase = 'fetching';
     progress.currentSourceName = source.name;
@@ -497,11 +517,34 @@ export async function runNewsSyncPipeline(
 
   const runLane = async (lane: NewsSourceRecord[]) => {
     for (const source of lane) {
+      if (signal?.aborted) break;
       await pollOneSource(source);
     }
   };
 
   await Promise.all([runLane(youtubeLane), runLane(redditLane), runLane(webLane)]);
+
+  if (signal?.aborted) {
+    progress.running = false;
+    progress.phase = 'done';
+    progress.cancelled = true;
+    progress.finishedAt = new Date().toISOString();
+    pushLog(`Đã dừng khi đang tải nguồn (${completedSources}/${sources.length} nguồn).`);
+    emitProgress();
+    return {
+      sourcesScanned,
+      sourcesFailed,
+      itemsIngested,
+      itemsSkippedOld,
+      clustersCreated: 0,
+      publishedCount: 0,
+      pendingCount: 0,
+      hiddenCount: 0,
+      slopFilteredCount: 0,
+      expiredCount,
+      notes: [...notes, 'cancelled=true'],
+    };
+  }
 
   // 3. Load unclustered fresh intl items + recent VN items (within vnWindowHours) from DB
   progress.phase = 'clustering';
@@ -677,6 +720,11 @@ export async function runNewsSyncPipeline(
 
   let fallbackCount = 0;
   for (let i = 0; i < selected.length; i += 1) {
+    if (signal?.aborted) {
+      pushLog(`Đã dừng khi đang tóm tắt AI (${i}/${selected.length} cụm).`);
+      emitProgress();
+      break;
+    }
     const draft = selected[i]!;
     progress.clusterIndex = i + 1;
     progress.currentClusterTitle = draft.primary_title;
@@ -686,7 +734,15 @@ export async function runNewsSyncPipeline(
     if (draft.is_ai_slop_media) {
       summary = buildFallbackClusterSummary(draft);
     } else {
-      const res = await clusterSummarizer(draft, options.summarizeOptions);
+      const res = await clusterSummarizer(draft, {
+        ...(options.summarizeOptions ?? {}),
+        signal,
+      });
+      if (signal?.aborted) {
+        pushLog(`Đã dừng khi đang tóm tắt AI (${i}/${selected.length} cụm).`);
+        emitProgress();
+        break;
+      }
       summary = res.summary;
       if (res.usedFallback) {
         fallbackCount += 1;
@@ -710,12 +766,18 @@ export async function runNewsSyncPipeline(
     persistCluster(draft, summary, draft.trust_level);
   }
 
+  if (signal?.aborted && !notes.includes('cancelled=true')) {
+    notes.push('cancelled=true');
+  }
   progress.running = false;
   progress.phase = 'done';
+  progress.cancelled = Boolean(signal?.aborted);
   progress.finishedAt = new Date().toISOString();
   const fallbackNote = fallbackCount > 0 ? `, ${fallbackCount} dự phòng` : '';
   pushLog(
-    `Hoàn tất: ${clustersCreated} cụm (${publishedCount} đã đăng, ${pendingCount} chờ duyệt${fallbackNote})`,
+    signal?.aborted
+      ? `Đã dừng theo yêu cầu: ${clustersCreated} cụm đã lưu (${publishedCount} đã đăng, ${pendingCount} chờ duyệt)`
+      : `Hoàn tất: ${clustersCreated} cụm (${publishedCount} đã đăng, ${pendingCount} chờ duyệt${fallbackNote})`,
   );
   emitProgress();
 

@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Download, HardDrive, Loader2, RefreshCw, RotateCw, X } from 'lucide-react';
-import type { ActiveQueueSnapshot, HealthResponse, SyncRun } from '../types';
+import { useEffect, useState } from 'react';
+import { Download, HardDrive, Loader2, RefreshCw, RotateCw, Square, X } from 'lucide-react';
+import { fetchNewsStatus, stopAllJobs, stopNewsSync, stopRepoSync } from '../api';
+import type { ActiveQueueSnapshot, HealthResponse, NewsSyncStatus, SyncRun } from '../types';
 import { formatDateTime } from '../utils/format';
 
 interface SystemLogsProps {
@@ -123,6 +124,58 @@ export function SystemLogs({
   onCancelQueuedJob,
 }: SystemLogsProps) {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [stoppingAll, setStoppingAll] = useState(false);
+  const [stoppingNews, setStoppingNews] = useState(false);
+  const [stoppingRepo, setStoppingRepo] = useState(false);
+  const [newsStatus, setNewsStatus] = useState<NewsSyncStatus | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const poll = () => {
+      fetchNewsStatus()
+        .then((s) => {
+          if (alive) setNewsStatus(s);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const handleStopAll = async () => {
+    setStoppingAll(true);
+    try {
+      await stopAllJobs();
+      onRefreshHealth();
+    } finally {
+      setStoppingAll(false);
+    }
+  };
+
+  const handleStopNews = async () => {
+    setStoppingNews(true);
+    try {
+      await stopNewsSync();
+      const s = await fetchNewsStatus().catch(() => null);
+      if (s) setNewsStatus(s);
+    } finally {
+      setStoppingNews(false);
+    }
+  };
+
+  const handleStopRepo = async () => {
+    setStoppingRepo(true);
+    try {
+      await stopRepoSync();
+      onRefreshHealth();
+    } finally {
+      setStoppingRepo(false);
+    }
+  };
   const services = health?.services ?? [];
   const storage = health?.storage;
   const totalDbBytes = (storage?.db_bytes ?? 0) + (storage?.db_wal_bytes ?? 0);
@@ -155,6 +208,17 @@ export function SystemLogs({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {syncing && (
+              <button
+                type="button"
+                disabled={stoppingRepo}
+                onClick={() => void handleStopRepo()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+              >
+                <Square size={12} strokeWidth={2} />
+                <span>{stoppingRepo ? 'Đang dừng…' : 'Dừng sync'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onTriggerSync}
@@ -228,15 +292,52 @@ export function SystemLogs({
         </div>
       </header>
 
+      {newsStatus?.running && (
+        <section className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-4 py-3 text-[13px]">
+          <div className="flex min-w-0 items-center gap-2">
+            <Loader2 size={15} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+            <span className="font-medium text-[var(--text-primary)]">
+              Đang quét Tin tức AI:
+            </span>
+            <span className="num-tabular truncate text-[var(--text-secondary)]">
+              {newsStatus.phase === 'summarizing'
+                ? `Tóm tắt ${newsStatus.clusterIndex}/${newsStatus.clusterTotal}`
+                : `Tải nguồn ${newsStatus.sourceIndex}/${newsStatus.sourceTotal}`}
+              {newsStatus.currentSourceName ? ` · ${newsStatus.currentSourceName}` : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={stoppingNews}
+            onClick={() => void handleStopNews()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+          >
+            <Square size={12} strokeWidth={2} />
+            <span>{stoppingNews ? 'Đang dừng…' : 'Dừng quét tin'}</span>
+          </button>
+        </section>
+      )}
+
       {hasActiveQueue && activeQueue && (
         <section className="space-y-2.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
               Hàng đợi phân tích (FIFO)
             </h3>
-            <span className="num-tabular text-[12px] text-[var(--text-muted)]">
-              {activeQueue.active_count} job đang hoạt động
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+                {activeQueue.active_count} job đang hoạt động
+              </span>
+              <button
+                type="button"
+                disabled={stoppingAll}
+                onClick={() => void handleStopAll()}
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+              >
+                <Square size={11} strokeWidth={2} />
+                <span>{stoppingAll ? 'Đang dừng…' : 'Dừng tất cả'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="divide-y divide-[var(--border-hairline)] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">

@@ -37,6 +37,33 @@ let syncInFlight = false;
 let activeTasks: ScheduledTask[] = [];
 let newsSyncInFlight = false;
 let activeNewsTasks: ScheduledTask[] = [];
+let newsSyncAbortController: AbortController | null = null;
+let repoSyncAbortController: AbortController | null = null;
+
+export function requestNewsSyncStop(): { ok: boolean; wasRunning: boolean } {
+  if (!newsSyncInFlight || !newsSyncAbortController) {
+    return { ok: true, wasRunning: false };
+  }
+  newsSyncAbortController.abort('user_stop');
+  newsSyncStatus = {
+    ...newsSyncStatus,
+    cancelled: true,
+    recentLogs: [...newsSyncStatus.recentLogs, 'Đang gửi yêu cầu dừng quét tin…'].slice(-12),
+  };
+  return { ok: true, wasRunning: true };
+}
+
+export function requestRepoSyncStop(): { ok: boolean; wasRunning: boolean } {
+  if (!syncInFlight || !repoSyncAbortController) {
+    return { ok: true, wasRunning: false };
+  }
+  repoSyncAbortController.abort('user_stop');
+  return { ok: true, wasRunning: true };
+}
+
+export function isRepoSyncRunning(): boolean {
+  return syncInFlight;
+}
 
 const INITIAL_NEWS_SYNC_STATUS: NewsSyncProgress = {
   running: false,
@@ -159,6 +186,7 @@ async function runPrioritySyncRun(
   db: Database.Database,
   effective: AppConfig,
   trigger: 'cron' | 'manual',
+  signal?: AbortSignal,
 ) {
   const syncId = `sync-${crypto.randomUUID().slice(0, 8)}`;
   const startedAt = new Date().toISOString();
@@ -397,6 +425,10 @@ async function runPrioritySyncRun(
     let queuedCount = 0;
 
     for (const item of toAnalyze) {
+      if (signal?.aborted) {
+        notes.push('cancelled=true');
+        break;
+      }
       try {
         let targetRepoId = item.repoId;
         if (!targetRepoId) {
@@ -429,7 +461,8 @@ async function runPrioritySyncRun(
       notes.push(`queued=${queuedCount}`);
     }
 
-    if (effective.enableHermesNotify && effective.webhookUrl && (newCount > 0 || newReleaseCount > 0)) {
+    const wasCancelled = Boolean(signal?.aborted);
+    if (!wasCancelled && effective.enableHermesNotify && effective.webhookUrl && (newCount > 0 || newReleaseCount > 0)) {
       const notifyRes = await sendDigestNotification({
         webhookUrl: effective.webhookUrl,
         scannedCount,
@@ -445,6 +478,7 @@ async function runPrioritySyncRun(
     // If no AI jobs were queued (e.g. all unchanged), publish refreshed rankings immediately;
     // otherwise queue.ts will auto-publish once all queued jobs drain cleanly.
     if (
+      !wasCancelled &&
       queuedCount === 0 &&
       effective.vercelAutoPublish &&
       effective.vercelPublishUrl &&
@@ -480,7 +514,13 @@ async function runPrioritySyncRun(
       }
     }
 
-    const finalStatus = errorCount === 0 ? 'ok' : newCount + newReleaseCount > 0 ? 'partial' : 'failed';
+    const finalStatus = wasCancelled
+      ? 'partial'
+      : errorCount === 0
+        ? 'ok'
+        : newCount + newReleaseCount > 0
+          ? 'partial'
+          : 'failed';
     db.prepare(`
       UPDATE sync_runs
       SET status = ?, scanned_count = ?, new_count = ?, new_release_count = ?,
@@ -526,15 +566,17 @@ export async function executeSyncRun(
     throw new Error('Sync already in progress');
   }
   syncInFlight = true;
+  repoSyncAbortController = new AbortController();
   try {
     const effective = getEffectiveConfig(db, baseConfig);
     const hasStrata = effective.analyzerChain.some((e) => e.trim().toLowerCase() === 'strata');
     if (effective.bridgeMode === 'mock' && !hasStrata) {
       return runMockSync(db, trigger);
     }
-    return await runPrioritySyncRun(db, effective, trigger);
+    return await runPrioritySyncRun(db, effective, trigger, repoSyncAbortController.signal);
   } finally {
     syncInFlight = false;
+    repoSyncAbortController = null;
   }
 }
 
@@ -583,6 +625,8 @@ export async function executeNewsSyncRun(
     throw new Error('News sync already in progress');
   }
   newsSyncInFlight = true;
+  newsSyncAbortController = new AbortController();
+  const runSignal = newsSyncAbortController.signal;
   const startedAt = new Date().toISOString();
   newsSyncStatus = {
     ...INITIAL_NEWS_SYNC_STATUS,
@@ -604,13 +648,14 @@ export async function executeNewsSyncRun(
       maxClusters: effective.newsMaxClustersPerRun ?? 8,
       maxVideos: effective.videoMaxPerRun ?? 4,
       maxItemAgeHours: effective.newsMaxItemAgeHours ?? 72,
+      signal: runSignal,
       ...options,
       fetchOptions: {
         rsshubBaseUrl: effective.rsshubBaseUrl,
         ...(options.fetchOptions ?? {}),
       },
       onProgress: (progress) => {
-        if (willAutoPublish && !progress.running && progress.phase === 'done') {
+        if (willAutoPublish && !runSignal.aborted && !progress.running && progress.phase === 'done') {
           newsSyncStatus = {
             ...progress,
             running: true,
@@ -635,7 +680,7 @@ export async function executeNewsSyncRun(
       },
     });
 
-    if (willAutoPublish) {
+    if (willAutoPublish && !runSignal.aborted) {
       newsSyncStatus = {
         ...newsSyncStatus,
         running: true,
@@ -704,6 +749,7 @@ export async function executeNewsSyncRun(
     throw err;
   } finally {
     newsSyncInFlight = false;
+    newsSyncAbortController = null;
   }
 }
 

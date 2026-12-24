@@ -35,7 +35,11 @@ import type {
   NewsTrustLevel,
 } from '../../../worker/news/types.js';
 import type { AppConfig } from './config.js';
-import { executeNewsSyncRun, getNewsSyncStatus } from './scheduler.js';
+import {
+  executeNewsSyncRun,
+  getNewsSyncStatus,
+  requestNewsSyncStop,
+} from './scheduler.js';
 import { formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
 
 export interface NewsRouterDeps {
@@ -602,6 +606,7 @@ export function createNewsRouter(
         model: effective.strataModel,
         readTimeoutMs: effective.strataReadTimeoutMs,
         maxTokens: effective.strataMaxTokens,
+        signal: c.req.raw.signal,
       });
       const summary: NewsClusterSummary = sumRes.summary;
       const nowIso = new Date().toISOString();
@@ -786,6 +791,10 @@ export function createNewsRouter(
     } catch (err) {
       return c.json({ ok: false, error: errorMessage(err) }, 500);
     }
+  });
+
+  router.post('/sync/stop', (c) => {
+    return c.json(requestNewsSyncStop());
   });
 
   router.post('/sync', async (c) => {
@@ -1009,6 +1018,7 @@ export function createNewsRouter(
     const clusterIds: string[] = [];
 
     for (const rawId of uniqueIds) {
+      if (c.req.raw.signal.aborted) break;
       const row = db
         .prepare(
           `SELECT ni.*, COALESCE(ns.name, ni.source_id) AS source_name,
@@ -1088,6 +1098,7 @@ export function createNewsRouter(
           model: effective.strataModel,
           readTimeoutMs: effective.strataReadTimeoutMs,
           maxTokens: effective.strataMaxTokens,
+          signal: c.req.raw.signal,
         });
         const summary: NewsClusterSummary = sumRes.summary;
 
@@ -1138,11 +1149,21 @@ export function createNewsRouter(
         promoted += 1;
         clusterIds.push(clusterId);
       } catch {
+        if (c.req.raw.signal.aborted) {
+          break;
+        }
         failed += 1;
       }
     }
 
-    return c.json({ ok: true, promoted, skipped, failed, clusterIds });
+    return c.json({
+      ok: true,
+      promoted,
+      skipped,
+      failed,
+      cancelled: c.req.raw.signal.aborted,
+      clusterIds,
+    });
   });
 
   router.get('/sources', (c) => {
