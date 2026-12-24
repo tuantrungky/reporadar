@@ -437,19 +437,20 @@ export function NewsTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:w-auto">
-            <select
-              aria-label="Lọc loại nguồn"
-              value={kindFilter}
-              onChange={(e) => setKindFilter(e.target.value)}
-              className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
-            >
-              <option value="all">Mọi loại nguồn</option>
-              <option value="rss">Web RSS</option>
-              <option value="youtube">YouTube</option>
-              <option value="reddit">Reddit</option>
-              <option value="hn">Hacker News</option>
-              <option value="vn_rss">Báo VN</option>
-            </select>
+            {region !== 'vn' && (
+              <select
+                aria-label="Lọc loại nguồn"
+                value={kindFilter}
+                onChange={(e) => setKindFilter(e.target.value)}
+                className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+              >
+                <option value="all">Mọi loại nguồn</option>
+                <option value="rss">Web RSS</option>
+                <option value="youtube">YouTube</option>
+                <option value="reddit">Reddit</option>
+                <option value="hn">Hacker News</option>
+              </select>
+            )}
 
             {sourceOptions.length > 0 && (
               <select

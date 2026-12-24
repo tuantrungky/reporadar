@@ -288,4 +288,79 @@ describe('Source reorder, raw-items picker, per-source cap & VN region pipeline'
     expect(cluster.region).toBe('vn');
     db.close();
   });
+
+  it('backfills metadata on old clusters and resummarizes while preserving status and deep_analysis', async () => {
+    const db = openDatabase(':memory:');
+    db.prepare(
+      `INSERT INTO news_sources (id, name, kind, url, channel_id, weight, sort_order, max_items_per_run, enabled, region, created_at)
+       VALUES ('src-vn', 'GenK', 'vn_rss', 'https://genk.vn/rss', NULL, 1.0, 10, 10, 1, 'vn', '2026-12-20T00:00:00Z')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO news_clusters (
+        id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
+        importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media, primary_media_type,
+        source_links_json, deep_analysis_json, status, expires_at, created_at, updated_at
+      ) VALUES (
+        'clu-old-1', 'intl', 'Old English Title', 'Bản tóm tắt dự phòng', '', 'Takeaway', 'AI', 'rumor',
+        34, 34, 1, 0, 'article',
+        '[{"title":"GenK Post","url":"https://genk.vn/old-post","source_id":"src-vn","kind":"vn_rss"}]',
+        '{"keep":true}',
+        'published', '2026-12-31T00:00:00Z', '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z'
+      )`,
+    ).run();
+    db.prepare(
+      `INSERT INTO news_items (
+        id, source_id, external_id, url, canonical_url, title, summary_raw, author, media_type,
+        engagement_score, region, published_at, fetched_at, cluster_id, is_manual
+      ) VALUES (
+        'ni-old-1', 'src-vn', NULL, 'https://genk.vn/old-post', 'https://genk.vn/old-post',
+        'GenK Post', 'Mô tả cũ', 'Hoàng Nam', 'article', 5, 'vn',
+        '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z', 'clu-old-1', 0
+      )`,
+    ).run();
+
+    const router = createNewsRouter(db, loadConfig(), {
+      clusterSummarizer: async () => ({
+        usedFallback: false,
+        summary: {
+          headline_vi: 'Tiêu đề tiếng Việt mới',
+          summary_vi: 'Tóm tắt mới đầy đủ.',
+          detail_vi: 'Nội dung chi tiết dài hơn nhiều theo định dạng mới.',
+          takeaway_vi: 'Điểm hành động mới.',
+          category: 'AI',
+          trust_level: 'official',
+          importance_score: 78,
+          safety_ok: true,
+        },
+      }),
+    });
+
+    const bfRes = await router.request('/clusters/backfill-metadata', { method: 'POST' });
+    const bfBody = (await bfRes.json()) as { updated: number };
+    expect(bfBody.updated).toBe(1);
+
+    const afterBf = db
+      .prepare('SELECT region, source_links_json FROM news_clusters WHERE id = ?')
+      .get('clu-old-1') as { region: string; source_links_json: string };
+    expect(afterBf.region).toBe('vn');
+    const links = JSON.parse(afterBf.source_links_json) as Array<{ source_name?: string; author?: string }>;
+    expect(links[0]?.source_name).toBe('GenK');
+    expect(links[0]?.author).toBe('Hoàng Nam');
+
+    const rsRes = await router.request('/clusters/clu-old-1/resummarize', { method: 'POST' });
+    expect(rsRes.status).toBe(200);
+    const updated = db
+      .prepare('SELECT headline_vi, importance_score, status, deep_analysis_json FROM news_clusters WHERE id = ?')
+      .get('clu-old-1') as {
+      headline_vi: string;
+      importance_score: number;
+      status: string;
+      deep_analysis_json: string;
+    };
+    expect(updated.headline_vi).toBe('Tiêu đề tiếng Việt mới');
+    expect(updated.importance_score).toBe(78);
+    expect(updated.status).toBe('published');
+    expect(updated.deep_analysis_json).toBe('{"keep":true}');
+    db.close();
+  });
 });

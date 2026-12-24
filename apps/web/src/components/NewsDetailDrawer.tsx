@@ -23,9 +23,11 @@ interface NewsDetailDrawerProps {
   busy?: boolean;
   deepDiving?: boolean;
   deepDiveError?: string | null;
+  resummarizing?: boolean;
   onClose: () => void;
   onModerate: (id: string, nextStatus: NewsClusterStatus) => void;
   onDeepDive: (id: string) => void;
+  onResummarize?: (id: string) => void;
 }
 
 function formatUpdatedAtVi(iso: string): string {
@@ -366,9 +368,11 @@ export function NewsDetailDrawer({
   busy = false,
   deepDiving = false,
   deepDiveError = null,
+  resummarizing = false,
   onClose,
   onModerate,
   onDeepDive,
+  onResummarize,
 }: NewsDetailDrawerProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -474,9 +478,25 @@ export function NewsDetailDrawer({
           </button>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {onResummarize && (
+              <button
+                type="button"
+                disabled={busy || deepDiving || resummarizing}
+                onClick={() => onResummarize(cluster.id)}
+                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+              >
+                {resummarizing ? (
+                  <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
+                ) : (
+                  <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                )}
+                <span>{resummarizing ? 'Đang tóm tắt…' : 'Tóm tắt lại AI'}</span>
+              </button>
+            )}
+
             <button
               type="button"
-              disabled={busy || deepDiving}
+              disabled={busy || deepDiving || resummarizing}
               onClick={() => onDeepDive(cluster.id)}
               className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
             >

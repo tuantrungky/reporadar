@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Database,
   ExternalLink,
   EyeOff,
   FileSearch,
@@ -16,15 +17,18 @@ import {
   Rss,
   Search,
   Send,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import {
+  backfillNewsMetadata,
   bulkUpdateNewsClusterStatus,
   fetchNewsClusters,
   fetchNewsSources,
   fetchNewsStatus,
   ingestNewsLink,
   publishNewsToVercel,
+  resummarizeNewsCluster,
   triggerNewsDeepDive,
   triggerNewsSync,
   updateNewsClusterStatus,
@@ -185,6 +189,16 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
   const [showRawModal, setShowRawModal] = useState(false);
+  const [onlyNeedsRefresh, setOnlyNeedsRefresh] = useState(false);
+  const [backfilling, setBackfilling] = useState(false);
+  const [resummarizeBusyId, setResummarizeBusyId] = useState<string | null>(null);
+  const [bulkResummarizeProgress, setBulkResummarizeProgress] = useState<{
+    running: boolean;
+    currentIndex: number;
+    total: number;
+    currentTitle: string;
+  } | null>(null);
+  const bulkResummarizeCancelRef = useRef(false);
 
   const [items, setItems] = useState<NewsClusterItem[]>([]);
   const [counts, setCounts] = useState<{ published: number; pending: number; hidden: number }>({
@@ -298,12 +312,25 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     setPage(1);
   }, []);
 
+  const needsRefresh = useCallback((item: NewsClusterItem) => {
+    const isFallback = item.summary_vi.includes('Bản tóm tắt dự phòng');
+    const missingDetail = (item.detail_vi ?? '').trim().length < 180;
+    const missingSourceName =
+      item.source_links.length > 0 && !item.source_links[0]?.source_name;
+    return isFallback || missingDetail || missingSourceName;
+  }, []);
+
+  const displayedItems = useMemo(() => {
+    if (!onlyNeedsRefresh) return items;
+    return items.filter(needsRefresh);
+  }, [items, needsRefresh, onlyNeedsRefresh]);
+
   const pagedItems = useMemo(() => {
-    const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+    const totalPages = Math.max(1, Math.ceil(displayedItems.length / pageSize));
     const safePage = Math.min(Math.max(1, page), totalPages);
     const start = (safePage - 1) * pageSize;
-    return items.slice(start, start + pageSize);
-  }, [items, page, pageSize]);
+    return displayedItems.slice(start, start + pageSize);
+  }, [displayedItems, page, pageSize]);
 
   const pollStatusOnce = useCallback(async () => {
     try {
@@ -586,6 +613,105 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     });
   };
 
+  const handleBackfillMetadata = async () => {
+    setBackfilling(true);
+    setFeedback(null);
+    try {
+      const res = await backfillNewsMetadata();
+      setFeedback({
+        kind: 'ok',
+        text: `Đã đồng bộ metadata (tên nguồn, tác giả, vùng) cho ${res.updated}/${res.scanned} cụm tin cũ.`,
+      });
+      await loadClusters();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Đồng bộ metadata thất bại.',
+      });
+    } finally {
+      setBackfilling(false);
+    }
+  };
+
+  const handleResummarizeOne = async (id: string) => {
+    setResummarizeBusyId(id);
+    setDeepDiveError(null);
+    try {
+      const res = await resummarizeNewsCluster(id);
+      if (res.item) {
+        setItems((prev) => prev.map((it) => (it.id === id ? res.item : it)));
+      }
+      setFeedback({
+        kind: res.usedFallback ? 'error' : 'ok',
+        text: res.usedFallback
+          ? `Tóm tắt lại rơi về dự phòng: ${res.error ?? 'lỗi không rõ'}`
+          : `Đã tóm tắt lại AI theo định dạng mới: ${res.item.headline_vi}`,
+      });
+    } catch (err) {
+      setDeepDiveError(err instanceof Error ? err.message : 'Không tóm tắt lại được bài này.');
+    } finally {
+      setResummarizeBusyId(null);
+    }
+  };
+
+  const handleBulkResummarize = async () => {
+    const targets = items.filter((item) => selectedIds.has(item.id));
+    if (targets.length === 0) return;
+
+    bulkResummarizeCancelRef.current = false;
+    setBulkBusy(true);
+    setFeedback(null);
+    let succeeded = 0;
+    let fallbackCount = 0;
+    let failed = 0;
+
+    setBulkResummarizeProgress({
+      running: true,
+      currentIndex: 0,
+      total: targets.length,
+      currentTitle: '',
+    });
+
+    for (let i = 0; i < targets.length; i += 1) {
+      if (bulkResummarizeCancelRef.current) break;
+      const target = targets[i]!;
+      setResummarizeBusyId(target.id);
+      setBulkResummarizeProgress({
+        running: true,
+        currentIndex: i + 1,
+        total: targets.length,
+        currentTitle: target.headline_vi,
+      });
+      try {
+        const res = await resummarizeNewsCluster(target.id);
+        if (res.item) {
+          setItems((prev) => prev.map((it) => (it.id === target.id ? res.item : it)));
+        }
+        if (res.usedFallback) fallbackCount += 1;
+        else succeeded += 1;
+      } catch {
+        failed += 1;
+      } finally {
+        setResummarizeBusyId(null);
+      }
+    }
+
+    const cancelled = bulkResummarizeCancelRef.current;
+    bulkResummarizeCancelRef.current = false;
+    setBulkBusy(false);
+    setBulkResummarizeProgress(null);
+    setSelectedIds(new Set());
+
+    const parts = [`${succeeded}/${targets.length} bài thành công`];
+    if (fallbackCount > 0) parts.push(`${fallbackCount} dự phòng`);
+    if (failed > 0) parts.push(`${failed} lỗi`);
+    if (cancelled) parts.push('đã dừng');
+    setFeedback({
+      kind: failed > 0 && succeeded === 0 ? 'error' : 'ok',
+      text: `Tóm tắt lại AI hàng loạt: ${parts.join(', ')}.`,
+    });
+  };
+
   const handleBulkDeepDiveClick = () => {
     const selected = items.filter((item) => selectedIds.has(item.id));
     if (selected.length === 0) return;
@@ -662,6 +788,20 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={backfilling}
+            onClick={() => void handleBackfillMetadata()}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+          >
+            {backfilling ? (
+              <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
+            ) : (
+              <Database size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            )}
+            <span>Đồng bộ metadata</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowRawModal(true)}
@@ -802,6 +942,49 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               ))}
             </ul>
           )}
+        </section>
+      )}
+
+      {bulkResummarizeProgress && bulkResummarizeProgress.running && (
+        <section
+          aria-label="Tiến độ Tóm tắt lại AI"
+          className="space-y-2 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[12px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+              <span className="num-tabular font-medium text-[var(--text-primary)]">
+                Đang tóm tắt lại {bulkResummarizeProgress.currentIndex}/{bulkResummarizeProgress.total}:
+              </span>
+              <span className="truncate text-[var(--text-secondary)]">
+                {bulkResummarizeProgress.currentTitle}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                bulkResummarizeCancelRef.current = true;
+              }}
+              className="rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              Dừng sau bài này
+            </button>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
+            <div
+              className="h-full bg-[var(--accent)]"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round(
+                    (bulkResummarizeProgress.currentIndex /
+                      Math.max(1, bulkResummarizeProgress.total)) *
+                      100,
+                  ),
+                )}%`,
+              }}
+            />
+          </div>
         </section>
       )}
 
@@ -953,20 +1136,21 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:col-span-2 sm:grid-cols-3">
-            <select
-              aria-label="Loại nguồn"
-              value={kindFilter}
-              onChange={(e) => setKindFilter(e.target.value as 'all' | NewsSourceKind)}
-              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
-            >
-              <option value="all">Mọi loại nguồn</option>
-              <option value="rss">Web RSS</option>
-              <option value="youtube">YouTube</option>
-              <option value="reddit">Reddit</option>
-              <option value="hn">Hacker News</option>
-              <option value="vn_rss">Báo VN</option>
-              <option value="manual">Nạp tay</option>
-            </select>
+            {region !== 'vn' && (
+              <select
+                aria-label="Loại nguồn"
+                value={kindFilter}
+                onChange={(e) => setKindFilter(e.target.value as 'all' | NewsSourceKind)}
+                className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+              >
+                <option value="all">Mọi loại nguồn</option>
+                <option value="rss">Web RSS</option>
+                <option value="youtube">YouTube</option>
+                <option value="reddit">Reddit</option>
+                <option value="hn">Hacker News</option>
+                <option value="manual">Nạp tay</option>
+              </select>
+            )}
 
             <select
               aria-label="Nguồn cụ thể"
@@ -1030,21 +1214,45 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         <div className="space-y-3">
           {/* Bulk Selection Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px]">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--text-primary)]">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                onChange={toggleSelectAll}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span>Chọn tất cả ({items.length})</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleSelectAll}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+                <span>Chọn tất cả ({displayedItems.length})</span>
+              </label>
+
+              <button
+                type="button"
+                onClick={() => setOnlyNeedsRefresh((v) => !v)}
+                className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[12px] font-medium ${
+                  onlyNeedsRefresh
+                    ? 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <TriangleAlert size={12} strokeWidth={1.5} />
+                <span>Cần làm lại ({items.filter(needsRefresh).length})</span>
+              </button>
+            </div>
 
             {selectedIds.size > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="num-tabular pr-1 font-medium text-[var(--accent-text)]">
                   {selectedIds.size} đã chọn
                 </span>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkResummarize()}
+                  className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-warning)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <RefreshCw size={12} strokeWidth={1.5} />
+                  <span>Tóm tắt lại AI</span>
+                </button>
                 <button
                   type="button"
                   disabled={bulkBusy}
@@ -1142,6 +1350,12 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                         {item.vn_gap_estimate !== null && region !== 'vn' && (
                           <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                             Chưa nóng ở VN (ước lượng {item.vn_gap_estimate})
+                          </span>
+                        )}
+                        {needsRefresh(item) && (
+                          <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]">
+                            <TriangleAlert size={11} strokeWidth={1.5} />
+                            <span>Cần làm lại</span>
                           </span>
                         )}
                         {item.deep_analysis && (
@@ -1250,7 +1464,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
             })}
           </div>
           <PaginationBar
-            totalItems={items.length}
+            totalItems={displayedItems.length}
             page={page}
             pageSize={pageSize}
             onPageChange={handlePageChange}
@@ -1350,6 +1564,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         cluster={drawerCluster}
         busy={Boolean(drawerCluster && busyId === drawerCluster.id)}
         deepDiving={Boolean(drawerCluster && deepDiveBusyId === drawerCluster.id)}
+        resummarizing={Boolean(drawerCluster && resummarizeBusyId === drawerCluster.id)}
         deepDiveError={deepDiveError}
         onClose={() => {
           setDeepDiveError(null);
@@ -1357,6 +1572,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         }}
         onModerate={(id, status) => void handleModerate(id, status)}
         onDeepDive={(id) => void handleDeepDive(id)}
+        onResummarize={(id) => void handleResummarizeOne(id)}
       />
     </div>
   );

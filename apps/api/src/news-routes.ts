@@ -358,6 +358,296 @@ export function createNewsRouter(
     }
   });
 
+  router.post('/clusters/backfill-metadata', (c) => {
+    try {
+      const clusters = db
+        .prepare('SELECT id, region, source_links_json, updated_at FROM news_clusters')
+        .all() as Array<{
+        id: string;
+        region: string | null;
+        source_links_json: string | null;
+        updated_at: string;
+      }>;
+
+      const sourceRows = db
+        .prepare('SELECT id, name, kind, region FROM news_sources')
+        .all() as Array<{
+        id: string;
+        name: string;
+        kind: NewsSourceKind;
+        region: NewsRegion;
+      }>;
+      const sourceById = new Map(sourceRows.map((s) => [s.id, s]));
+
+      const itemRows = db
+        .prepare(
+          `SELECT cluster_id, source_id, url, canonical_url, author, region
+             FROM news_items
+            WHERE cluster_id IS NOT NULL`,
+        )
+        .all() as Array<{
+        cluster_id: string;
+        source_id: string;
+        url: string;
+        canonical_url: string;
+        author: string | null;
+        region: NewsRegion;
+      }>;
+      const itemsByCluster = new Map<string, typeof itemRows>();
+      for (const row of itemRows) {
+        const list = itemsByCluster.get(row.cluster_id) ?? [];
+        list.push(row);
+        itemsByCluster.set(row.cluster_id, list);
+      }
+
+      const updateStmt = db.prepare(
+        'UPDATE news_clusters SET region = ?, source_links_json = ?, updated_at = ? WHERE id = ?',
+      );
+      const nowIso = new Date().toISOString();
+      let updated = 0;
+
+      db.transaction(() => {
+        for (const clu of clusters) {
+          const linked = itemsByCluster.get(clu.id) ?? [];
+          const links = parseSourceLinks(clu.source_links_json);
+          let nextLinksChanged = false;
+
+          const enrichedLinks = links.map((rawEntry) => {
+            if (!rawEntry || typeof rawEntry !== 'object') return rawEntry;
+            const entry = { ...(rawEntry as Record<string, unknown>) };
+            const srcId = typeof entry.source_id === 'string' ? entry.source_id : '';
+            const srcMeta = srcId ? sourceById.get(srcId) : undefined;
+            const linkUrl = typeof entry.url === 'string' ? entry.url.trim().replace(/\/+$/, '') : '';
+            const matchedItem = linked.find((it) => {
+              const u1 = it.url.trim().replace(/\/+$/, '');
+              const u2 = it.canonical_url.trim().replace(/\/+$/, '');
+              return (linkUrl && (u1 === linkUrl || u2 === linkUrl)) || (srcId && it.source_id === srcId);
+            });
+
+            if (srcMeta && entry.source_name !== srcMeta.name) {
+              entry.source_name = srcMeta.name;
+              nextLinksChanged = true;
+            }
+            if (srcMeta && !entry.kind) {
+              entry.kind = srcMeta.kind;
+              nextLinksChanged = true;
+            }
+            const resolvedRegion = srcMeta?.region ?? matchedItem?.region;
+            if (resolvedRegion && entry.region !== resolvedRegion) {
+              entry.region = resolvedRegion;
+              nextLinksChanged = true;
+            }
+            if (!entry.author && matchedItem?.author) {
+              entry.author = matchedItem.author;
+              nextLinksChanged = true;
+            }
+            return entry;
+          });
+
+          const inferredRegion: NewsRegion =
+            clu.id.startsWith('clu-vn-') ||
+            (linked.length > 0 && linked.every((it) => it.region === 'vn')) ||
+            (enrichedLinks.length > 0 &&
+              enrichedLinks.every(
+                (l) => l && typeof l === 'object' && (l as Record<string, unknown>).region === 'vn',
+              ))
+              ? 'vn'
+              : 'intl';
+          const prevRegion = clu.region === 'vn' ? 'vn' : 'intl';
+          const regionChanged = prevRegion !== inferredRegion;
+
+          if (nextLinksChanged || regionChanged) {
+            updateStmt.run(
+              inferredRegion,
+              JSON.stringify(enrichedLinks),
+              nowIso,
+              clu.id,
+            );
+            updated += 1;
+          }
+        }
+      })();
+
+      return c.json({ ok: true, scanned: clusters.length, updated });
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err) }, 500);
+    }
+  });
+
+  router.post('/clusters/:id/resummarize', async (c) => {
+    const id = c.req.param('id');
+    try {
+      const clusterRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as
+        | Row
+        | undefined;
+      if (!clusterRow) {
+        return c.json({ ok: false, error: 'Cluster not found' }, 404);
+      }
+
+      const itemRows = db
+        .prepare(
+          `SELECT ni.*, COALESCE(ns.name, ni.source_id) AS source_name,
+                  COALESCE(ns.kind, 'rss') AS source_kind,
+                  COALESCE(ns.weight, 1.0) AS source_weight
+             FROM news_items ni
+             LEFT JOIN news_sources ns ON ns.id = ni.source_id
+            WHERE ni.cluster_id = ?
+            ORDER BY ni.engagement_score DESC, ni.published_at DESC`,
+        )
+        .all(id) as Row[];
+
+      const existingLinks = parseSourceLinks(clusterRow.source_links_json)
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'));
+
+      const sourceRows = db
+        .prepare('SELECT id, name, kind, region FROM news_sources')
+        .all() as Array<{ id: string; name: string; kind: NewsSourceKind; region: NewsRegion }>;
+      const sourceById = new Map(sourceRows.map((s) => [s.id, s]));
+
+      const enrichedLinks = existingLinks.map((entry) => {
+        const srcId = String(entry.source_id ?? '');
+        const srcMeta = sourceById.get(srcId);
+        const linkUrl = String(entry.url ?? '').trim().replace(/\/+$/, '');
+        const matched = itemRows.find((it) => {
+          const u1 = String(it.url ?? '').trim().replace(/\/+$/, '');
+          const u2 = String(it.canonical_url ?? '').trim().replace(/\/+$/, '');
+          return (linkUrl && (u1 === linkUrl || u2 === linkUrl)) || (srcId && String(it.source_id) === srcId);
+        });
+        return {
+          title: String(entry.title ?? matched?.title ?? srcMeta?.name ?? 'Nguồn'),
+          url: String(entry.url ?? matched?.url ?? ''),
+          source_id: srcId,
+          kind: String(entry.kind ?? srcMeta?.kind ?? matched?.source_kind ?? 'rss') as NewsSourceKind,
+          ...(srcMeta?.name || matched?.source_name
+            ? { source_name: String(srcMeta?.name ?? matched?.source_name) }
+            : {}),
+          region: (srcMeta?.region ?? matched?.region ?? (clusterRow.region === 'vn' ? 'vn' : 'intl')) as NewsRegion,
+          ...(entry.author || matched?.author
+            ? { author: String(entry.author ?? matched?.author) }
+            : {}),
+        };
+      });
+
+      const region: NewsRegion =
+        clusterRow.region === 'vn' ||
+        id.startsWith('clu-vn-') ||
+        (itemRows.length > 0 && itemRows.every((r) => r.region === 'vn'))
+          ? 'vn'
+          : 'intl';
+
+      const draftItems =
+        itemRows.length > 0
+          ? itemRows.map((r) => ({
+              id: String(r.id),
+              source_id: String(r.source_id),
+              source_name: String(r.source_name ?? r.source_id),
+              source_kind: String(r.source_kind ?? 'rss') as NewsSourceKind,
+              source_weight: Number(r.source_weight ?? 1),
+              external_id: r.external_id ? String(r.external_id) : null,
+              url: String(r.url),
+              canonical_url: String(r.canonical_url || r.url),
+              title: String(r.title),
+              summary_raw: String(r.summary_raw ?? ''),
+              author: r.author ? String(r.author) : null,
+              media_type: (r.media_type ?? 'article') as NewsMediaType,
+              thumbnail_url: r.thumbnail_url ? String(r.thumbnail_url) : null,
+              embed_url: r.embed_url ? String(r.embed_url) : null,
+              engagement_score: Number(r.engagement_score ?? 0),
+              region: (r.region === 'vn' ? 'vn' : 'intl') as NewsRegion,
+              published_at: r.published_at ? String(r.published_at) : null,
+            }))
+          : enrichedLinks.map((link, idx) => ({
+              source_id: link.source_id || `src-${idx}`,
+              source_name: link.source_name,
+              source_kind: link.kind,
+              source_weight: 1,
+              external_id: null,
+              url: link.url,
+              canonical_url: link.url,
+              title: link.title || String(clusterRow.headline_vi ?? ''),
+              summary_raw: String(clusterRow.summary_vi ?? ''),
+              author: link.author ?? null,
+              media_type: (clusterRow.primary_media_type ?? 'article') as NewsMediaType,
+              thumbnail_url: null,
+              embed_url: null,
+              engagement_score: Number(clusterRow.importance_score ?? 0),
+              region,
+              published_at: null,
+            }));
+
+      const primaryTitle =
+        String(draftItems[0]?.title ?? clusterRow.headline_vi ?? 'Cập nhật AI');
+      const draft: NewsClusterDraft = {
+        id,
+        region,
+        primary_title: primaryTitle,
+        primary_media_type: (clusterRow.primary_media_type ?? 'article') as NewsMediaType,
+        hero_image_url: clusterRow.hero_image_url ? String(clusterRow.hero_image_url) : null,
+        video_embed_url: clusterRow.video_embed_url ? String(clusterRow.video_embed_url) : null,
+        items: draftItems,
+        vn_matches: [],
+        vn_match_count: 0,
+        intl_heat_score: Number(clusterRow.importance_score ?? 50),
+        vn_gap_estimate: clusterRow.vn_gap_estimate == null ? 0 : Number(clusterRow.vn_gap_estimate),
+        trust_level: (clusterRow.trust_level ?? 'multi_source') as NewsTrustLevel,
+        is_ai_slop_media: toBoolean(clusterRow.is_ai_slop_media),
+        has_manual_item: itemRows.some((r) => Number(r.is_manual ?? 0) === 1),
+        source_links: enrichedLinks,
+      };
+
+      const effective = getEffectiveConfig(db, config);
+      const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
+      const sumRes = await summarizer(draft, {
+        baseUrl: effective.strataBaseUrl,
+        model: effective.strataModel,
+        readTimeoutMs: effective.strataReadTimeoutMs,
+        maxTokens: effective.strataMaxTokens,
+      });
+      const summary: NewsClusterSummary = sumRes.summary;
+      const nowIso = new Date().toISOString();
+
+      // Keep existing moderation `status` and existing `deep_analysis_json` untouched!
+      db.prepare(
+        `UPDATE news_clusters
+         SET region = ?,
+             headline_vi = ?,
+             summary_vi = ?,
+             detail_vi = ?,
+             takeaway_vi = ?,
+             category = ?,
+             trust_level = ?,
+             importance_score = ?,
+             safety_ok = ?,
+             source_links_json = ?,
+             updated_at = ?
+         WHERE id = ?`,
+      ).run(
+        region,
+        summary.headline_vi,
+        summary.summary_vi,
+        summary.detail_vi || summary.summary_vi,
+        summary.takeaway_vi,
+        summary.category,
+        summary.trust_level,
+        summary.importance_score,
+        summary.safety_ok ? 1 : 0,
+        JSON.stringify(enrichedLinks),
+        nowIso,
+        id,
+      );
+
+      const updatedRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+      return c.json({
+        ok: true,
+        usedFallback: sumRes.usedFallback,
+        ...(sumRes.error ? { error: sumRes.error } : {}),
+        item: mapClusterRow(updatedRow),
+      });
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err) }, 500);
+    }
+  });
+
   router.patch('/clusters/:id/status', async (c) => {
     const id = c.req.param('id');
     let payload: unknown;

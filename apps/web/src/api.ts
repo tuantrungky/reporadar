@@ -432,3 +432,26 @@ export function triggerNewsDeepDive(id: string): Promise<{
     body: JSON.stringify({}),
   });
 }
+
+export function backfillNewsMetadata(): Promise<{
+  ok: boolean;
+  scanned: number;
+  updated: number;
+}> {
+  return requestJson('/api/news/clusters/backfill-metadata', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function resummarizeNewsCluster(id: string): Promise<{
+  ok: boolean;
+  usedFallback: boolean;
+  error?: string;
+  item: NewsClusterItem;
+}> {
+  return requestJson(`/api/news/clusters/${encodeURIComponent(id)}/resummarize`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
