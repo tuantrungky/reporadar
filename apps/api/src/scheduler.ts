@@ -31,7 +31,87 @@ interface CandidateItem {
   repoId: string | null;
   mode: AnalysisMode;
   kind: 'new' | 'new_release';
-  priorityGroup: 'watchlist' | 'top10' | 'new_trending';
+  priorityGroup: 'watchlist' | 'top10' | 'new_trending' | 'backfill';
+}
+
+export interface TrackedRepoCheckRow {
+  id: string;
+  full_name: string;
+  latest_release_tag: string | null;
+  etag_release: string | null;
+  release_status: string;
+  analysis_count: number;
+  rank_delta?: number | null;
+  rank?: number | null;
+  cache_rank?: number | null;
+  last_seen_at?: string | null;
+  latest_analysis_at?: string | null;
+}
+
+export function isStaticUnchangedRepo(row: TrackedRepoCheckRow, nowMs = Date.now()): boolean {
+  if (row.analysis_count < 1) return false;
+  if (row.release_status === 'new_release') return false;
+  if ((row.rank_delta ?? 0) !== 0) return false;
+  if (
+    typeof row.cache_rank === 'number' &&
+    typeof row.rank === 'number' &&
+    row.rank > 0 &&
+    row.cache_rank !== row.rank
+  ) {
+    return false;
+  }
+
+  const timestamps = [row.last_seen_at, row.latest_analysis_at]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => Date.parse(v))
+    .filter((ms) => Number.isFinite(ms));
+
+  if (timestamps.length === 0) return false;
+  const latestMs = Math.max(...timestamps);
+  return nowMs - latestMs < 24 * 3600_000;
+}
+
+export interface IdleBackfillCandidate {
+  fullName: string;
+  repoId: string | null;
+  rank: number;
+}
+
+export function selectIdleBackfillCandidates(
+  db: Database.Database,
+  limit: number,
+  excludeFullNames: Set<string> = new Set(),
+): IdleBackfillCandidate[] {
+  if (limit <= 0) return [];
+  const rows = db
+    .prepare(`
+      SELECT c.full_name, c.rank, r.id AS repo_id, r.user_status,
+        COALESCE((SELECT COUNT(*) FROM repo_analyses ra WHERE ra.repo_id = r.id), 0) AS analysis_count
+      FROM goodailist_cache c
+      LEFT JOIN repos r ON r.full_name = c.full_name
+      WHERE (r.user_status IS NULL OR r.user_status != 'ignored')
+        AND COALESCE((SELECT COUNT(*) FROM repo_analyses ra WHERE ra.repo_id = r.id), 0) = 0
+      ORDER BY c.rank ASC
+    `)
+    .all() as Array<{
+    full_name: string;
+    rank: number;
+    repo_id: string | null;
+    user_status: string | null;
+    analysis_count: number;
+  }>;
+
+  const picked: IdleBackfillCandidate[] = [];
+  for (const row of rows) {
+    if (excludeFullNames.has(row.full_name)) continue;
+    picked.push({
+      fullName: row.full_name,
+      repoId: row.repo_id,
+      rank: row.rank,
+    });
+    if (picked.length >= limit) break;
+  }
+  return picked;
 }
 
 async function runPrioritySyncRun(
@@ -77,19 +157,17 @@ async function runPrioritySyncRun(
     const candidates: CandidateItem[] = [];
     const seen = new Set<string>();
 
-    const checkTrackedDeltaOrMissing = async (row: {
-      id: string;
-      full_name: string;
-      latest_release_tag: string | null;
-      etag_release: string | null;
-      release_status: string;
-      analysis_count: number;
-    }): Promise<{ action: 'full' | 'delta' | 'unchanged' }> => {
+    const checkTrackedDeltaOrMissing = async (
+      row: TrackedRepoCheckRow,
+    ): Promise<{ action: 'full' | 'delta' | 'unchanged' }> => {
       if (row.analysis_count === 0) {
         return { action: 'full' };
       }
       if (row.release_status === 'new_release') {
         return { action: 'delta' };
+      }
+      if (isStaticUnchangedRepo(row)) {
+        return { action: 'unchanged' };
       }
       try {
         const rel = await github.fetchLatestRelease(row.full_name, row.etag_release);
@@ -113,19 +191,16 @@ async function runPrioritySyncRun(
     const watchlistRows = db
       .prepare(`
         SELECT r.id, r.full_name, r.latest_release_tag, r.etag_release, r.release_status,
+          r.rank_delta, r.rank, r.last_seen_at,
+          c.rank AS cache_rank,
+          (SELECT ra.created_at FROM repo_analyses ra WHERE ra.repo_id = r.id ORDER BY ra.created_at DESC LIMIT 1) AS latest_analysis_at,
           (SELECT COUNT(*) FROM repo_analyses ra WHERE ra.repo_id = r.id) AS analysis_count
         FROM repos r
+        LEFT JOIN goodailist_cache c ON c.full_name = r.full_name
         WHERE r.user_status = 'watchlist'
         ORDER BY r.stars_1d DESC, r.rank ASC
       `)
-      .all() as Array<{
-      id: string;
-      full_name: string;
-      latest_release_tag: string | null;
-      etag_release: string | null;
-      release_status: string;
-      analysis_count: number;
-    }>;
+      .all() as TrackedRepoCheckRow[];
 
     for (const r of watchlistRows) {
       if (seen.has(r.full_name)) continue;
@@ -148,7 +223,9 @@ async function runPrioritySyncRun(
     // Priority 2: Top 10 GoodAIList trending repos missing analysis or with a new release
     const top10Rows = db
       .prepare(`
-        SELECT c.full_name, r.id AS repo_id, r.latest_release_tag, r.etag_release, r.release_status, r.user_status,
+        SELECT c.full_name, c.rank AS cache_rank, r.id AS repo_id, r.latest_release_tag, r.etag_release,
+          r.release_status, r.user_status, r.rank_delta, r.rank AS repo_rank, r.last_seen_at,
+          (SELECT ra.created_at FROM repo_analyses ra WHERE ra.repo_id = r.id ORDER BY ra.created_at DESC LIMIT 1) AS latest_analysis_at,
           COALESCE((SELECT COUNT(*) FROM repo_analyses ra WHERE ra.repo_id = r.id), 0) AS analysis_count
         FROM goodailist_cache c
         LEFT JOIN repos r ON r.full_name = c.full_name
@@ -157,11 +234,16 @@ async function runPrioritySyncRun(
       `)
       .all() as Array<{
       full_name: string;
+      cache_rank: number;
       repo_id: string | null;
       latest_release_tag: string | null;
       etag_release: string | null;
       release_status: string | null;
       user_status: string | null;
+      rank_delta: number | null;
+      repo_rank: number | null;
+      last_seen_at: string | null;
+      latest_analysis_at: string | null;
       analysis_count: number;
     }>;
 
@@ -186,6 +268,11 @@ async function runPrioritySyncRun(
           etag_release: row.etag_release,
           release_status: row.release_status ?? 'unchanged',
           analysis_count: row.analysis_count,
+          rank_delta: row.rank_delta,
+          rank: row.repo_rank,
+          cache_rank: row.cache_rank,
+          last_seen_at: row.last_seen_at,
+          latest_analysis_at: row.latest_analysis_at,
         });
         if (check.action === 'unchanged') {
           unchangedCount += 1;
@@ -234,6 +321,27 @@ async function runPrioritySyncRun(
         });
       } else {
         unchangedCount += 1;
+      }
+    }
+
+    // Priority 4 (Idle Backfill): when no Watchlist / Top 10 / NEW candidates exist,
+    // backfill highest-ranked unanalyzed repos from goodailist_cache.
+    const idleLimit = Math.max(0, Math.min(20, effective.idleBackfillCount ?? 5));
+    if (candidates.length === 0 && idleLimit > 0) {
+      const backfillItems = selectIdleBackfillCandidates(db, idleLimit, seen);
+      for (const item of backfillItems) {
+        seen.add(item.fullName);
+        scannedCount += 1;
+        candidates.push({
+          fullName: item.fullName,
+          repoId: item.repoId,
+          mode: 'full',
+          kind: 'new',
+          priorityGroup: 'backfill',
+        });
+      }
+      if (backfillItems.length > 0) {
+        notes.push(`backfill=${backfillItems.length}`);
       }
     }
 

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
@@ -24,7 +26,7 @@ import {
 import { getDigestPayload } from './digest.js';
 import { refreshDigestImages } from './digest-images.js';
 import { getHealthSnapshot } from './mock-bridge.js';
-import { enqueueAnalysisJob, getActiveQueueSnapshot } from './queue.js';
+import { cancelQueuedJob, enqueueAnalysisJob, getActiveQueueSnapshot } from './queue.js';
 import {
   executeSyncRun,
   startSyncScheduler,
@@ -83,6 +85,47 @@ function safeJsonArray(raw: string | null): string[] {
   } catch {
     return [];
   }
+}
+
+function getStorageStats(dbPath: string): {
+  db_bytes: number;
+  db_wal_bytes: number;
+  backup_count: number;
+  latest_backup_date: string | null;
+} {
+  if (dbPath === ':memory:') {
+    return { db_bytes: 0, db_wal_bytes: 0, backup_count: 0, latest_backup_date: null };
+  }
+  let db_bytes = 0;
+  let db_wal_bytes = 0;
+  let backup_count = 0;
+  let latest_backup_date: string | null = null;
+  try {
+    db_bytes = fs.statSync(dbPath).size;
+  } catch {
+    db_bytes = 0;
+  }
+  try {
+    db_wal_bytes = fs.statSync(`${dbPath}-wal`).size;
+  } catch {
+    db_wal_bytes = 0;
+  }
+  try {
+    const backupDir = path.join(path.dirname(dbPath), 'backups');
+    if (fs.existsSync(backupDir)) {
+      const dates = fs
+        .readdirSync(backupDir)
+        .map((f) => /^directory-(\d{4}-\d{2}-\d{2})\.json$/.exec(f)?.[1] ?? null)
+        .filter((d): d is string => Boolean(d))
+        .sort();
+      backup_count = dates.length;
+      latest_backup_date = dates.length > 0 ? dates[dates.length - 1] : null;
+    }
+  } catch {
+    backup_count = 0;
+    latest_backup_date = null;
+  }
+  return { db_bytes, db_wal_bytes, backup_count, latest_backup_date };
 }
 
 export function createApiRouter(db: Database.Database, config: AppConfig): Hono {
@@ -146,6 +189,7 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
       ...snap,
       schedule_times: formatCronScheduleTimes(effective.syncCron),
       max_analyses_per_run: effective.maxAnalysesPerRun,
+      storage: getStorageStats(config.databasePath),
     });
   });
 
@@ -411,11 +455,55 @@ export function createApiRouter(db: Database.Database, config: AppConfig): Hono 
     return c.json({ items });
   });
 
+  api.delete('/jobs/:id', (c) => {
+    const id = c.req.param('id');
+    const res = cancelQueuedJob(db, id);
+    if (!res.ok) {
+      if (res.reason === 'not_found') {
+        return c.json({ ok: false, error: 'Không tìm thấy job', reason: res.reason }, 404);
+      }
+      return c.json(
+        {
+          ok: false,
+          error:
+            res.reason === 'already_running'
+              ? 'Job đang chạy, không thể hủy'
+              : 'Job đã hoàn tất, không thể hủy',
+          reason: res.reason,
+        },
+        409,
+      );
+    }
+    return c.json({ ok: true, job: res.job });
+  });
+
   api.get('/sync-runs', (c) => {
     const items = db
       .prepare('SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT 30')
       .all();
     return c.json({ items });
+  });
+
+  api.delete('/jobs/:id', (c) => {
+    const id = c.req.param('id');
+    const res = cancelQueuedJob(db, id);
+    if (!res.ok) {
+      if (res.reason === 'not_found') {
+        return c.json({ ok: false, error: 'Không tìm thấy job', reason: res.reason }, 404);
+      }
+      return c.json(
+        {
+          ok: false,
+          error:
+            res.reason === 'already_running'
+              ? 'Job đang chạy, không thể hủy'
+              : 'Job đã hoàn tất, không thể hủy',
+          reason: res.reason,
+        },
+        409,
+      );
+    }
+    return c.json({ ok: true, job: res.job });
   });
 
   api.post('/sync', async (c) => {

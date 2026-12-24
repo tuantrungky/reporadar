@@ -70,6 +70,7 @@ export interface PublicSettingsResponse {
     SYNC_CRON: string;
     TZ: string;
     MAX_ANALYSES_PER_RUN: number;
+    IDLE_BACKFILL_COUNT: number;
     ANALYZER_CHAIN: string[];
     STRATA_BASE_URL: string;
     STRATA_MODEL: string;
@@ -134,6 +135,7 @@ export const UpdateSettingsSchema = z.object({
     .refine((v) => v.length > 0, { message: 'Múi giờ (TZ) không hợp lệ.' })
     .optional(),
   MAX_ANALYSES_PER_RUN: z.number().int().min(1).max(30).optional(),
+  IDLE_BACKFILL_COUNT: z.number().int().min(0).max(20).optional(),
   ANALYZER_CHAIN: z
     .array(z.enum(['strata', 'opencode', 'agy', 'hermes', 'mock']))
     .min(1)
@@ -247,6 +249,7 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     syncCron: getStr('SYNC_CRON', base.syncCron),
     tz: normalizeTimezone(getStr('TZ', base.tz), base.tz),
     maxAnalysesPerRun: getInt('MAX_ANALYSES_PER_RUN', base.maxAnalysesPerRun),
+    idleBackfillCount: getInt('IDLE_BACKFILL_COUNT', base.idleBackfillCount ?? 5),
     analyzerChain,
     strataBaseUrl: getStr('STRATA_BASE_URL', base.strataBaseUrl),
     strataModel: getStr('STRATA_MODEL', base.strataModel),
@@ -293,6 +296,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       SYNC_CRON: effective.syncCron,
       TZ: effective.tz,
       MAX_ANALYSES_PER_RUN: effective.maxAnalysesPerRun,
+      IDLE_BACKFILL_COUNT: effective.idleBackfillCount ?? 5,
       ANALYZER_CHAIN: effective.analyzerChain,
       STRATA_BASE_URL: effective.strataBaseUrl,
       STRATA_MODEL: effective.strataModel,
@@ -327,6 +331,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       SYNC_CRON: src('SYNC_CRON'),
       TZ: src('TZ'),
       MAX_ANALYSES_PER_RUN: src('MAX_ANALYSES_PER_RUN'),
+      IDLE_BACKFILL_COUNT: src('IDLE_BACKFILL_COUNT'),
       ANALYZER_CHAIN: src('ANALYZER_CHAIN'),
       STRATA_BASE_URL: src('STRATA_BASE_URL'),
       STRATA_MODEL: src('STRATA_MODEL'),
@@ -370,6 +375,7 @@ export function updateSettings(
       ['SYNC_CRON', input.SYNC_CRON?.trim()],
       ['TZ', input.TZ?.trim()],
       ['MAX_ANALYSES_PER_RUN', input.MAX_ANALYSES_PER_RUN],
+      ['IDLE_BACKFILL_COUNT', input.IDLE_BACKFILL_COUNT],
       ['STRATA_BASE_URL', input.STRATA_BASE_URL?.trim()],
       ['STRATA_MODEL', input.STRATA_MODEL?.trim()],
       ['STRATA_MAX_CONCURRENCY', input.STRATA_MAX_CONCURRENCY],

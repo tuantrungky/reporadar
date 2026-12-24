@@ -202,6 +202,12 @@ export interface HealthResponse {
   sync_cron: string;
   schedule_times?: string[];
   max_analyses_per_run?: number;
+  storage?: {
+    db_bytes: number;
+    db_wal_bytes: number;
+    backup_count: number;
+    latest_backup_date: string | null;
+  };
   services: HealthServiceItem[];
 }
 
@@ -283,6 +289,7 @@ export interface PublicSettingsResponse {
     SYNC_CRON: string;
     TZ: string;
     MAX_ANALYSES_PER_RUN: number;
+    IDLE_BACKFILL_COUNT: number;
     ANALYZER_CHAIN: string[];
     STRATA_BASE_URL: string;
     STRATA_MODEL: string;

@@ -1,13 +1,23 @@
-import { Loader2, RefreshCw, RotateCw } from 'lucide-react';
-import type { HealthResponse, SyncRun } from '../types';
+import { useState } from 'react';
+import { Download, HardDrive, Loader2, RefreshCw, RotateCw, X } from 'lucide-react';
+import type { ActiveQueueSnapshot, HealthResponse, SyncRun } from '../types';
 import { formatDateTime } from '../utils/format';
 
 interface SystemLogsProps {
   health: HealthResponse | null;
   syncRuns: SyncRun[];
   syncing: boolean;
+  activeQueue?: ActiveQueueSnapshot | null;
   onTriggerSync: () => void;
   onRefreshHealth: () => void;
+  onCancelQueuedJob?: (jobId: string) => Promise<void> | void;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 const CORE_SERVICES: Array<{ key: string; label: string }> = [
@@ -107,10 +117,28 @@ export function SystemLogs({
   health,
   syncRuns,
   syncing,
+  activeQueue,
   onTriggerSync,
   onRefreshHealth,
+  onCancelQueuedJob,
 }: SystemLogsProps) {
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const services = health?.services ?? [];
+  const storage = health?.storage;
+  const totalDbBytes = (storage?.db_bytes ?? 0) + (storage?.db_wal_bytes ?? 0);
+  const hasActiveQueue = Boolean(
+    activeQueue && (activeQueue.running_job || activeQueue.queued_jobs.length > 0),
+  );
+
+  const handleCancelClick = async (jobId: string) => {
+    if (!onCancelQueuedJob || cancellingId) return;
+    setCancellingId(jobId);
+    try {
+      await onCancelQueuedJob(jobId);
+    } finally {
+      setCancellingId(null);
+    }
+  };
 
   const findService = (key: string, label: string) =>
     services.find((s) => s.key === key) ??
@@ -162,7 +190,118 @@ export function SystemLogs({
             Bridge mode: <span className="num-tabular text-[var(--text-primary)]">{health?.bridge_mode ?? '—'}</span>
           </span>
         </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+              <HardDrive size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <span>Dữ liệu &amp; Sao lưu</span>
+            </span>
+            <span>
+              Dung lượng DB:{' '}
+              <span className="num-tabular font-medium text-[var(--text-primary)]">
+                {storage ? formatBytes(totalDbBytes) : '—'}
+              </span>
+            </span>
+            <span>
+              <span className="num-tabular font-medium text-[var(--text-primary)]">
+                {storage?.backup_count ?? 0}
+              </span>{' '}
+              bản backup 30 ngày
+            </span>
+            <span>
+              Mới nhất:{' '}
+              <span className="num-tabular text-[var(--text-primary)]">
+                {storage?.latest_backup_date ?? 'Chưa có'}
+              </span>
+            </span>
+          </div>
+
+          <a
+            href="/api/digest/export?format=json"
+            download
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+          >
+            <Download size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <span>Tải backup JSON</span>
+          </a>
+        </div>
       </header>
+
+      {hasActiveQueue && activeQueue && (
+        <section className="space-y-2.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
+              Hàng đợi phân tích (FIFO)
+            </h3>
+            <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+              {activeQueue.active_count} job đang hoạt động
+            </span>
+          </div>
+
+          <div className="divide-y divide-[var(--border-hairline)] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+            {activeQueue.running_job && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="num-tabular shrink-0 text-[12px] font-medium text-[var(--accent-text)]">
+                    #1
+                  </span>
+                  <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+                  <span className="truncate font-medium text-[var(--text-primary)]">
+                    {activeQueue.running_job.repo_full_name}
+                  </span>
+                  <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+                    {activeQueue.running_job.engine} · {activeQueue.running_job.mode}
+                  </span>
+                </div>
+                <span className="rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
+                  Đang chạy
+                </span>
+              </div>
+            )}
+
+            {activeQueue.queued_jobs.map((job, idx) => {
+              const pos = activeQueue.running_job ? idx + 2 : idx + 1;
+              const isCancelling = cancellingId === job.id;
+              return (
+                <div
+                  key={job.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="num-tabular shrink-0 text-[12px] text-[var(--text-muted)]">
+                      #{pos}
+                    </span>
+                    <span className="truncate font-medium text-[var(--text-primary)]">
+                      {job.repo_full_name}
+                    </span>
+                    <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+                      {job.engine} · {job.mode}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                      Đang chờ
+                    </span>
+                    {onCancelQueuedJob && (
+                      <button
+                        type="button"
+                        disabled={isCancelling}
+                        onClick={() => void handleCancelClick(job.id)}
+                        aria-label={`Hủy job ${job.repo_full_name}`}
+                        className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+                      >
+                        <X size={13} strokeWidth={1.5} />
+                        <span>{isCancelling ? 'Đang hủy…' : 'Hủy'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="space-y-3">
         <h3 className="text-[14px] font-medium text-[var(--text-primary)]">Dịch vụ hạ tầng &amp; AI</h3>

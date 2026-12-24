@@ -339,6 +339,12 @@ RepoRadar/
   - Nút **Gửi thử** trong `Cài đặt`; lỗi Telegram không được làm hỏng lượt publish Vercel.
 - [ ] **Đồng hồ quan sát:** chạy 1 đến 2 tuần rồi mới quyết định mức đầu tư cho Chặng 5C.
 
+### Chặng 4.7: Hoàn thiện vận hành & giữ trạng thái URL (Final Stage 4 Polish)
+- [x] **Lưu trạng thái URL (`replaceState`):** F5 giữ nguyên `view`, `tab`, `repo` trên NAS Web (`apps/web`) và `filter`, `date`, `repo` trên Vercel Public (`apps/vercel-digest`), bảo toàn nút Back PWA.
+- [x] **Tối ưu lịch quét & Bù rảnh (`IDLE_BACKFILL_COUNT=5`):** Bỏ qua gọi GitHub `/releases/latest` cho repo tĩnh đã có phân tích trong 24h (`rank_delta === 0`); tự động lấy tối đa `IDLE_BACKFILL_COUNT` repo chưa phân tích hạng cao nhất từ `goodailist_cache` khi không có ứng viên mới.
+- [x] **Hủy job chờ trong hàng đợi FIFO:** Thêm `cancelQueuedJob`, `DELETE /api/jobs/:id` và bảng **Hàng đợi phân tích (FIFO)** kèm nút **`Hủy`** trong `Hệ thống & Logs`.
+- [x] **Theo dõi dung lượng DB & 1-click sao lưu:** Mở rộng `GET /api/health` với `storage` (không lộ đường dẫn tuyệt đối) và hiển thị dải **`Dữ liệu & Sao lưu`** kèm nút **`Tải backup JSON`** trong `Hệ thống & Logs`.
+
 ---
 
 ### Chặng 5 (đã đánh giá lại, tách 3 pha): Mở rộng **`Tin tức AI`**

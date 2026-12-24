@@ -84,6 +84,13 @@ export function fetchActiveQueue(): Promise<ActiveQueueSnapshot> {
   return requestJson<ActiveQueueSnapshot>('/api/jobs?active=true');
 }
 
+export function cancelJob(jobId: string): Promise<{ ok: boolean; job?: AnalysisJob }> {
+  return requestJson<{ ok: boolean; job?: AnalysisJob }>(
+    `/api/jobs/${encodeURIComponent(jobId)}`,
+    { method: 'DELETE' },
+  );
+}
+
 export function fetchHealth(): Promise<HealthResponse> {
   return requestJson('/api/health');
 }

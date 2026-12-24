@@ -159,6 +159,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [syncCron, setSyncCron] = useState('30 5 * * *; 1 12 * * *; 1 15 * * *');
   const [tz, setTz] = useState('Asia/Ho_Chi_Minh');
   const [maxAnalysesPerRun, setMaxAnalysesPerRun] = useState(10);
+  const [idleBackfillCount, setIdleBackfillCount] = useState(5);
 
   const [chain, setChain] = useState<string[]>(['strata', 'opencode', 'agy']);
   const [strataUrl, setStrataUrl] = useState('');
@@ -198,6 +199,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setSyncCron(res.values.SYNC_CRON);
     setTz(res.values.TZ);
     setMaxAnalysesPerRun(res.values.MAX_ANALYSES_PER_RUN ?? 10);
+    setIdleBackfillCount(res.values.IDLE_BACKFILL_COUNT ?? 5);
     setChain(res.values.ANALYZER_CHAIN);
     setStrataUrl(res.values.STRATA_BASE_URL);
     setStrataModel(res.values.STRATA_MODEL);
@@ -292,6 +294,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         SYNC_CRON: syncCron.trim(),
         TZ: tz.trim(),
         MAX_ANALYSES_PER_RUN: Number(maxAnalysesPerRun),
+        IDLE_BACKFILL_COUNT: Number(idleBackfillCount),
         ANALYZER_CHAIN: chain,
         STRATA_BASE_URL: strataUrl.trim(),
         STRATA_MODEL: strataModel.trim(),
@@ -481,6 +484,26 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
+            <label htmlFor="idle-backfill" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Bù rảnh tối đa (0–20)
+            </label>
+            <input
+              id="idle-backfill"
+              type="number"
+              min={0}
+              max={20}
+              value={idleBackfillCount}
+              onChange={(e) => {
+                setIdleBackfillCount(Number(e.target.value));
+                markDirty();
+              }}
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
             <label htmlFor="sync-cron" className="text-[12px] font-medium text-[var(--text-secondary)]">
               SYNC_CRON (cách nhau bằng dấu ;)
             </label>
@@ -496,9 +519,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
               className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1">
             <label htmlFor="tz-input" className="text-[12px] font-medium text-[var(--text-secondary)]">
               Múi giờ (TZ)
@@ -514,8 +535,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
               className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
             />
           </div>
+        </div>
 
-          <div className="flex flex-col justify-end gap-2">
+        <div className="flex flex-col gap-2">
             <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
               <input
                 type="checkbox"
@@ -538,9 +560,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 }}
                 className="h-4 w-4 accent-[var(--accent)]"
               />
-              <span>Kiểm tra Git tags nếu repo không có GitHub Releases</span>
-            </label>
-          </div>
+            <span>Kiểm tra Git tags nếu repo không có GitHub Releases</span>
+          </label>
         </div>
 
         {settings && (

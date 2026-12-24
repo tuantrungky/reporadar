@@ -388,6 +388,50 @@ export function enqueueAnalysisJob(
   };
 }
 
+export interface CancelJobResult {
+  ok: boolean;
+  reason?: 'not_found' | 'already_running' | 'already_finished';
+  job?: AnalysisJobRow;
+}
+
+export function cancelQueuedJob(db: Database.Database, jobId: string): CancelJobResult {
+  const existing = db.prepare('SELECT * FROM analysis_jobs WHERE id = ?').get(jobId) as
+    | AnalysisJobRow
+    | undefined;
+
+  if (!existing) {
+    return { ok: false, reason: 'not_found' };
+  }
+  if (existing.status === 'running') {
+    return { ok: false, reason: 'already_running', job: existing };
+  }
+  if (existing.status !== 'queued') {
+    return { ok: false, reason: 'already_finished', job: existing };
+  }
+
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      `UPDATE analysis_jobs SET status = 'failed', error = 'Đã hủy bởi người dùng', updated_at = ? WHERE id = ? AND status = 'queued'`,
+    )
+    .run(now, jobId);
+
+  const current = db.prepare('SELECT * FROM analysis_jobs WHERE id = ?').get(jobId) as
+    | AnalysisJobRow
+    | undefined;
+  if (!current) {
+    return { ok: false, reason: 'not_found' };
+  }
+  if (res.changes === 0) {
+    return {
+      ok: false,
+      reason: current.status === 'running' ? 'already_running' : 'already_finished',
+      job: current,
+    };
+  }
+  return { ok: true, job: current };
+}
+
 export function getActiveQueueSnapshot(db: Database.Database): ActiveQueueSnapshot {
   const running_job =
     (db

@@ -17,6 +17,7 @@ export interface AppConfig {
   tz: string;
   syncCron: string;
   maxAnalysesPerRun: number;
+  idleBackfillCount?: number;
   databasePath: string;
   githubToken: string;
   goodailistMaxPages: number;
@@ -119,6 +120,7 @@ export function loadConfig(): AppConfig {
     tz: normalizeTimezone(process.env.TZ, 'Asia/Ho_Chi_Minh'),
     syncCron: process.env.SYNC_CRON || '30 5 * * *; 1 12 * * *; 1 15 * * *',
     maxAnalysesPerRun: parseIntSafe(process.env.MAX_ANALYSES_PER_RUN, 10),
+    idleBackfillCount: parseIntSafe(process.env.IDLE_BACKFILL_COUNT, 5),
     databasePath,
     githubToken: process.env.GITHUB_TOKEN || '',
     goodailistMaxPages: parseIntSafe(process.env.GOODAILIST_MAX_PAGES, 2),

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  cancelJob,
   fetchActiveQueue,
   fetchHealth,
   fetchJob,
@@ -39,6 +40,31 @@ const EMPTY_COUNTS: Record<TabKey, number> = {
   ignored: 0,
 };
 
+const VALID_VIEWS: readonly ViewMode[] = ['digest', 'directory', 'split', 'system', 'settings'];
+const VALID_TABS: readonly TabKey[] = [
+  'new_today',
+  'new_release',
+  'fit_high',
+  'unread',
+  'watchlist',
+  'all',
+  'ignored',
+];
+
+function readInitialUrlState(): { view: ViewMode; tab: TabKey; repo: string | null } {
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    const rawView = qs.get('view');
+    const rawTab = qs.get('tab');
+    const rawRepo = qs.get('repo')?.trim() || null;
+    const view = VALID_VIEWS.includes(rawView as ViewMode) ? (rawView as ViewMode) : 'digest';
+    const tab = VALID_TABS.includes(rawTab as TabKey) ? (rawTab as TabKey) : 'all';
+    return { view, tab, repo: rawRepo };
+  } catch {
+    return { view: 'digest', tab: 'all', repo: null };
+  }
+}
+
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName.toLowerCase();
@@ -46,9 +72,10 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 export function App() {
-  const [viewMode, setViewMode] = useState<ViewMode>('digest');
+  const [initialUrl] = useState(readInitialUrlState);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialUrl.view);
 
-  const [activeTab, setActiveTab] = useState<TabKey>('all');
+  const [activeTab, setActiveTab] = useState<TabKey>(initialUrl.tab);
   const [artifactType, setArtifactType] = useState('');
   const [layer, setLayer] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,7 +90,7 @@ export function App() {
   }>({ artifact_types: [], layers: [], dates: [] });
   const [listLoading, setListLoading] = useState(true);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialUrl.repo);
   const [detail, setDetail] = useState<RepoDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -203,6 +230,38 @@ export function App() {
   }, [queueToast]);
 
   useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (viewMode === 'digest') {
+        url.searchParams.delete('view');
+      } else {
+        url.searchParams.set('view', viewMode);
+      }
+
+      if (viewMode === 'split' && activeTab !== 'all') {
+        url.searchParams.set('tab', activeTab);
+      } else {
+        url.searchParams.delete('tab');
+      }
+
+      if (viewMode === 'split' && selectedId) {
+        url.searchParams.set('repo', selectedId);
+      } else {
+        url.searchParams.delete('repo');
+      }
+
+      const nextSearch = url.searchParams.toString();
+      const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextUrl !== currentUrl) {
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    } catch {
+      // ignore invalid URL environments
+    }
+  }, [activeTab, selectedId, viewMode]);
+
+  useEffect(() => {
     return () => {
       if (pollTimerRef.current !== null) {
         window.clearInterval(pollTimerRef.current);
@@ -278,6 +337,19 @@ export function App() {
       setSyncing(false);
     }
   }, [loadDetail, loadRepos, loadSystemData, selectedId]);
+
+  const handleCancelQueuedJob = useCallback(
+    async (jobId: string) => {
+      try {
+        await cancelJob(jobId);
+        setQueueToast({ kind: 'ok', text: 'Đã hủy job đang chờ trong hàng đợi.' });
+        await refreshActiveQueue();
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Không hủy được job trong hàng đợi.');
+      }
+    },
+    [refreshActiveQueue],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -454,8 +526,10 @@ export function App() {
             health={health}
             syncRuns={syncRuns}
             syncing={syncing}
+            activeQueue={activeQueue}
             onTriggerSync={handleTriggerSync}
             onRefreshHealth={loadSystemData}
+            onCancelQueuedJob={handleCancelQueuedJob}
           />
         </main>
       )}

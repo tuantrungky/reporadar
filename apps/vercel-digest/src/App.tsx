@@ -39,6 +39,8 @@ import type {
 type FeedTab = 'morning' | 'watchlist' | 'top10' | 'featured';
 type SortKey = 'editorial' | 'newest' | 'fit' | 'rank' | 'stars' | 'stars_1d' | 'stars_7d';
 
+const VALID_FEED_TABS: readonly FeedTab[] = ['morning', 'watchlist', 'top10', 'featured'];
+
 function scoreTone(score: number): string {
   if (score >= 80) return 'text-[var(--sem-positive)]';
   if (score >= 60) return 'text-[var(--accent-text)]';
@@ -99,7 +101,15 @@ export function App() {
   const initialRepoOpenedRef = useRef(false);
 
   const [readRepoIds, setReadRepoIds] = useState<Set<string>>(loadReadRepoIds);
-  const [activeTab, setActiveTab] = useState<FeedTab>('morning');
+  const [activeTab, setActiveTab] = useState<FeedTab>(() => {
+    try {
+      const f = new URLSearchParams(window.location.search).get('filter');
+      if (VALID_FEED_TABS.includes(f as FeedTab)) return f as FeedTab;
+    } catch {
+      // ignore
+    }
+    return 'morning';
+  });
   const [filterOpen, setFilterOpen] = useState(false);
   const [artifactType, setArtifactType] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -127,7 +137,42 @@ export function App() {
   const handleCloseDrawer = useCallback(() => {
     setDrawerCard(null);
     setOpenedViaDeepLink(false);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('repo')) {
+        url.searchParams.delete('repo');
+        const nextSearch = url.searchParams.toString();
+        const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    } catch {
+      // ignore
+    }
   }, []);
+
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (activeTab === 'morning') {
+        url.searchParams.delete('filter');
+      } else {
+        url.searchParams.set('filter', activeTab);
+      }
+      if (selectedDate === 'latest') {
+        url.searchParams.delete('date');
+      } else {
+        url.searchParams.set('date', selectedDate);
+      }
+      const nextSearch = url.searchParams.toString();
+      const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextUrl !== currentUrl) {
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activeTab, selectedDate]);
 
   useEffect(() => {
     if (!filterOpen && !openScoreHelpKey) return;
