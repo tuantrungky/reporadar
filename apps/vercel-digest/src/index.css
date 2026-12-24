@@ -9,8 +9,17 @@
   --font-serif: "Newsreader", Georgia, "Times New Roman", "Noto Serif", serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --reader-font-size: 17px;
+  --reader-font-size: 16px;
   --reader-font-family: var(--font-sans);
+
+  /* Unified proportional typography scale applied across the entire app */
+  --type-meta: calc(var(--reader-font-size) * 0.8);
+  --type-small: calc(var(--reader-font-size) * 0.9);
+  --type-body: var(--reader-font-size);
+  --type-title: calc(var(--reader-font-size) * 1.125);
+  --type-lead: calc(var(--reader-font-size) * 1.28);
+  --type-h1: calc(var(--reader-font-size) * 1.35);
+  --type-code: calc(var(--reader-font-size) * 0.84);
 
   --bg: #2B2F36;
   --surface: #343942;
@@ -190,10 +199,46 @@ body {
   padding: 0;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.5;
+  font-family: var(--reader-font-family);
+  font-size: var(--type-body);
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+}
+
+.type-meta {
+  font-size: var(--type-meta);
+  line-height: 1.45;
+}
+
+.type-small {
+  font-size: var(--type-small);
+  line-height: 1.55;
+}
+
+.type-body {
+  font-size: var(--type-body);
+  line-height: 1.65;
+}
+
+.type-title {
+  font-size: var(--type-title);
+  line-height: 1.35;
+}
+
+.type-lead {
+  font-size: var(--type-lead);
+  line-height: 1.3;
+}
+
+.type-h1 {
+  font-size: var(--type-h1);
+  line-height: 1.28;
+}
+
+.type-code {
+  font-family: var(--font-mono);
+  font-size: var(--type-code);
+  line-height: 1.55;
 }
 
 :focus-visible {
@@ -274,7 +319,7 @@ html.theme-switching *::after {
   margin-bottom: 8px;
   padding-top: 16px;
   border-top: 1px solid var(--border-hairline);
-  font-size: 16px;
+  font-size: var(--type-title);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -335,7 +380,7 @@ html.theme-switching *::after {
   background: transparent;
   border: none;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--type-code);
   line-height: 1.55;
 }
 

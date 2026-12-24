@@ -16,6 +16,7 @@ import type {
   NewsDeepAnalysis,
   NewsTrustLevel,
 } from '../types';
+import { BackToTopButton } from './BackToTopButton';
 
 interface NewsDetailDrawerProps {
   cluster: NewsClusterItem | null;
@@ -141,7 +142,7 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
     >
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
+          <h3 className="type-title font-semibold text-[var(--text-primary)]">
             Phân tích chuyên sâu &amp; SWOT
           </h3>
           <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
@@ -162,19 +163,13 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
             </span>
           </div>
         </div>
-        <p className="text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+        <p className="type-small text-[var(--text-secondary)]">
           {da.ly_do_lien_quan}
         </p>
       </div>
 
-      <div
-        className="min-w-0 max-w-[70ch] space-y-3 leading-[1.65] text-[var(--text-primary)]"
-        style={{
-          fontSize: 'var(--reader-font-size)',
-          fontFamily: 'var(--reader-font-family)',
-        }}
-      >
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+      <div className="type-body min-w-0 max-w-[70ch] space-y-3 text-[var(--text-primary)]">
+        <h4 className="type-small font-semibold text-[var(--text-primary)]">
           Phân tích chuyên sâu
         </h4>
         {deepParagraphs.map((paragraph, idx) => (
@@ -377,6 +372,7 @@ export function NewsDetailDrawer({
 }: NewsDetailDrawerProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Body scroll-lock preserving exact scroll position on mobile/desktop
   useEffect(() => {
@@ -531,7 +527,10 @@ export function NewsDetailDrawer({
         </header>
 
         {/* Scrollable Body */}
-        <div className="drawer-scroll min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
+        <div
+          ref={scrollContainerRef}
+          className="drawer-scroll min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
+        >
           <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
               <span
@@ -552,12 +551,12 @@ export function NewsDetailDrawer({
               <span className="num-tabular">Cập nhật lúc {formatUpdatedAtVi(cluster.updated_at)}</span>
             </div>
 
-            <h2 className="break-words text-[20px] sm:text-[22px] font-semibold leading-snug tracking-[-0.015em] text-[var(--text-primary)]">
+            <h2 className="type-lead break-words font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               {cluster.headline_vi}
             </h2>
 
             {cluster.takeaway_vi && (
-              <div className="rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[13px] leading-[1.55] text-[var(--text-primary)]">
+              <div className="type-small rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[var(--text-primary)]">
                 <span className="font-semibold text-[var(--accent-text)]">Điểm cần biết: </span>
                 <span>{cluster.takeaway_vi}</span>
               </div>
@@ -588,11 +587,7 @@ export function NewsDetailDrawer({
 
           <section
             aria-label="Nội dung tóm tắt chi tiết"
-            className="min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 leading-[1.65] text-[var(--text-primary)]"
-            style={{
-              fontSize: 'var(--reader-font-size)',
-              fontFamily: 'var(--reader-font-family)',
-            }}
+            className="type-body min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 text-[var(--text-primary)]"
           >
             {paragraphs.map((paragraph, idx) => (
               <p key={idx} className="break-words text-[var(--text-primary)]">
@@ -650,6 +645,7 @@ export function NewsDetailDrawer({
             <span className="num-tabular">Trạng thái: {cluster.status}</span>
           </footer>
         </div>
+        <BackToTopButton containerRef={scrollContainerRef} label="Lên đầu bài" />
       </div>
     </div>
   );

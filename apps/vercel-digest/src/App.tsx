@@ -15,7 +15,14 @@ import {
 import { Analytics } from '@vercel/analytics/react';
 import { trackSafe } from './analytics';
 import { ArticleDrawer } from './components/ArticleDrawer';
+import { BackToTopButton } from './components/BackToTopButton';
 import { NewsTab } from './components/NewsTab';
+import {
+  PaginationBar,
+  persistPageSize,
+  readStoredPageSize,
+  type PageSizeOption,
+} from './components/PaginationBar';
 import { ReaderPreferences } from './components/ReaderPreferences';
 import { RepoThumbnail } from './components/RepoThumbnail';
 import { ThemePicker } from './components/ThemePicker';
@@ -132,6 +139,8 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('editorial');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
+  const [page, setPage] = useState(1);
   const [openScoreHelpKey, setOpenScoreHelpKey] = useState<string | null>(null);
 
   const filterWrapRef = useRef<HTMLDivElement | null>(null);
@@ -326,6 +335,24 @@ export function App() {
     return [...list].sort(sortCards(sKey, sOrd));
   }, [matchesFilters, snapshot, sortBy, sortOrder]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [activeTab, artifactType, rootView, searchQuery, selectedDate, sortBy, sortOrder, pageSize]);
+
+  const handlePageChange = useCallback((nextPage: number) => {
+    setPage(nextPage);
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+  }, []);
+
+  const handlePageSizeChange = useCallback((nextSize: PageSizeOption) => {
+    setPageSize(nextSize);
+    persistPageSize(nextSize);
+    setPage(1);
+  }, []);
+
   const morningFilteredAll = useMemo(() => {
     if (!snapshot) return [];
     const map = new Map<string, PublicDigestRepoCard>();
@@ -336,10 +363,22 @@ export function App() {
     const base = Array.from(map.values()).filter(matchesFilters);
     if (sortBy === 'editorial') {
       const morningSet = new Set(morningFive.map((m) => m.full_name.toLowerCase()));
-      return base.filter((c) => !morningSet.has(c.full_name.toLowerCase()));
+      return base
+        .filter((c) => !morningSet.has(c.full_name.toLowerCase()))
+        .sort(sortCards('newest', 'desc'));
     }
     return base.sort(sortCards(sortBy, sortOrder));
   }, [matchesFilters, morningFive, snapshot, sortBy, sortOrder]);
+
+  const slicePage = useCallback(
+    (list: PublicDigestRepoCard[]) => {
+      const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+      const safePage = Math.min(Math.max(1, page), totalPages);
+      const start = (safePage - 1) * pageSize;
+      return list.slice(start, start + pageSize);
+    },
+    [page, pageSize],
+  );
 
   const hasActiveFilter = Boolean(searchQuery.trim() || artifactType || sortBy !== 'editorial');
   const activeFilterCount =
@@ -436,18 +475,18 @@ export function App() {
                 isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
               }`}
             >
-              <h3 className="line-clamp-2 text-[15px] sm:text-[16px] font-semibold leading-snug text-inherit">
+              <h3 className="type-title line-clamp-2 font-semibold text-inherit">
                 {editorial.headline}
               </h3>
             </button>
 
             {editorial.isV2 && (
-              <div className="text-[12px] text-[var(--text-muted)]">{card.full_name}</div>
+              <div className="type-meta text-[var(--text-muted)]">{card.full_name}</div>
             )}
 
-            {/* 1-2 sentence summary smaller than title */}
+            {/* 1-2 sentence summary scaled harmoniously with app font size */}
             <div
-              className="radar-inline-prose line-clamp-2 text-[13px] leading-[1.55] text-[var(--text-secondary)]"
+              className="radar-inline-prose type-small line-clamp-2 text-[var(--text-secondary)]"
               dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
             />
 
@@ -560,17 +599,17 @@ export function App() {
               isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
             }`}
           >
-            <h3 className="line-clamp-2 text-[19px] sm:text-[21px] font-semibold leading-snug text-inherit">
+            <h3 className="type-lead line-clamp-2 font-semibold text-inherit">
               {editorial.headline}
             </h3>
           </button>
 
           {editorial.isV2 && (
-            <div className="text-[12px] text-[var(--text-muted)]">{card.full_name}</div>
+            <div className="type-meta text-[var(--text-muted)]">{card.full_name}</div>
           )}
 
           <div
-            className="radar-inline-prose line-clamp-3 text-[14px] leading-[1.6] text-[var(--text-secondary)]"
+            className="radar-inline-prose type-body line-clamp-3 text-[var(--text-secondary)]"
             dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
           />
 
@@ -626,8 +665,8 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Single Compact Header Bar (2 clean rows on mobile to prevent overlap) */}
-      <header className="safe-top sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+      {/* Single Compact Non-Sticky Header Bar (maximizes reading viewport) */}
+      <header className="safe-top border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex min-h-[52px] max-w-[960px] items-center justify-between gap-2 px-3 py-2 sm:px-4">
           <div className="flex min-w-0 shrink-0 items-center gap-2">
             <Newspaper size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent-text)]" />
@@ -923,19 +962,19 @@ export function App() {
           </div>
         ) : (
           <>
-            {/* Morning 5-minute Lead Section */}
-            {activeTab === 'morning' && !hasActiveFilter && morningFive.length > 0 && (
+            {/* Morning 5-minute Lead Section (shown on page 1 when unfiltered) */}
+            {activeTab === 'morning' && !hasActiveFilter && page === 1 && morningFive.length > 0 && (
               <section aria-label="Sáng nay 5 phút" className="space-y-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border-strong)] pb-2">
                   <div className="flex items-baseline gap-2.5">
-                    <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                    <h1 className="type-h1 font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
                       Sáng nay 5 phút
                     </h1>
-                    <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+                    <span className="type-meta num-tabular text-[var(--text-muted)]">
                       {morningFive.length} tin chọn lọc
                     </span>
                   </div>
-                  <span className="num-tabular text-[12px] text-[var(--accent-text)]">
+                  <span className="type-meta num-tabular text-[var(--accent-text)]">
                     {morningUnreadCount > 0
                       ? `Mới từ lần bạn đọc trước: ${morningUnreadCount} tin`
                       : 'Bạn đã đọc hết tin nổi bật sáng nay'}
@@ -983,17 +1022,17 @@ export function App() {
 
             {/* Remaining / Filtered Feed for Sáng nay */}
             {activeTab === 'morning' && morningFilteredAll.length > 0 && (
-              <section aria-label="Tin khác trong số báo" className="space-y-2">
+              <section aria-label="Tin khác trong số báo" className="space-y-3">
                 <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-2">
-                  <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  <h2 className="type-title font-semibold text-[var(--text-primary)]">
                     {hasActiveFilter ? 'Kết quả lọc' : 'Các mục khác trong số báo'}
                   </h2>
-                  <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+                  <span className="type-meta num-tabular text-[var(--text-muted)]">
                     {morningFilteredAll.length} mục
                   </span>
                 </div>
                 <div>
-                  {morningFilteredAll.map((c) =>
+                  {slicePage(morningFilteredAll).map((c) =>
                     renderStoryRow(c, {
                       scopeKey: 'morning-rest',
                       showRankContext: true,
@@ -1001,89 +1040,123 @@ export function App() {
                     }),
                   )}
                 </div>
+                <PaginationBar
+                  totalItems={morningFilteredAll.length}
+                  page={page}
+                  pageSize={pageSize}
+                  onPageChange={handlePageChange}
+                  onPageSizeChange={handlePageSizeChange}
+                />
               </section>
             )}
 
             {activeTab === 'morning' && hasActiveFilter && morningFilteredAll.length === 0 && (
-              <div className="py-10 text-center text-[13px] text-[var(--text-muted)]">
+              <div className="type-small py-10 text-center text-[var(--text-muted)]">
                 Không có bài viết nào khớp bộ lọc hiện tại.
               </div>
             )}
 
             {/* Watchlist Tab */}
             {activeTab === 'watchlist' && (
-              <section aria-label="Watchlist của bạn" className="space-y-2">
+              <section aria-label="Watchlist của bạn" className="space-y-3">
                 <div className="flex items-center justify-between border-b border-[var(--border-strong)] pb-2">
-                  <h1 className="text-[18px] font-semibold text-[var(--text-primary)]">Watchlist</h1>
-                  <span className="num-tabular text-[12px] text-[var(--text-muted)]">{watchlist.length} mục</span>
+                  <h1 className="type-h1 font-semibold text-[var(--text-primary)]">Watchlist</h1>
+                  <span className="type-meta num-tabular text-[var(--text-muted)]">{watchlist.length} mục</span>
                 </div>
                 {watchlist.length === 0 ? (
-                  <div className="py-8 text-[13px] text-[var(--text-muted)]">
+                  <div className="type-small py-8 text-[var(--text-muted)]">
                     Không có mục Watchlist khớp bộ lọc hiện tại.
                   </div>
                 ) : (
-                  <div>
-                    {watchlist.map((c, idx) =>
-                      renderStoryRow(c, {
-                        scopeKey: 'watchlist',
-                        showRankContext: true,
-                        showRightThumb: true,
-                        priorityThumb: idx === 0,
-                      }),
-                    )}
-                  </div>
+                  <>
+                    <div>
+                      {slicePage(watchlist).map((c, idx) =>
+                        renderStoryRow(c, {
+                          scopeKey: 'watchlist',
+                          showRankContext: true,
+                          showRightThumb: true,
+                          priorityThumb: idx === 0,
+                        }),
+                      )}
+                    </div>
+                    <PaginationBar
+                      totalItems={watchlist.length}
+                      page={page}
+                      pageSize={pageSize}
+                      onPageChange={handlePageChange}
+                      onPageSizeChange={handlePageSizeChange}
+                    />
+                  </>
                 )}
               </section>
             )}
 
             {/* Top 10 Tab */}
             {activeTab === 'top10' && (
-              <section aria-label="Top 10 GoodAIList" className="space-y-2">
+              <section aria-label="Top 10 GoodAIList" className="space-y-3">
                 <div className="flex items-center justify-between border-b border-[var(--border-strong)] pb-2">
-                  <h1 className="text-[18px] font-semibold text-[var(--text-primary)]">Top 10 GoodAIList</h1>
-                  <span className="num-tabular text-[12px] text-[var(--text-muted)]">{top10.length} mục</span>
+                  <h1 className="type-h1 font-semibold text-[var(--text-primary)]">Top 10 GoodAIList</h1>
+                  <span className="type-meta num-tabular text-[var(--text-muted)]">{top10.length} mục</span>
                 </div>
                 {top10.length === 0 ? (
-                  <div className="py-8 text-[13px] text-[var(--text-muted)]">
+                  <div className="type-small py-8 text-[var(--text-muted)]">
                     Không có mục Top 10 khớp bộ lọc hiện tại.
                   </div>
                 ) : (
-                  <div>
-                    {top10.map((c, idx) =>
-                      renderStoryRow(c, {
-                        scopeKey: 'top10',
-                        showRankContext: true,
-                        showRightThumb: true,
-                        priorityThumb: idx === 0,
-                      }),
-                    )}
-                  </div>
+                  <>
+                    <div>
+                      {slicePage(top10).map((c, idx) =>
+                        renderStoryRow(c, {
+                          scopeKey: 'top10',
+                          showRankContext: true,
+                          showRightThumb: true,
+                          priorityThumb: idx === 0,
+                        }),
+                      )}
+                    </div>
+                    <PaginationBar
+                      totalItems={top10.length}
+                      page={page}
+                      pageSize={pageSize}
+                      onPageChange={handlePageChange}
+                      onPageSizeChange={handlePageSizeChange}
+                    />
+                  </>
                 )}
               </section>
             )}
 
             {/* Nổi bật Tab (hide #N rank) */}
             {activeTab === 'featured' && (
-              <section aria-label="Nổi bật" className="space-y-2">
+              <section aria-label="Nổi bật" className="space-y-3">
                 <div className="flex items-center justify-between border-b border-[var(--border-strong)] pb-2">
-                  <h1 className="text-[18px] font-semibold text-[var(--text-primary)]">Nổi bật</h1>
-                  <span className="num-tabular text-[12px] text-[var(--text-muted)]">{featured.length} mục</span>
+                  <h1 className="type-h1 font-semibold text-[var(--text-primary)]">Nổi bật</h1>
+                  <span className="type-meta num-tabular text-[var(--text-muted)]">{featured.length} mục</span>
                 </div>
                 {featured.length === 0 ? (
-                  <div className="py-8 text-[13px] text-[var(--text-muted)]">
+                  <div className="type-small py-8 text-[var(--text-muted)]">
                     Không có mục nổi bật khớp bộ lọc hiện tại.
                   </div>
                 ) : (
-                  <div>
-                    {featured.map((c, idx) =>
-                      renderStoryRow(c, {
-                        scopeKey: 'featured',
-                        showRankContext: false,
-                        showRightThumb: true,
-                        priorityThumb: idx === 0,
-                      }),
-                    )}
-                  </div>
+                  <>
+                    <div>
+                      {slicePage(featured).map((c, idx) =>
+                        renderStoryRow(c, {
+                          scopeKey: 'featured',
+                          showRankContext: false,
+                          showRightThumb: true,
+                          priorityThumb: idx === 0,
+                        }),
+                      )}
+                    </div>
+                    <PaginationBar
+                      totalItems={featured.length}
+                      page={page}
+                      pageSize={pageSize}
+                      onPageChange={handlePageChange}
+                      onPageSizeChange={handlePageSizeChange}
+                    />
+                  </>
                 )}
               </section>
             )}
@@ -1115,6 +1188,8 @@ export function App() {
           </div>
         </footer>
       </main>
+
+      <BackToTopButton />
 
       <ArticleDrawer
         card={drawerCard}

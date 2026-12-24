@@ -38,7 +38,7 @@ export function TopBar({
   const currentJob = activeQueue?.running_job ?? activeQueue?.queued_jobs[0] ?? null;
 
   return (
-    <header className="sticky top-0 z-20 flex min-h-[52px] flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2">
+    <header className="flex min-h-[52px] flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2">
       <div className="flex min-w-0 items-center gap-2.5">
         <Radar size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent-text)]" />
         <span className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">

@@ -17,6 +17,12 @@ import type {
   PublicNewsSnapshot,
 } from '../types';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
+import {
+  PaginationBar,
+  persistPageSize,
+  readStoredPageSize,
+  type PageSizeOption,
+} from './PaginationBar';
 
 interface NewsTabProps {
   selectedDate: string;
@@ -197,6 +203,8 @@ export function NewsTab({
 
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
+  const [page, setPage] = useState(1);
   const [drawerCluster, setDrawerCluster] = useState<PublicNewsCluster | null>(null);
   const [openedViaDeepLink, setOpenedViaDeepLink] = useState(false);
   const deepLinkOpenedRef = useRef(false);
@@ -253,10 +261,28 @@ export function NewsTab({
     onClearFocusId();
   };
 
+  useEffect(() => {
+    setPage(1);
+  }, [mediaFilter, searchQuery, selectedDate, pageSize]);
+
+  const handlePageChange = useCallback((nextPage: number) => {
+    setPage(nextPage);
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+  }, []);
+
+  const handlePageSizeChange = useCallback((nextSize: PageSizeOption) => {
+    setPageSize(nextSize);
+    persistPageSize(nextSize);
+    setPage(1);
+  }, []);
+
   const filteredClusters = useMemo(() => {
     if (!snapshot) return [];
     const q = searchQuery.trim().toLowerCase();
-    return snapshot.clusters.filter((c) => {
+    const filtered = snapshot.clusters.filter((c) => {
       if (mediaFilter !== 'all' && c.primary_media_type !== mediaFilter) return false;
       if (q) {
         const hay = `${c.headline_vi} ${c.summary_vi} ${c.takeaway_vi} ${c.category}`.toLowerCase();
@@ -264,12 +290,31 @@ export function NewsTab({
       }
       return true;
     });
+    // Default newest first by updated_at, breaking ties by importance_score
+    return [...filtered].sort((a, b) => {
+      const tb = Date.parse(b.updated_at);
+      const ta = Date.parse(a.updated_at);
+      if (Number.isFinite(tb) && Number.isFinite(ta) && tb !== ta) return tb - ta;
+      return b.importance_score - a.importance_score;
+    });
   }, [snapshot, mediaFilter, searchQuery]);
 
   const focusedCluster = useMemo(() => {
     if (!initialFocusId || !snapshot) return null;
     return snapshot.clusters.find((c) => c.id === initialFocusId) ?? null;
   }, [initialFocusId, snapshot]);
+
+  const orderedClusters = useMemo(() => {
+    if (!focusedCluster) return filteredClusters;
+    return [focusedCluster, ...filteredClusters.filter((c) => c.id !== focusedCluster.id)];
+  }, [filteredClusters, focusedCluster]);
+
+  const pagedClusters = useMemo(() => {
+    const totalPages = Math.max(1, Math.ceil(orderedClusters.length / pageSize));
+    const safePage = Math.min(Math.max(1, page), totalPages);
+    const start = (safePage - 1) * pageSize;
+    return orderedClusters.slice(start, start + pageSize);
+  }, [orderedClusters, page, pageSize]);
 
   if (loading) {
     return (
@@ -308,8 +353,8 @@ export function NewsTab({
       <section aria-label="Tin tức AI" className="space-y-3 border-b border-[var(--border-hairline)] pb-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <h1 className="text-[20px] font-semibold text-[var(--text-primary)]">Tin tức AI</h1>
-            <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
+            <h1 className="type-h1 font-semibold text-[var(--text-primary)]">Tin tức AI</h1>
+            <p className="type-small mt-0.5 text-[var(--text-secondary)]">
               Tổng hợp tin công nghệ nổi bật · {formatCompactDateVi(snapshot.edition_date)}
             </p>
           </div>
@@ -399,55 +444,53 @@ export function NewsTab({
           Không có bản tin nào khớp bộ lọc hiện tại.
         </div>
       ) : (
-        <div className="divide-y divide-[var(--border-hairline)]">
-          {(focusedCluster
-            ? [focusedCluster, ...filteredClusters.filter((c) => c.id !== focusedCluster.id)]
-            : filteredClusters
-          ).map((cluster, idx) => {
-            const badge = trustBadge(cluster.trust_level);
-            const hasVideo =
-              cluster.primary_media_type === 'video' && isSafeYoutubeEmbed(cluster.video_embed_url);
-            const isFirst = idx === 0;
+        <div className="space-y-4">
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {pagedClusters.map((cluster, idx) => {
+              const badge = trustBadge(cluster.trust_level);
+              const hasVideo =
+                cluster.primary_media_type === 'video' && isSafeYoutubeEmbed(cluster.video_embed_url);
+              const isFirst = idx === 0;
 
-            return (
-              <article
-                key={cluster.id}
-                onClick={() => handleOpenCluster(cluster)}
-                className="radar-transition-surface group cursor-pointer space-y-2.5 py-4 first:pt-1 hover:bg-[var(--bg-surface)]/50"
-              >
-                <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
-                  <span
-                    className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
-                  >
-                    {badge.label}
-                  </span>
-                  <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                    {cluster.category}
-                  </span>
-                  {cluster.vn_gap_estimate !== null && (
-                    <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                      Chưa nóng ở VN (ước lượng {cluster.vn_gap_estimate})
+              return (
+                <article
+                  key={cluster.id}
+                  onClick={() => handleOpenCluster(cluster)}
+                  className="radar-transition-surface group cursor-pointer space-y-2.5 py-4 first:pt-1 hover:bg-[var(--bg-surface)]/50"
+                >
+                  <div className="type-meta flex flex-wrap items-center gap-1.5 text-[var(--text-muted)]">
+                    <span
+                      className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                    >
+                      {badge.label}
                     </span>
-                  )}
-                  <span className="num-tabular">
-                    Cập nhật lúc {formatUpdatedTimeVi(cluster.updated_at)}
-                  </span>
-                </div>
+                    <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                      {cluster.category}
+                    </span>
+                    {cluster.vn_gap_estimate !== null && (
+                      <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                        Chưa nóng ở VN (ước lượng {cluster.vn_gap_estimate})
+                      </span>
+                    )}
+                    <span className="num-tabular">
+                      Cập nhật lúc {formatUpdatedTimeVi(cluster.updated_at)}
+                    </span>
+                  </div>
 
-                <h2 className="text-[17px] sm:text-[18px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
-                  {cluster.headline_vi}
-                </h2>
+                  <h2 className="type-title font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
+                    {cluster.headline_vi}
+                  </h2>
 
-                <p className="text-[14px] leading-[1.6] text-[var(--text-secondary)]">
-                  {cluster.summary_vi}
-                </p>
-
-                {cluster.takeaway_vi && (
-                  <p className="text-[13px] leading-[1.55] text-[var(--text-primary)]">
-                    <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
-                    {cluster.takeaway_vi}
+                  <p className="type-body text-[var(--text-secondary)]">
+                    {cluster.summary_vi}
                   </p>
-                )}
+
+                  {cluster.takeaway_vi && (
+                    <p className="type-small text-[var(--text-primary)]">
+                      <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
+                      {cluster.takeaway_vi}
+                    </p>
+                  )}
 
                 {hasVideo && cluster.video_embed_url && (
                   <div className="max-w-xl pt-1">
@@ -510,6 +553,14 @@ export function NewsTab({
               </article>
             );
           })}
+          </div>
+          <PaginationBar
+            totalItems={orderedClusters.length}
+            page={page}
+            pageSize={pageSize}
+            onPageChange={handlePageChange}
+            onPageSizeChange={handlePageSizeChange}
+          />
         </div>
       )}
 

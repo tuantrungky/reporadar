@@ -34,6 +34,12 @@ import type {
   NewsTrustLevel,
 } from '../types';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
+import {
+  PaginationBar,
+  persistPageSize,
+  readStoredPageSize,
+  type PageSizeOption,
+} from './PaginationBar';
 
 type StatusTabKey = 'published' | 'pending' | 'hidden' | 'all';
 type MediaFilterKey = 'all' | 'article' | 'video';
@@ -167,6 +173,8 @@ export function NewsView() {
   const [trustFilter, setTrustFilter] = useState<TrustFilterKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('vn_gap');
+  const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
+  const [page, setPage] = useState(1);
 
   const [items, setItems] = useState<NewsClusterItem[]>([]);
   const [counts, setCounts] = useState<{ published: number; pending: number; hidden: number }>({
@@ -247,6 +255,31 @@ export function NewsView() {
   useEffect(() => {
     void loadClusters();
   }, [loadClusters]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [statusTab, mediaFilter, trustFilter, searchQuery, sortBy, pageSize]);
+
+  const handlePageChange = useCallback((nextPage: number) => {
+    setPage(nextPage);
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+  }, []);
+
+  const handlePageSizeChange = useCallback((nextSize: PageSizeOption) => {
+    setPageSize(nextSize);
+    persistPageSize(nextSize);
+    setPage(1);
+  }, []);
+
+  const pagedItems = useMemo(() => {
+    const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+    const safePage = Math.min(Math.max(1, page), totalPages);
+    const start = (safePage - 1) * pageSize;
+    return items.slice(start, start + pageSize);
+  }, [items, page, pageSize]);
 
   const pollStatusOnce = useCallback(async () => {
     try {
@@ -997,7 +1030,7 @@ export function NewsView() {
           </div>
 
           <div className="divide-y divide-[var(--border-hairline)]">
-            {items.map((item, idx) => {
+            {pagedItems.map((item, idx) => {
               const badge = trustBadge(item.trust_level);
               const hasVideo =
                 item.primary_media_type === 'video' && isSafeYoutubeNocookieEmbed(item.video_embed_url);
@@ -1056,16 +1089,16 @@ export function NewsView() {
                         </span>
                       </div>
 
-                      <h2 className="text-[16px] sm:text-[17px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
+                      <h2 className="type-title font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
                         {item.headline_vi}
                       </h2>
 
-                      <p className="text-[14px] leading-[1.55] text-[var(--text-secondary)]">
+                      <p className="type-body text-[var(--text-secondary)]">
                         {item.summary_vi}
                       </p>
 
                       {item.takeaway_vi && (
-                        <p className="text-[13px] leading-[1.5] text-[var(--text-primary)]">
+                        <p className="type-small text-[var(--text-primary)]">
                           <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
                           {item.takeaway_vi}
                         </p>
@@ -1144,6 +1177,13 @@ export function NewsView() {
               );
             })}
           </div>
+          <PaginationBar
+            totalItems={items.length}
+            page={page}
+            pageSize={pageSize}
+            onPageChange={handlePageChange}
+            onPageSizeChange={handlePageSizeChange}
+          />
         </div>
       )}
 

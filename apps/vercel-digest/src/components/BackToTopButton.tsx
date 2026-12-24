@@ -1,0 +1,55 @@
+import { useEffect, useState, type RefObject } from 'react';
+import { ArrowUp } from 'lucide-react';
+
+interface BackToTopButtonProps {
+  /** Optional scroll container ref (e.g. inside a drawer). Defaults to window. */
+  containerRef?: RefObject<HTMLElement | null>;
+  label?: string;
+}
+
+const SHOW_AFTER_PX = 360;
+
+export function BackToTopButton({
+  containerRef,
+  label = 'Lên đầu trang',
+}: BackToTopButtonProps) {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = containerRef?.current ?? null;
+    const readOffset = () => (el ? el.scrollTop : window.scrollY);
+    const onScroll = () => setVisible(readOffset() > SHOW_AFTER_PX);
+
+    onScroll();
+    const target: Window | HTMLElement = el ?? window;
+    target.addEventListener('scroll', onScroll, { passive: true });
+    return () => target.removeEventListener('scroll', onScroll);
+  }, [containerRef]);
+
+  if (!visible) return null;
+
+  const scrollToTop = () => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const behavior: ScrollBehavior = prefersReduced ? 'auto' : 'smooth';
+    const el = containerRef?.current ?? null;
+    if (el) {
+      el.scrollTo({ top: 0, behavior });
+    } else {
+      window.scrollTo({ top: 0, behavior });
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={scrollToTop}
+      aria-label={label}
+      title={label}
+      className="radar-transition-surface fixed bottom-[calc(env(safe-area-inset-bottom,0px)+16px)] right-4 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-lg hover:bg-[var(--bg-hover)]"
+    >
+      <ArrowUp size={18} strokeWidth={1.75} />
+    </button>
+  );
+}

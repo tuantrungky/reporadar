@@ -11,6 +11,7 @@ import {
   triggerRepoAnalyze,
   updateRepoStatus,
 } from './api';
+import { BackToTopButton } from './components/BackToTopButton';
 import { DigestFeed } from './components/DigestFeed';
 import { DirectoryView } from './components/DirectoryView';
 import { FilterBar } from './components/FilterBar';
@@ -550,6 +551,7 @@ export function App() {
           />
         </main>
       )}
+      <BackToTopButton />
     </div>
   );
 }

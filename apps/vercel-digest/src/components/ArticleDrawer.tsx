@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -22,6 +22,7 @@ import {
 import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
 import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { PublicDigestRepoCard } from '../types';
+import { BackToTopButton } from './BackToTopButton';
 import { RepoThumbnail } from './RepoThumbnail';
 
 interface ArticleDrawerProps {
@@ -144,6 +145,7 @@ export function ArticleDrawer({
   const [isDesktopDefault] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   );
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const editorial = useEditorialV2(card);
   const { requestClose, panelStyle, swipeHandlers } = useDrawerBackTrap({
     drawerKey: card ? `repo:${card.full_name}` : null,
@@ -215,7 +217,10 @@ export function ArticleDrawer({
         </header>
 
         {/* Scrollable Editorial Body */}
-        <div className="drawer-scroll safe-bottom min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
+        <div
+          ref={scrollContainerRef}
+          className="drawer-scroll safe-bottom min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
+        >
           {/* 1. Title + owner/repo + 2-sentence summary + verdict badge with 1-line reason */}
           <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[var(--text-muted)]">
@@ -233,36 +238,36 @@ export function ArticleDrawer({
               </span>
             </div>
 
-            <h2 className="break-words text-[20px] sm:text-[22px] font-semibold leading-snug tracking-[-0.015em] text-[var(--text-primary)]">
+            <h2 className="type-lead break-words font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               {editorial.headline}
             </h2>
 
             <p
-              className="radar-inline-prose leading-[1.65] text-[var(--text-secondary)]"
+              className="radar-inline-prose type-body text-[var(--text-secondary)]"
               dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
             />
 
             <div className="space-y-1.5 pt-1">
               <div className="flex flex-wrap items-center gap-2">
                 {card.fit_score !== null && (
-                  <span className={`num-tabular rounded-[4px] border px-2 py-0.5 text-[12px] font-medium ${recCls}`}>
+                  <span className={`type-meta num-tabular rounded-[4px] border px-2 py-0.5 font-medium ${recCls}`}>
                     Độ phù hợp {card.fit_score}/100 · {editorial.verdictLabel}
                   </span>
                 )}
                 {card.analyzed_date && (
-                  <span className="num-tabular text-[12px] text-[var(--text-muted)]">
+                  <span className="type-meta num-tabular text-[var(--text-muted)]">
                     Cập nhật {card.analyzed_date}
                   </span>
                 )}
               </div>
 
               {editorial.verdictReason && (
-                <p className="text-[13px] leading-[1.55] text-[var(--text-primary)]">
+                <p className="type-small text-[var(--text-primary)]">
                   {editorial.verdictReason}
                 </p>
               )}
               {editorial.secondaryReason && (
-                <p className="text-[13px] leading-[1.55] text-[var(--text-muted)]">
+                <p className="type-small text-[var(--text-muted)]">
                   {editorial.secondaryReason}
                 </p>
               )}
@@ -300,8 +305,8 @@ export function ArticleDrawer({
           {/* 3. Dùng để làm gì (3-4 practical bullet points, no architecture jargon) */}
           {editorial.useCases.length > 0 && (
             <section className="space-y-2.5 border-b border-[var(--border-hairline)] pb-5">
-              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">Dùng để làm gì</h3>
-              <ul className="radar-inline-prose list-disc space-y-1.5 pl-5 text-[var(--text-secondary)]">
+              <h3 className="type-title font-semibold text-[var(--text-primary)]">Dùng để làm gì</h3>
+              <ul className="radar-inline-prose type-body list-disc space-y-1.5 pl-5 text-[var(--text-secondary)]">
                 {editorial.useCases.map((item, idx) => (
                   <li
                     key={idx}
@@ -315,7 +320,7 @@ export function ArticleDrawer({
           {/* 4. Rủi ro & lưu ý (sorted cao -> vua -> thap, neutral bg + thin border/icon, 1 line per risk) */}
           {editorial.risks.length > 0 && (
             <section className="space-y-2.5 border-b border-[var(--border-hairline)] pb-5">
-              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">Rủi ro &amp; lưu ý</h3>
+              <h3 className="type-title font-semibold text-[var(--text-primary)]">Rủi ro &amp; lưu ý</h3>
               <div className="space-y-2">
                 {editorial.risks.map((risk, idx) => {
                   const tone = riskBorderTone(risk.muc);
@@ -356,7 +361,7 @@ export function ArticleDrawer({
           {/* 5. Cài đặt (separate <pre><code> blocks with copy button + source verification note) */}
           {editorial.installs.length > 0 && (
             <section className="space-y-2.5 border-b border-[var(--border-hairline)] pb-5">
-              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">Cài đặt</h3>
+              <h3 className="type-title font-semibold text-[var(--text-primary)]">Cài đặt</h3>
               <div className="space-y-3">
                 {editorial.installs.map((inst, idx) => (
                   <div
@@ -505,6 +510,7 @@ export function ArticleDrawer({
             </div>
           </footer>
         </div>
+        <BackToTopButton containerRef={scrollContainerRef} label="Lên đầu bài" />
       </div>
     </div>
   );

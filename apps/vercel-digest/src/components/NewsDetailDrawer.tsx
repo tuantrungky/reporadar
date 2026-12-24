@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -10,6 +10,7 @@ import {
 import { trackSafe } from '../analytics';
 import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
 import type { NewsDeepAnalysis, PublicNewsCluster } from '../types';
+import { BackToTopButton } from './BackToTopButton';
 
 const NEWS_EXTRA_PARAMS = { view: 'news' };
 
@@ -135,7 +136,7 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
     >
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[16px] font-semibold text-[var(--text-primary)]">
+          <h3 className="type-title font-semibold text-[var(--text-primary)]">
             Phân tích chuyên sâu &amp; SWOT
           </h3>
           <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
@@ -156,19 +157,13 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
             </span>
           </div>
         </div>
-        <p className="text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+        <p className="type-small text-[var(--text-secondary)]">
           {da.ly_do_lien_quan}
         </p>
       </div>
 
-      <div
-        className="min-w-0 max-w-[70ch] space-y-3 leading-[1.65] text-[var(--text-primary)]"
-        style={{
-          fontSize: 'var(--reader-font-size)',
-          fontFamily: 'var(--reader-font-family)',
-        }}
-      >
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+      <div className="type-body min-w-0 max-w-[70ch] space-y-3 text-[var(--text-primary)]">
+        <h4 className="type-small font-semibold text-[var(--text-primary)]">
           Phân tích chuyên sâu
         </h4>
         {deepParagraphs.map((paragraph, idx) => (
@@ -179,19 +174,19 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
       </div>
 
       <div className="space-y-1.5">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+        <h4 className="type-small font-semibold text-[var(--text-primary)]">
           Bối cảnh &amp; tác động
         </h4>
-        <p className="text-[14px] leading-[1.6] text-[var(--text-secondary)]">
+        <p className="type-body text-[var(--text-secondary)]">
           {da.boi_canh_va_tac_dong}
         </p>
       </div>
 
       <div className="space-y-1.5">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+        <h4 className="type-small font-semibold text-[var(--text-primary)]">
           Điểm then chốt
         </h4>
-        <ul className="list-disc space-y-1.5 pl-5 text-[13px] leading-[1.55] text-[var(--text-primary)]">
+        <ul className="type-small list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
           {da.diem_then_chot.map((point, idx) => (
             <li key={idx} className="break-words">
               {point}
@@ -201,7 +196,7 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
       </div>
 
       <div className="space-y-2.5">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+        <h4 className="type-small font-semibold text-[var(--text-primary)]">
           Phân tích SWOT theo stack của bạn
         </h4>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -210,10 +205,10 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
               key={card.title}
               className={`space-y-2 rounded-[8px] border p-3.5 ${card.cls}`}
             >
-              <div className={`text-[13px] font-semibold ${card.titleCls}`}>
+              <div className={`type-small font-semibold ${card.titleCls}`}>
                 {card.title}
               </div>
-              <ul className="list-disc space-y-1.5 pl-4 text-[13px] leading-[1.5] text-[var(--text-primary)]">
+              <ul className="type-small list-disc space-y-1.5 pl-4 text-[var(--text-primary)]">
                 {card.items.map((item, idx) => (
                   <li key={idx} className="break-words">
                     {item}
@@ -226,10 +221,10 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
       </div>
 
       <div className="space-y-2">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+        <h4 className="type-small font-semibold text-[var(--text-primary)]">
           Hành động đề xuất
         </h4>
-        <ul className="space-y-2 text-[13px]">
+        <ul className="type-small space-y-2">
           {da.hanh_dong_de_xuat.map((action, idx) => {
             const pBadge = actionPriorityBadge(action.muc_uu_tien);
             return (
@@ -242,7 +237,7 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
                   </span>
                   <span className="font-medium text-[var(--text-primary)]">{action.buoc}</span>
                 </div>
-                <p className="text-[12px] leading-[1.5] text-[var(--text-secondary)]">
+                <p className="type-meta text-[var(--text-secondary)]">
                   {action.ly_do}
                 </p>
               </li>
@@ -252,10 +247,10 @@ function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
       </div>
 
       <div className="space-y-1.5">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
+        <h4 className="type-small font-semibold text-[var(--text-primary)]">
           Câu hỏi cần kiểm chứng thêm
         </h4>
-        <ul className="list-disc space-y-1 pl-5 text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+        <ul className="type-small list-disc space-y-1 pl-5 text-[var(--text-secondary)]">
           {da.cau_hoi_mo.map((question, idx) => (
             <li key={idx} className="break-words">
               {question}
@@ -426,6 +421,7 @@ export function NewsDetailDrawer({
   isDeepLink = false,
   onClose,
 }: NewsDetailDrawerProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { requestClose, panelStyle, swipeHandlers } = useDrawerBackTrap({
     drawerKey: cluster ? `tin:${cluster.id}` : null,
     isDeepLink,
@@ -494,7 +490,10 @@ export function NewsDetailDrawer({
         </header>
 
         {/* Scrollable Editorial Body */}
-        <div className="drawer-scroll safe-bottom min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6">
+        <div
+          ref={scrollContainerRef}
+          className="drawer-scroll safe-bottom min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
+        >
           <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
               <span
@@ -515,12 +514,12 @@ export function NewsDetailDrawer({
               </span>
             </div>
 
-            <h2 className="break-words text-[20px] sm:text-[22px] font-semibold leading-snug tracking-[-0.015em] text-[var(--text-primary)]">
+            <h2 className="type-lead break-words font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               {cluster.headline_vi}
             </h2>
 
             {cluster.takeaway_vi && (
-              <div className="rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[13px] leading-[1.55] text-[var(--text-primary)]">
+              <div className="type-small rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[var(--text-primary)]">
                 <span className="font-semibold text-[var(--accent-text)]">Điểm cần biết: </span>
                 <span>{cluster.takeaway_vi}</span>
               </div>
@@ -551,11 +550,7 @@ export function NewsDetailDrawer({
 
           <section
             aria-label="Nội dung tóm tắt chi tiết"
-            className="min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 leading-[1.65] text-[var(--text-primary)]"
-            style={{
-              fontSize: 'var(--reader-font-size)',
-              fontFamily: 'var(--reader-font-family)',
-            }}
+            className="type-body min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 text-[var(--text-primary)]"
           >
             {paragraphs.map((paragraph, idx) => (
               <p key={idx} className="break-words text-[var(--text-primary)]">
@@ -602,6 +597,7 @@ export function NewsDetailDrawer({
             </a>
           </footer>
         </div>
+        <BackToTopButton containerRef={scrollContainerRef} label="Lên đầu bài" />
       </div>
     </div>
   );
