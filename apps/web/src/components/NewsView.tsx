@@ -28,6 +28,7 @@ import {
   fetchNewsSources,
   fetchNewsStatus,
   ingestNewsLink,
+  promoteRawNewsItems,
   publishNewsToVercel,
   resummarizeNewsCluster,
   stopNewsSync,
@@ -43,6 +44,7 @@ import type {
   NewsSourceKind,
   NewsSyncStatus,
   NewsTrustLevel,
+  RawNewsItem,
 } from '../types';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
 import {
@@ -51,7 +53,7 @@ import {
   readStoredPageSize,
   type PageSizeOption,
 } from './PaginationBar';
-import { RawItemsModal } from './RawItemsModal';
+import { RawItemsModal, type RawPromoteItemState, type RawPromoteProgress } from './RawItemsModal';
 
 type StatusTabKey = 'published' | 'pending' | 'hidden' | 'all';
 type MediaFilterKey = 'all' | 'article' | 'video';
@@ -245,6 +247,9 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
   const bulkDeepDiveAbortRef = useRef<AbortController | null>(null);
   const singleDeepDiveAbortRef = useRef<AbortController | null>(null);
   const singleResummarizeAbortRef = useRef<AbortController | null>(null);
+  const [promoteProgress, setPromoteProgress] = useState<RawPromoteProgress | null>(null);
+  const promoteAbortRef = useRef<AbortController | null>(null);
+  const promoteCancelRef = useRef(false);
 
   // Quick manual link ingest panel
   const [showIngest, setShowIngest] = useState(false);
@@ -766,6 +771,108 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     });
   };
 
+  const handleStopPromoteRawItems = () => {
+    promoteCancelRef.current = true;
+    promoteAbortRef.current?.abort();
+  };
+
+  const handleStartPromoteRawItems = async (picked: RawNewsItem[]) => {
+    if (picked.length === 0) return;
+    promoteCancelRef.current = false;
+
+    const itemStates: Record<string, RawPromoteItemState> = {};
+    for (const item of picked) {
+      itemStates[item.id] = 'queued';
+    }
+
+    let promoted = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    setPromoteProgress({
+      running: true,
+      currentIndex: 0,
+      total: picked.length,
+      currentTitle: '',
+      promoted: 0,
+      skipped: 0,
+      failed: 0,
+      cancelled: false,
+      itemStates: { ...itemStates },
+    });
+
+    for (let i = 0; i < picked.length; i += 1) {
+      if (promoteCancelRef.current) break;
+      const item = picked[i]!;
+      itemStates[item.id] = 'running';
+      setPromoteProgress({
+        running: true,
+        currentIndex: i + 1,
+        total: picked.length,
+        currentTitle: item.title,
+        promoted,
+        skipped,
+        failed,
+        cancelled: false,
+        itemStates: { ...itemStates },
+      });
+
+      const ac = new AbortController();
+      promoteAbortRef.current = ac;
+      try {
+        const res = await promoteRawNewsItems([item.id], ac.signal);
+        if (res.promoted > 0) {
+          promoted += res.promoted;
+          itemStates[item.id] = 'promoted';
+          void loadClusters();
+        } else if (res.skipped > 0) {
+          skipped += res.skipped;
+          itemStates[item.id] = 'skipped';
+        } else {
+          failed += Math.max(1, res.failed);
+          itemStates[item.id] = 'failed';
+        }
+      } catch {
+        if (promoteCancelRef.current) {
+          itemStates[item.id] = 'queued';
+          break;
+        }
+        failed += 1;
+        itemStates[item.id] = 'failed';
+      } finally {
+        promoteAbortRef.current = null;
+      }
+    }
+
+    const cancelled = promoteCancelRef.current;
+    promoteCancelRef.current = false;
+    setPromoteProgress({
+      running: false,
+      currentIndex: picked.length,
+      total: picked.length,
+      currentTitle: '',
+      promoted,
+      skipped,
+      failed,
+      cancelled,
+      itemStates: { ...itemStates },
+    });
+
+    if (promoted > 0) {
+      setStatusTab('pending');
+      void loadClusters();
+    }
+
+    const parts = [`đã thêm ${promoted}/${picked.length} bài vào Chờ duyệt`];
+    if (skipped > 0) parts.push(`bỏ qua ${skipped}`);
+    if (failed > 0) parts.push(`lỗi ${failed}`);
+    if (cancelled) parts.push('đã dừng theo yêu cầu');
+    setFeedback({
+      kind: failed > 0 && promoted === 0 ? 'error' : 'ok',
+      text: `Kho tin thô: ${parts.join(', ')}.`,
+    });
+  };
+
   const handleBulkDeepDiveClick = () => {
     const selected = items.filter((item) => selectedIds.has(item.id));
     if (selected.length === 0) return;
@@ -1007,6 +1114,58 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               ))}
             </ul>
           )}
+        </section>
+      )}
+
+      {promoteProgress && promoteProgress.running && (
+        <section
+          aria-label="Tiến độ đưa tin thô vào Chờ duyệt"
+          className="space-y-2 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[12px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+              <span className="num-tabular font-medium text-[var(--text-primary)]">
+                Đang đưa tin thô vào Chờ duyệt {promoteProgress.currentIndex}/{promoteProgress.total}
+              </span>
+              {promoteProgress.currentTitle && (
+                <span className="truncate text-[var(--text-secondary)]">
+                  {promoteProgress.currentTitle}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {!showRawModal && (
+                <button
+                  type="button"
+                  onClick={() => setShowRawModal(true)}
+                  className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  Xem tiến độ
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleStopPromoteRawItems}
+                className="rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+              >
+                Dừng ngay
+              </button>
+            </div>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
+            <div
+              className="h-full bg-[var(--accent)]"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round(
+                    (promoteProgress.currentIndex / Math.max(1, promoteProgress.total)) * 100,
+                  ),
+                )}%`,
+              }}
+            />
+          </div>
         </section>
       )}
 
@@ -1624,15 +1783,10 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
       <RawItemsModal
         open={showRawModal}
         defaultRegion={region}
+        promoteProgress={promoteProgress}
         onClose={() => setShowRawModal(false)}
-        onPromoted={(res) => {
-          setStatusTab('pending');
-          setFeedback({
-            kind: res.failed > 0 && res.promoted === 0 ? 'error' : 'ok',
-            text: `Đã đưa ${res.promoted} tin từ Kho tin thô vào Chờ duyệt (bỏ qua ${res.skipped}, lỗi ${res.failed}).`,
-          });
-          void loadClusters();
-        }}
+        onStartPromote={(picked) => void handleStartPromoteRawItems(picked)}
+        onStopPromote={handleStopPromoteRawItems}
       />
 
       <NewsDetailDrawer

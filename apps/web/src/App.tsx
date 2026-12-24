@@ -7,6 +7,7 @@ import {
   fetchRepoDetail,
   fetchRepos,
   fetchSyncRuns,
+  stopRepoSync,
   triggerManualSync,
   triggerRepoAnalyze,
   updateRepoStatus,
@@ -330,6 +331,7 @@ export function App() {
     try {
       await triggerManualSync();
       await Promise.all([loadSystemData(), loadRepos()]);
+      setQueueRefreshTick((t) => t + 1);
       if (selectedId) {
         await loadDetail(selectedId);
       }
@@ -339,6 +341,16 @@ export function App() {
       setSyncing(false);
     }
   }, [loadDetail, loadRepos, loadSystemData, selectedId]);
+
+  const handleStopSync = useCallback(async () => {
+    try {
+      await stopRepoSync();
+      setQueueToast({ kind: 'ok', text: 'Đã gửi yêu cầu dừng đồng bộ repo.' });
+      await loadSystemData();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không dừng được đồng bộ repo.');
+    }
+  }, [loadSystemData]);
 
   const handleCancelQueuedJob = useCallback(
     async (jobId: string) => {
@@ -497,6 +509,9 @@ export function App() {
             onQueueActivity={() => {
               void refreshActiveQueue();
             }}
+            syncing={syncing}
+            onTriggerSync={handleTriggerSync}
+            onStopSync={handleStopSync}
           />
         </main>
       )}

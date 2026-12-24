@@ -84,7 +84,7 @@ export function TopBar({
               onClick={() => onChangeView('digest')}
             >
               <Newspaper size={16} strokeWidth={1.5} />
-              <span>Báo sáng</span>
+              <span>Repo sáng</span>
             </button>
             <button
               type="button"

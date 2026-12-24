@@ -16,6 +16,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Square,
   Star,
   TriangleAlert,
   X,
@@ -46,6 +47,9 @@ interface DigestFeedProps {
   activeQueue?: ActiveQueueSnapshot | null;
   refreshTick?: number;
   onQueueActivity?: () => void;
+  syncing?: boolean;
+  onTriggerSync?: () => Promise<void> | void;
+  onStopSync?: () => Promise<void> | void;
 }
 
 type SourceFilter = 'all' | 'watchlist' | 'top10' | 'fit80' | 'analyzed' | 'unanalyzed';
@@ -200,6 +204,9 @@ export function DigestFeed({
   activeQueue,
   refreshTick = 0,
   onQueueActivity,
+  syncing = false,
+  onTriggerSync,
+  onStopSync,
 }: DigestFeedProps) {
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -225,7 +232,7 @@ export function DigestFeed({
       const res = await fetchDigest();
       setDigest(res);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không tải được dữ liệu Báo sáng.');
+      setErrorMsg(err instanceof Error ? err.message : 'Không tải được dữ liệu Repo sáng.');
     } finally {
       setLoading(false);
     }
@@ -479,6 +486,27 @@ export function DigestFeed({
               <RefreshCw size={14} strokeWidth={1.5} className={loading ? 'animate-spin' : ''} />
               <span>Làm mới</span>
             </button>
+
+            {syncing && onStopSync ? (
+              <button
+                type="button"
+                onClick={() => void onStopSync()}
+                className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+              >
+                <Square size={12} strokeWidth={1.75} />
+                <span>Dừng sync</span>
+              </button>
+            ) : onTriggerSync ? (
+              <button
+                type="button"
+                onClick={() => void onTriggerSync()}
+                disabled={syncing}
+                className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+              >
+                <RefreshCw size={14} strokeWidth={1.5} className={syncing ? 'animate-spin' : ''} />
+                <span>{syncing ? 'Đang sync…' : 'Sync ngay'}</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -486,7 +514,7 @@ export function DigestFeed({
         <div className="flex flex-col gap-4 border-b border-[var(--border-strong)] pb-4 md:flex-row md:items-end md:justify-between">
           <div className="min-w-0">
             <h1 className="text-[24px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
-              Báo sáng Công nghệ
+              Repo sáng
             </h1>
             <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
               Repo AI thịnh hành từ GoodAIList, tóm tắt bởi Strata.
@@ -558,7 +586,7 @@ export function DigestFeed({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm repo, tóm tắt"
-              aria-label="Tìm trong Báo sáng"
+              aria-label="Tìm trong Repo sáng"
               className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
             {searchQuery && (

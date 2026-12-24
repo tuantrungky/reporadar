@@ -65,6 +65,28 @@ export function isRepoSyncRunning(): boolean {
   return syncInFlight;
 }
 
+export function recoverStaleSyncRuns(db: Database.Database): number {
+  const now = new Date().toISOString();
+  const rows = db
+    .prepare(`SELECT id, notes FROM sync_runs WHERE status = 'running'`)
+    .all() as Array<{ id: string; notes: string }>;
+  if (rows.length === 0) return 0;
+
+  const stmt = db.prepare(`
+    UPDATE sync_runs
+    SET status = 'failed', notes = ?, finished_at = ?
+    WHERE id = ? AND status = 'running'
+  `);
+  for (const row of rows) {
+    const prefix = (row.notes || '').trim();
+    const msg = prefix
+      ? `${prefix}; Gián đoạn do khởi động lại/redeploy`
+      : 'Gián đoạn do khởi động lại/redeploy (tự động dọn dẹp)';
+    stmt.run(msg.slice(0, 1000), now, row.id);
+  }
+  return rows.length;
+}
+
 const INITIAL_NEWS_SYNC_STATUS: NewsSyncProgress = {
   running: false,
   phase: 'idle',
@@ -211,17 +233,52 @@ async function runPrioritySyncRun(
   let quotaRemaining: number | null = null;
   const highlights: Array<{ fullName: string; score: number; status: string }> = [];
 
+  const flushRunProgress = (phaseHint?: string) => {
+    try {
+      const displayNotes = phaseHint ? [...notes, phaseHint] : notes;
+      db.prepare(`
+        UPDATE sync_runs
+        SET scanned_count = ?, new_count = ?, new_release_count = ?,
+            unchanged_count = ?, error_count = ?, github_quota_remaining = ?,
+            notes = ?
+        WHERE id = ? AND status = 'running'
+      `).run(
+        scannedCount,
+        newCount,
+        newReleaseCount,
+        unchangedCount,
+        errorCount,
+        quotaRemaining,
+        displayNotes.join('; ').slice(0, 1000),
+        syncId,
+      );
+    } catch {
+      // Never abort sync due to diagnostic progress update error
+    }
+  };
+
   try {
+    flushRunProgress('step=directory');
     // 1. Refresh Kho GoodAIList live (falls back safely to existing cache when offline)
     const dirRes = await refreshDirectoryFromLive(db, effective);
     notes.push(dirRes.ok ? `dir=live(${dirRes.count})` : `dir=cache(${dirRes.error ?? 'offline'})`);
+    flushRunProgress('step=images');
+
+    if (signal?.aborted) {
+      notes.push('cancelled=true');
+    }
 
     // 2. Refresh README hero images for Top 10 & Watchlist (zero GitHub API quota)
-    const imgRes = await refreshDigestImages(db, { limit: 15 }).catch(() => ({
-      processed: 0,
-      heroesFound: 0,
-    }));
-    notes.push(`imgs=${imgRes.heroesFound}/${imgRes.processed}`);
+    const imgRes = signal?.aborted
+      ? { processed: 0, heroesFound: 0 }
+      : await refreshDigestImages(db, { limit: 15 }).catch(() => ({
+          processed: 0,
+          heroesFound: 0,
+        }));
+    if (!signal?.aborted) {
+      notes.push(`imgs=${imgRes.heroesFound}/${imgRes.processed}`);
+    }
+    flushRunProgress('step=checking');
 
     const candidates: CandidateItem[] = [];
     const seen = new Set<string>();
@@ -272,6 +329,7 @@ async function runPrioritySyncRun(
       .all() as TrackedRepoCheckRow[];
 
     for (const r of watchlistRows) {
+      if (signal?.aborted) break;
       if (seen.has(r.full_name)) continue;
       seen.add(r.full_name);
       scannedCount += 1;
@@ -317,6 +375,7 @@ async function runPrioritySyncRun(
     }>;
 
     for (const row of top10Rows) {
+      if (signal?.aborted) break;
       if (seen.has(row.full_name) || row.user_status === 'ignored') continue;
       seen.add(row.full_name);
       scannedCount += 1;
@@ -420,6 +479,7 @@ async function runPrioritySyncRun(
     if (candidates.length > cap) {
       notes.push(`capped=${cap}/${candidates.length}`);
     }
+    flushRunProgress('step=enqueue');
 
     const preferredEngine = (effective.analyzerChain[0] as AnalysisEngine | undefined) ?? 'strata';
     let queuedCount = 0;
@@ -460,6 +520,7 @@ async function runPrioritySyncRun(
     if (queuedCount > 0) {
       notes.push(`queued=${queuedCount}`);
     }
+    flushRunProgress('step=finalize');
 
     const wasCancelled = Boolean(signal?.aborted);
     if (!wasCancelled && effective.enableHermesNotify && effective.webhookUrl && (newCount > 0 || newReleaseCount > 0)) {

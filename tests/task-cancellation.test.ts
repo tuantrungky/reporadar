@@ -4,6 +4,7 @@ import { openDatabase } from '../apps/api/src/db.js';
 import { createNewsRouter } from '../apps/api/src/news-routes.js';
 import { cancelAllActiveJobs, cancelQueuedJob } from '../apps/api/src/queue.js';
 import { createApiRouter } from '../apps/api/src/routes.js';
+import { recoverStaleSyncRuns } from '../apps/api/src/scheduler.js';
 import { runNewsSyncPipeline, type NewsSyncProgress } from '../worker/news/pipeline.js';
 import { buildFallbackClusterSummary } from '../worker/news/summarizer.js';
 import type { NewsSourceRecord, NormalizedNewsItem } from '../worker/news/types.js';
@@ -234,6 +235,31 @@ describe('universal task cancellation', () => {
     expect(stopNewsSyncRes.status).toBe(200);
     expect(await stopNewsSyncRes.json()).toEqual({ ok: true, wasRunning: false });
 
+    db.close();
+  });
+
+  it('recoverStaleSyncRuns marks interrupted running sync_runs as failed on startup', () => {
+    const db = openDatabase(':memory:');
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO sync_runs (
+        id, trigger, status, scanned_count, new_count, new_release_count,
+        unchanged_count, error_count, github_quota_remaining, notes, started_at, finished_at
+      ) VALUES
+        ('sync-stuck', 'cron', 'running', 0, 0, 0, 0, 0, NULL, '', ?, NULL),
+        ('sync-ok', 'cron', 'ok', 10, 2, 0, 8, 0, 4900, 'ok', ?, ?)
+    `).run(now, now, now);
+
+    expect(recoverStaleSyncRuns(db)).toBe(1);
+
+    const rows = db
+      .prepare('SELECT id, status, notes, finished_at FROM sync_runs ORDER BY id ASC')
+      .all() as Array<{ id: string; status: string; notes: string; finished_at: string | null }>;
+
+    expect(rows[0]?.status).toBe('ok');
+    expect(rows[1]?.status).toBe('failed');
+    expect(rows[1]?.notes).toContain('Gián đoạn');
+    expect(rows[1]?.finished_at).toBeTruthy();
     db.close();
   });
 });

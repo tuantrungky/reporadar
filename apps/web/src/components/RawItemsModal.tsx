@@ -1,13 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Loader2, Search, Square, X } from 'lucide-react';
-import { fetchRawNewsItems, promoteRawNewsItems } from '../api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, ExternalLink, Loader2, Search, Square, X } from 'lucide-react';
+import { fetchRawNewsItems } from '../api';
 import type { NewsRegion, RawNewsItem, RawNewsItemsResponse } from '../types';
+
+export type RawPromoteItemState = 'queued' | 'running' | 'promoted' | 'skipped' | 'failed';
+
+export interface RawPromoteProgress {
+  running: boolean;
+  currentIndex: number;
+  total: number;
+  currentTitle: string;
+  promoted: number;
+  skipped: number;
+  failed: number;
+  cancelled: boolean;
+  itemStates: Record<string, RawPromoteItemState>;
+}
 
 interface RawItemsModalProps {
   open: boolean;
   defaultRegion: 'all' | NewsRegion;
+  promoteProgress: RawPromoteProgress | null;
   onClose: () => void;
-  onPromoted: (summary: { promoted: number; skipped: number; failed: number }) => void;
+  onStartPromote: (items: RawNewsItem[]) => void;
+  onStopPromote: () => void;
 }
 
 function formatDateVi(iso: string | null): string {
@@ -27,11 +43,43 @@ function formatDateVi(iso: string | null): string {
   }
 }
 
+function itemStateBadge(state: RawPromoteItemState): { label: string; cls: string } {
+  switch (state) {
+    case 'running':
+      return {
+        label: 'Đang tóm tắt',
+        cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]',
+      };
+    case 'promoted':
+      return {
+        label: 'Đã thêm',
+        cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
+      };
+    case 'skipped':
+      return {
+        label: 'Bỏ qua',
+        cls: 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]',
+      };
+    case 'failed':
+      return {
+        label: 'Lỗi',
+        cls: 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]',
+      };
+    default:
+      return {
+        label: 'Chờ lượt',
+        cls: 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]',
+      };
+  }
+}
+
 export function RawItemsModal({
   open,
   defaultRegion,
+  promoteProgress,
   onClose,
-  onPromoted,
+  onStartPromote,
+  onStopPromote,
 }: RawItemsModalProps) {
   const [data, setData] = useState<RawNewsItemsResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -39,18 +87,20 @@ export function RawItemsModal({
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [promoting, setPromoting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const promoteAbortRef = useRef<AbortController | null>(null);
+
+  const promoting = Boolean(promoteProgress?.running);
 
   useEffect(() => {
     if (open) {
       setRegionFilter(defaultRegion);
       setSourceFilter('all');
-      setSelectedIds(new Set());
+      if (!promoteProgress?.running) {
+        setSelectedIds(new Set());
+      }
       setErrorMsg(null);
     }
-  }, [defaultRegion, open]);
+  }, [defaultRegion, open, promoteProgress?.running]);
 
   const loadRaw = useCallback(async () => {
     if (!open) return;
@@ -75,6 +125,15 @@ export function RawItemsModal({
     void loadRaw();
   }, [loadRaw]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   const visibleCounts = useMemo(() => {
     if (!data) return [];
     return data.source_counts.filter((sc) =>
@@ -87,6 +146,7 @@ export function RawItemsModal({
   const items: RawNewsItem[] = data?.items ?? [];
 
   const toggleId = (id: string) => {
+    if (promoting) return;
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -96,6 +156,7 @@ export function RawItemsModal({
   };
 
   const pickTopN = (count: number) => {
+    if (promoting) return;
     const next = new Set<string>();
     for (const item of items.slice(0, Math.min(count, 20))) {
       next.add(item.id);
@@ -103,34 +164,17 @@ export function RawItemsModal({
     setSelectedIds(next);
   };
 
-  const handleStopPromote = () => {
-    promoteAbortRef.current?.abort();
+  const handleStart = () => {
+    const picked = items.filter((it) => selectedIds.has(it.id));
+    if (picked.length === 0) return;
+    setSelectedIds(new Set());
+    onStartPromote(picked);
   };
 
-  const handlePromote = async () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
-    const ac = new AbortController();
-    promoteAbortRef.current = ac;
-    setPromoting(true);
-    setErrorMsg(null);
-    try {
-      const res = await promoteRawNewsItems(ids, ac.signal);
-      setSelectedIds(new Set());
-      onPromoted({ promoted: res.promoted, skipped: res.skipped, failed: res.failed });
-      onClose();
-    } catch (err) {
-      if (ac.signal.aborted) {
-        setErrorMsg('Đã dừng đưa tin vào Chờ duyệt.');
-        void loadRaw();
-      } else {
-        setErrorMsg(err instanceof Error ? err.message : 'Không thể đưa tin vào Chờ duyệt.');
-      }
-    } finally {
-      promoteAbortRef.current = null;
-      setPromoting(false);
-    }
-  };
+  const pct =
+    promoteProgress && promoteProgress.total > 0
+      ? Math.min(100, Math.round((promoteProgress.currentIndex / promoteProgress.total) * 100))
+      : 0;
 
   return (
     <div
@@ -139,7 +183,7 @@ export function RawItemsModal({
       aria-label="Kho tin thô chưa gom cụm"
       className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-3 sm:p-5"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !promoting) onClose();
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] shadow-lg">
@@ -149,19 +193,60 @@ export function RawItemsModal({
               Chọn thêm tin từ kho vừa quét
             </h2>
             <p className="type-meta text-[var(--text-muted)]">
-              Tối đa 20 bài mỗi lượt. Các bài chọn sẽ được Strata tóm tắt và đưa vào Chờ duyệt.
+              Tối đa 20 bài mỗi lượt. Bạn có thể đóng cửa sổ này bất cứ lúc nào; tiến độ vẫn chạy nền và hiện ở đầu trang.
             </p>
           </div>
           <button
             type="button"
-            disabled={promoting}
             onClick={onClose}
             aria-label="Đóng kho tin thô"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <X size={16} strokeWidth={1.5} />
           </button>
         </header>
+
+        {promoteProgress && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="shrink-0 space-y-2 border-b border-[var(--border-hairline)] bg-[var(--accent-subtle)] px-4 py-2.5 text-[12px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                {promoteProgress.running ? (
+                  <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+                ) : (
+                  <Check size={14} strokeWidth={1.75} className="shrink-0 text-[var(--sem-positive)]" />
+                )}
+                <span className="num-tabular font-medium text-[var(--text-primary)]">
+                  {promoteProgress.running
+                    ? `Đang tóm tắt ${promoteProgress.currentIndex}/${promoteProgress.total}`
+                    : promoteProgress.cancelled
+                      ? `Đã dừng (${promoteProgress.promoted}/${promoteProgress.total} đã thêm)`
+                      : `Hoàn tất: ${promoteProgress.promoted} đã thêm`}
+                </span>
+                {promoteProgress.running && promoteProgress.currentTitle && (
+                  <span className="truncate text-[var(--text-secondary)]">
+                    {promoteProgress.currentTitle}
+                  </span>
+                )}
+              </div>
+              <div className="num-tabular flex shrink-0 items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                <span>Thêm: {promoteProgress.promoted}</span>
+                {promoteProgress.skipped > 0 && <span>Bỏ qua: {promoteProgress.skipped}</span>}
+                {promoteProgress.failed > 0 && (
+                  <span className="text-[var(--sem-danger)]">Lỗi: {promoteProgress.failed}</span>
+                )}
+              </div>
+            </div>
+            {promoteProgress.running && (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
+                <div className="h-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="shrink-0 space-y-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -183,7 +268,7 @@ export function RawItemsModal({
               </button>
             ))}
 
-            <div className="relative h-9 sm:h-8 min-w-[180px] flex-1">
+            <div className="relative h-9 min-w-[180px] flex-1 sm:h-8">
               <Search
                 size={13}
                 strokeWidth={1.5}
@@ -194,7 +279,7 @@ export function RawItemsModal({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Tìm tiêu đề trong kho…"
-                className="h-full w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-8 pr-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+                className="h-full w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-8 pr-2 text-[16px] text-[var(--text-primary)] sm:text-[12px]"
               />
             </div>
           </div>
@@ -232,19 +317,21 @@ export function RawItemsModal({
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
             <button
               type="button"
+              disabled={promoting}
               onClick={() => pickTopN(3)}
-              className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
               Chọn 3 mới nhất
             </button>
             <button
               type="button"
+              disabled={promoting}
               onClick={() => pickTopN(5)}
-              className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
               Chọn 5 mới nhất
             </button>
-            {selectedIds.size > 0 && (
+            {selectedIds.size > 0 && !promoting && (
               <button
                 type="button"
                 onClick={() => setSelectedIds(new Set())}
@@ -275,6 +362,8 @@ export function RawItemsModal({
             <div className="divide-y divide-[var(--border-hairline)]">
               {items.map((item) => {
                 const checked = selectedIds.has(item.id);
+                const runState = promoteProgress?.itemStates[item.id];
+                const stateBadge = runState ? itemStateBadge(runState) : null;
                 return (
                   <label
                     key={item.id}
@@ -292,16 +381,20 @@ export function RawItemsModal({
                         <span className="font-medium text-[var(--text-secondary)]">
                           {item.source_name}
                         </span>
-                        {item.author && (
-                          <>
-                            <span>·</span>
-                            <span>{item.author}</span>
-                          </>
-                        )}
-                        <span>·</span>
+                        {item.author && <span>{item.author}</span>}
                         <span className="num-tabular">
                           {formatDateVi(item.published_at ?? item.fetched_at)}
                         </span>
+                        {stateBadge && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${stateBadge.cls}`}
+                          >
+                            {runState === 'running' && (
+                              <Loader2 size={10} strokeWidth={2} className="animate-spin" />
+                            )}
+                            <span>{stateBadge.label}</span>
+                          </span>
+                        )}
                         <a
                           href={item.url}
                           target="_blank"
@@ -331,13 +424,15 @@ export function RawItemsModal({
 
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
           <span className="num-tabular type-meta text-[var(--text-muted)]">
-            Đã chọn {selectedIds.size}/20 bài
+            {promoting && promoteProgress
+              ? `Đang xử lý ${promoteProgress.currentIndex}/${promoteProgress.total} bài`
+              : `Đã chọn ${selectedIds.size}/20 bài`}
           </span>
           <div className="flex items-center gap-2">
             {promoting && (
               <button
                 type="button"
-                onClick={handleStopPromote}
+                onClick={onStopPromote}
                 className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
               >
                 <Square size={12} strokeWidth={1.75} />
@@ -346,16 +441,15 @@ export function RawItemsModal({
             )}
             <button
               type="button"
-              disabled={promoting}
               onClick={onClose}
-              className="h-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-secondary)]"
+              className="h-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
-              Hủy
+              {promoting ? 'Thu gọn (chạy nền)' : 'Đóng'}
             </button>
             <button
               type="button"
               disabled={promoting || selectedIds.size === 0}
-              onClick={() => void handlePromote()}
+              onClick={handleStart}
               className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
             >
               {promoting && <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />}

@@ -10,7 +10,7 @@ import { openDatabase } from './db.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createApiRouter } from './routes.js';
 import { recoverStaleQueueJobs } from './queue.js';
-import { startNewsScheduler, startSyncScheduler } from './scheduler.js';
+import { recoverStaleSyncRuns, startNewsScheduler, startSyncScheduler } from './scheduler.js';
 import { seedDatabaseIfEmpty } from './seed.js';
 import { startTelegramIngestBot } from './telegram-bot.js';
 
@@ -20,6 +20,7 @@ export function createApp() {
   const config = loadConfig();
   const db = openDatabase(config.databasePath);
   seedDatabaseIfEmpty(db);
+  recoverStaleSyncRuns(db);
   recoverStaleQueueJobs(db, config);
 
   const app = new Hono();
