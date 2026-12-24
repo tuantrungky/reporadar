@@ -3,23 +3,20 @@ import {
   Columns2,
   Database,
   Loader2,
-  Moon,
   Newspaper,
   Radar,
   Settings,
-  Sun,
 } from 'lucide-react';
 import type { ActiveQueueSnapshot } from '../types';
 import { Keycap } from './Keycap';
 import { ReaderPreferences } from './ReaderPreferences';
+import { ThemePicker } from './ThemePicker';
 
 export type ViewMode = 'split' | 'digest' | 'directory' | 'system' | 'settings';
 
 interface TopBarProps {
   viewMode: ViewMode;
   onChangeView: (mode: ViewMode) => void;
-  theme: 'dark' | 'light';
-  onToggleTheme: () => void;
   bridgeMode: 'mock' | 'http';
   activeQueue?: ActiveQueueSnapshot | null;
 }
@@ -27,8 +24,6 @@ interface TopBarProps {
 export function TopBar({
   viewMode,
   onChangeView,
-  theme,
-  onToggleTheme,
   bridgeMode,
   activeQueue,
 }: TopBarProps) {
@@ -93,24 +88,7 @@ export function TopBar({
 
         <ReaderPreferences />
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
-          className="radar-transition-surface inline-flex h-10 sm:h-8 shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          {theme === 'dark' ? (
-            <>
-              <Sun size={16} strokeWidth={1.5} />
-              <span className="hidden sm:inline">Sáng</span>
-            </>
-          ) : (
-            <>
-              <Moon size={16} strokeWidth={1.5} />
-              <span className="hidden sm:inline">Tối</span>
-            </>
-          )}
-        </button>
+        <ThemePicker />
       </div>
 
       <nav

@@ -4,19 +4,18 @@ import {
   ArrowUp,
   ExternalLink,
   HelpCircle,
-  Moon,
   Newspaper,
   Rss,
   Search,
   SlidersHorizontal,
   Star,
-  Sun,
   TriangleAlert,
   X,
 } from 'lucide-react';
 import { ArticleDrawer } from './components/ArticleDrawer';
 import { ReaderPreferences } from './components/ReaderPreferences';
 import { RepoThumbnail } from './components/RepoThumbnail';
+import { ThemePicker } from './components/ThemePicker';
 import {
   formatCompactDateVi,
   loadReadRepoIds,
@@ -79,14 +78,6 @@ function sortCards(sortBy: Exclude<SortKey, 'editorial'>, sortOrder: 'asc' | 'de
 }
 
 export function App() {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      return localStorage.getItem('public-radar-theme') === 'light' ? 'light' : 'dark';
-    } catch {
-      return 'dark';
-    }
-  });
-
   const [editions, setEditions] = useState<PublicDigestEditionSummary[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>(() => {
     try {
@@ -134,25 +125,6 @@ export function App() {
     setDrawerCard(null);
     setOpenedViaDeepLink(false);
   }, []);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.add('theme-switching');
-    root.dataset.theme = theme;
-    const themeColor = theme === 'dark' ? '#0f0f10' : '#f4f4f5';
-    document.querySelectorAll('meta[name="theme-color"]').forEach((el) => {
-      el.setAttribute('content', themeColor);
-    });
-    const raf = requestAnimationFrame(() => {
-      requestAnimationFrame(() => root.classList.remove('theme-switching'));
-    });
-    try {
-      localStorage.setItem('public-radar-theme', theme);
-    } catch {
-      // ignore
-    }
-    return () => cancelAnimationFrame(raf);
-  }, [theme]);
 
   useEffect(() => {
     if (!filterOpen && !openScoreHelpKey) return;
@@ -609,15 +581,7 @@ export function App() {
 
             <ReaderPreferences />
 
-            <button
-              type="button"
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
-              className="radar-transition-surface inline-flex h-10 w-10 sm:h-8 sm:w-auto items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] sm:px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              {theme === 'dark' ? <Sun size={15} strokeWidth={1.5} /> : <Moon size={15} strokeWidth={1.5} />}
-              <span className="hidden sm:inline">{theme === 'dark' ? 'Sáng' : 'Tối'}</span>
-            </button>
+            <ThemePicker />
           </div>
         </div>
 

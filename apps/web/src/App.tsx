@@ -46,13 +46,6 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 export function App() {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      return localStorage.getItem('radar-theme') === 'light' ? 'light' : 'dark';
-    } catch {
-      return 'dark';
-    }
-  });
   const [viewMode, setViewMode] = useState<ViewMode>('digest');
 
   const [activeTab, setActiveTab] = useState<TabKey>('all');
@@ -85,15 +78,6 @@ export function App() {
 
   const pollTimerRef = useRef<number | null>(null);
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem('radar-theme', theme);
-    } catch {
-      // ignore storage errors
-    }
-  }, [theme]);
 
   const loadRepos = useCallback(async () => {
     setListLoading(true);
@@ -342,8 +326,6 @@ export function App() {
       <TopBar
         viewMode={viewMode}
         onChangeView={setViewMode}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         bridgeMode={health?.bridge_mode ?? 'mock'}
         activeQueue={activeQueue}
       />

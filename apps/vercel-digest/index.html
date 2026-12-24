@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi" data-theme="dark">
+<html lang="vi">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,8 +7,7 @@
       name="description"
       content="Báo sáng Công nghệ — Bản tin công khai tổng hợp các repository AI thịnh hành từ GoodAIList kèm phân tích kỹ thuật tiếng Việt."
     />
-    <meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#2B2F36" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -18,6 +17,33 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Báo sáng Công nghệ · GoodAIList Daily Radar</title>
+    <script>
+      (function () {
+        var bgMap = {
+          paper: '#F6F1E7',
+          mist: '#EEF1F4',
+          dusk: '#2B2F36',
+          night: '#16181C',
+        };
+        var pref = 'auto';
+        try {
+          var saved = localStorage.getItem('radar-theme-pref');
+          if (saved === 'auto' || saved === 'paper' || saved === 'mist' || saved === 'dusk' || saved === 'night') {
+            pref = saved;
+          }
+        } catch (e) {}
+        var resolved = pref;
+        if (pref === 'auto') {
+          var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          resolved = isDark ? 'dusk' : 'paper';
+        }
+        document.documentElement.dataset.theme = resolved;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && bgMap[resolved]) {
+          meta.setAttribute('content', bgMap[resolved]);
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

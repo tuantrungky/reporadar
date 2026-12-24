@@ -7,15 +7,32 @@
       name="description"
       content="Trình đọc và đánh giá repository AI hằng ngày trên GoodAIList với bản phân tích kỹ thuật tiếng Việt 7 mục."
     />
+    <meta name="theme-color" content="#2B2F36" />
     <title>GoodAIList Daily Radar</title>
     <script>
       (function () {
+        var bgMap = {
+          paper: '#F6F1E7',
+          mist: '#EEF1F4',
+          dusk: '#2B2F36',
+          night: '#16181C',
+        };
+        var pref = 'auto';
         try {
-          var saved = localStorage.getItem('radar-theme');
-          var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
-          document.documentElement.dataset.theme = theme;
-        } catch (e) {
-          document.documentElement.dataset.theme = 'dark';
+          var saved = localStorage.getItem('radar-theme-pref');
+          if (saved === 'auto' || saved === 'paper' || saved === 'mist' || saved === 'dusk' || saved === 'night') {
+            pref = saved;
+          }
+        } catch (e) {}
+        var resolved = pref;
+        if (pref === 'auto') {
+          var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          resolved = isDark ? 'dusk' : 'paper';
+        }
+        document.documentElement.dataset.theme = resolved;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && bgMap[resolved]) {
+          meta.setAttribute('content', bgMap[resolved]);
         }
       })();
     </script>

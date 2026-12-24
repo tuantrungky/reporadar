@@ -97,13 +97,13 @@ export function ReaderPreferences() {
             <div className="text-[12px] font-medium text-[var(--text-secondary)]">Cỡ chữ bài đọc</div>
             <div className="flex items-center gap-1.5">
               <button type="button" onClick={() => setFontSize('sm')} className={optCls(fontSize === 'sm')}>
-                14px
+                15px
               </button>
               <button type="button" onClick={() => setFontSize('md')} className={optCls(fontSize === 'md')}>
-                16px
+                17px
               </button>
               <button type="button" onClick={() => setFontSize('lg')} className={optCls(fontSize === 'lg')}>
-                18px
+                19px
               </button>
             </div>
           </div>

@@ -230,7 +230,7 @@ export function ArticleDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex justify-end overflow-hidden bg-black/60"
+      className="fixed inset-0 z-40 flex justify-end overflow-hidden bg-[var(--bg-overlay)]"
       role="dialog"
       aria-modal="true"
       aria-label={`Bài phân tích ${card.full_name}`}
