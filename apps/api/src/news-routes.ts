@@ -12,9 +12,10 @@ import {
   runNewsDeepDive,
   type NewsDeepAnalysis,
 } from '../../../worker/news/deep-dive.js';
-import type {
-  NewsSyncPipelineOptions,
-  NewsSyncPipelineResult,
+import {
+  enrichClusterDraftFromWeb,
+  type NewsSyncPipelineOptions,
+  type NewsSyncPipelineResult,
 } from '../../../worker/news/pipeline.js';
 import { assertPublicHttpUrl, SafeFetchError } from '../../../worker/news/safe-fetch.js';
 import {
@@ -600,6 +601,13 @@ export function createNewsRouter(
       };
 
       const effective = getEffectiveConfig(db, config);
+      if (!deps.clusterSummarizer || deps.fetchImpl) {
+        await enrichClusterDraftFromWeb(db, draft, {
+          fetchImpl: deps.fetchImpl,
+          dnsLookup: deps.dnsLookup,
+          signal: c.req.raw.signal,
+        }).catch(() => {});
+      }
       const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
       const sumRes = await summarizer(draft, {
         baseUrl: effective.strataBaseUrl,
@@ -623,6 +631,7 @@ export function createNewsRouter(
              trust_level = ?,
              importance_score = ?,
              safety_ok = ?,
+             hero_image_url = COALESCE(?, hero_image_url),
              source_links_json = ?,
              updated_at = ?
          WHERE id = ?`,
@@ -636,6 +645,7 @@ export function createNewsRouter(
         summary.trust_level,
         summary.importance_score,
         summary.safety_ok ? 1 : 0,
+        draft.hero_image_url,
         JSON.stringify(enrichedLinks),
         nowIso,
         id,
@@ -1093,6 +1103,13 @@ export function createNewsRouter(
       };
 
       try {
+        if (!deps.clusterSummarizer || deps.fetchImpl) {
+          await enrichClusterDraftFromWeb(db, draft, {
+            fetchImpl: deps.fetchImpl,
+            dnsLookup: deps.dnsLookup,
+            signal: c.req.raw.signal,
+          }).catch(() => {});
+        }
         const sumRes = await summarizer(draft, {
           baseUrl: effective.strataBaseUrl,
           model: effective.strataModel,
@@ -1119,6 +1136,7 @@ export function createNewsRouter(
               category = excluded.category,
               trust_level = excluded.trust_level,
               importance_score = excluded.importance_score,
+              hero_image_url = COALESCE(excluded.hero_image_url, news_clusters.hero_image_url),
               source_links_json = excluded.source_links_json,
               status = 'pending',
               expires_at = excluded.expires_at,

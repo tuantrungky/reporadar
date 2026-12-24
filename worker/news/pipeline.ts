@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { fetchAndExtractArticle } from './article-extract.js';
 import { clusterNewsItems, type ClusterableNewsItem, type NewsClusterDraft } from './clustering.js';
 import { fetchNewsSource, type DispatchFetchOptions } from './fetchers/index.js';
 import { decideClusterStatus } from './publish-gate.js';
@@ -62,6 +63,7 @@ export interface NewsSyncPipelineOptions {
   rateLimitMs?: number;
   retryDelayMs?: number;
   maxRetries?: number;
+  enrichArticles?: boolean;
   signal?: AbortSignal;
   sleepFn?: (ms: number) => Promise<void>;
   onProgress?: (progress: NewsSyncProgress) => void;
@@ -265,6 +267,69 @@ function isItemTooOld(
   return parsed < cutoffMs;
 }
 
+export async function enrichClusterDraftFromWeb(
+  db: Database.Database,
+  draft: NewsClusterDraft,
+  options: {
+    fetchImpl?: typeof fetch;
+    dnsLookup?: DispatchFetchOptions['dnsLookup'];
+    signal?: AbortSignal;
+    maxArticles?: number;
+  } = {},
+): Promise<{ enrichedTextCount: number; foundHeroImage: boolean }> {
+  const maxArticles = Math.max(1, Math.min(3, options.maxArticles ?? (draft.region === 'vn' ? 1 : 2)));
+  const targets = draft.items.slice(0, maxArticles);
+  let enrichedTextCount = 0;
+  let foundHeroImage = false;
+
+  const updateItemStmt = db.prepare(`
+    UPDATE news_items
+    SET summary_raw = CASE WHEN LENGTH(?) > LENGTH(COALESCE(summary_raw, '')) THEN ? ELSE summary_raw END,
+        thumbnail_url = COALESCE(thumbnail_url, ?)
+    WHERE id = ?
+  `);
+
+  for (const item of targets) {
+    if (options.signal?.aborted) break;
+    const needsText = (item.summary_raw ?? '').trim().length < 700;
+    const needsImage = !item.thumbnail_url || !draft.hero_image_url;
+    if (!needsText && !needsImage) continue;
+
+    const extracted = await fetchAndExtractArticle(item.url, {
+      fetchImpl: options.fetchImpl,
+      dnsLookup: options.dnsLookup,
+      signal: options.signal,
+      maxChars: draft.region === 'vn' ? 5000 : 3500,
+    });
+    if (!extracted) continue;
+
+    const nextText =
+      extracted.text && extracted.text.length > (item.summary_raw ?? '').trim().length
+        ? extracted.text
+        : '';
+    if (nextText) {
+      item.summary_raw = nextText;
+      enrichedTextCount += 1;
+    }
+    if (extracted.imageUrl) {
+      if (!item.thumbnail_url) item.thumbnail_url = extracted.imageUrl;
+      if (!draft.hero_image_url) {
+        draft.hero_image_url = extracted.imageUrl;
+        foundHeroImage = true;
+      }
+    }
+    if (item.id && (nextText || extracted.imageUrl)) {
+      try {
+        updateItemStmt.run(nextText, nextText, extracted.imageUrl, item.id);
+      } catch {
+        // Ignore non-fatal cache update errors
+      }
+    }
+  }
+
+  return { enrichedTextCount, foundHeroImage };
+}
+
 export async function runNewsSyncPipeline(
   db: Database.Database,
   options: NewsSyncPipelineOptions = {},
@@ -377,6 +442,11 @@ export async function runNewsSyncPipeline(
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
     ON CONFLICT(url) DO UPDATE SET
       engagement_score = MAX(news_items.engagement_score, excluded.engagement_score),
+      summary_raw = CASE
+        WHEN LENGTH(COALESCE(excluded.summary_raw, '')) > LENGTH(COALESCE(news_items.summary_raw, ''))
+        THEN excluded.summary_raw
+        ELSE news_items.summary_raw
+      END,
       author = COALESCE(news_items.author, excluded.author),
       thumbnail_url = COALESCE(news_items.thumbnail_url, excluded.thumbnail_url),
       embed_url = COALESCE(news_items.embed_url, excluded.embed_url),
@@ -719,6 +789,10 @@ export async function runNewsSyncPipeline(
   emitProgress();
 
   let fallbackCount = 0;
+  const shouldEnrich =
+    options.enrichArticles === true ||
+    (options.enrichArticles !== false && !options.sourceFetcher);
+
   for (let i = 0; i < selected.length; i += 1) {
     if (signal?.aborted) {
       pushLog(`Đã dừng khi đang tóm tắt AI (${i}/${selected.length} cụm).`);
@@ -729,6 +803,19 @@ export async function runNewsSyncPipeline(
     progress.clusterIndex = i + 1;
     progress.currentClusterTitle = draft.primary_title;
     emitProgress();
+
+    if (shouldEnrich && !draft.is_ai_slop_media) {
+      await enrichClusterDraftFromWeb(db, draft, {
+        fetchImpl: options.fetchOptions?.fetchImpl,
+        dnsLookup: options.fetchOptions?.dnsLookup,
+        signal,
+      }).catch(() => {});
+      if (signal?.aborted) {
+        pushLog(`Đã dừng khi đang tải nội dung bài gốc (${i}/${selected.length} cụm).`);
+        emitProgress();
+        break;
+      }
+    }
 
     let summary: NewsClusterSummary;
     if (draft.is_ai_slop_media) {

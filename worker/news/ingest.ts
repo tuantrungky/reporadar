@@ -50,8 +50,8 @@ export interface ManualIngestResult {
 const MANUAL_SOURCE_ID = 'src-manual-ingest';
 const MANUAL_SOURCE_NAME = 'Liên kết nạp tay';
 const MANUAL_SOURCE_URL = 'manual://ingest';
-const MAX_SUMMARY_RAW_CHARS = 3000;
-const MAX_BODY_EXCERPT_CHARS = 3000;
+const MAX_SUMMARY_RAW_CHARS = 5000;
+const MAX_BODY_EXCERPT_CHARS = 5000;
 const DEFAULT_TTL_DAYS = 7;
 const FETCH_TIMEOUT_MS = 10_000;
 const FETCH_MAX_BYTES = 2 * 1024 * 1024;

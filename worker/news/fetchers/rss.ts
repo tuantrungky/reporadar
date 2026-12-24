@@ -34,10 +34,10 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 };
 
 const SUMMARY_TAGS: readonly string[] = [
-  'description',
-  'summary',
   'content:encoded',
   'content',
+  'description',
+  'summary',
   'media:description',
 ];
 
@@ -49,7 +49,7 @@ const DATE_TAGS: readonly string[] = [
   'date',
 ];
 
-const DEFAULT_SUMMARY_LIMIT = 600;
+const DEFAULT_SUMMARY_LIMIT = 4500;
 
 /**
  * Strips tracking params, hash fragments and trailing slashes so that the
@@ -128,6 +128,33 @@ export function stripHtmlTags(input: string, maxLength: number = DEFAULT_SUMMARY
   if (collapsed.length <= maxLength) return collapsed;
 
   const head = collapsed.slice(0, maxLength);
+  const lastSpace = head.lastIndexOf(' ');
+  const cut = lastSpace > Math.floor(maxLength * 0.6) ? head.slice(0, lastSpace) : head;
+  return `${cut.replace(/[\s.,;:!?)\]-]+$/, '')}…`;
+}
+
+/** Strips HTML markup while preserving readable paragraph breaks (\n\n). */
+export function stripHtmlToParagraphs(input: string, maxLength: number = DEFAULT_SUMMARY_LIMIT): string {
+  if (!input) return '';
+  const decoded = decodeXmlEntities(input);
+  const withoutBlocks = decoded.replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1\s*>/gi, ' ');
+  const withBreaks = withoutBlocks
+    .replace(/<\s*(?:br|\/p|\/div|\/li|\/h[1-6]|\/blockquote)\b[^>]*>/gi, '\n\n')
+    .replace(/<\s*li\b[^>]*>/gi, '• ')
+    .replace(/<[^>]*>/g, ' ');
+  const normalized = withBreaks
+    .split('\n')
+    .map((line) => line.replace(/[ \t\u00A0]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (normalized.length <= maxLength) return normalized;
+
+  const head = normalized.slice(0, maxLength);
+  const paraBreak = head.lastIndexOf('\n\n');
+  if (paraBreak > Math.floor(maxLength * 0.5)) {
+    return head.slice(0, paraBreak).trim();
+  }
   const lastSpace = head.lastIndexOf(' ');
   const cut = lastSpace > Math.floor(maxLength * 0.6) ? head.slice(0, lastSpace) : head;
   return `${cut.replace(/[\s.,;:!?)\]-]+$/, '')}…`;
@@ -391,41 +418,77 @@ function extractPublishedAt(item: XmlElement): string | null {
   return null;
 }
 
+function normalizeImageCandidate(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = decodeXmlEntities(raw).trim();
+  if (!trimmed || /^data:/i.test(trimmed)) return null;
+  const candidate = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  return isHttpUrl(candidate) ? candidate : null;
+}
+
 function findSummaryElement(item: XmlElement): XmlElement | null {
+  let best: XmlElement | null = null;
+  let bestLen = 0;
   for (const tag of SUMMARY_TAGS) {
     const el = findDirectChild(item, tag) ?? findDescendants(item, tag)[0];
-    if (el && cleanText(elementText(el))) return el;
+    if (!el) continue;
+    const textLen = cleanText(stripHtmlTags(elementText(el), DEFAULT_SUMMARY_LIMIT)).length;
+    if (textLen === 0) continue;
+    if (!best || (tag === 'content:encoded' && textLen > 0) || textLen > bestLen + 120) {
+      best = el;
+      bestLen = textLen;
+      if (tag === 'content:encoded' && textLen >= 200) return el;
+    }
   }
-  return null;
+  return best;
 }
 
 function extractThumbnail(item: XmlElement, summaryEl: XmlElement | null): string | null {
   const thumb = findDescendants(item, 'media:thumbnail')[0];
-  if (thumb && isHttpUrl(thumb.attrs.url)) return (thumb.attrs.url as string).trim();
+  const thumbUrl = normalizeImageCandidate(thumb?.attrs.url);
+  if (thumbUrl) return thumbUrl;
 
   for (const content of findDescendants(item, 'media:content')) {
     const medium = (content.attrs.medium ?? '').trim().toLowerCase();
     const type = (content.attrs.type ?? '').trim().toLowerCase();
     if (medium === 'image' || (!medium && type.startsWith('image/'))) {
-      if (isHttpUrl(content.attrs.url)) return (content.attrs.url as string).trim();
+      const u = normalizeImageCandidate(content.attrs.url);
+      if (u) return u;
     }
   }
 
   for (const enclosure of findDescendants(item, 'enclosure')) {
     const type = (enclosure.attrs.type ?? '').trim().toLowerCase();
-    if (type.startsWith('image/') && isHttpUrl(enclosure.attrs.url)) {
-      return (enclosure.attrs.url as string).trim();
+    if (type.startsWith('image/')) {
+      const u = normalizeImageCandidate(enclosure.attrs.url);
+      if (u) return u;
     }
   }
 
   for (const img of findDescendants(item, 'img')) {
-    if (isHttpUrl(img.attrs.src)) return (img.attrs.src as string).trim();
+    const u =
+      normalizeImageCandidate(img.attrs['data-src']) ??
+      normalizeImageCandidate(img.attrs['data-original']) ??
+      normalizeImageCandidate(img.attrs['data-lazy-src']) ??
+      normalizeImageCandidate(img.attrs.src);
+    if (u) return u;
   }
 
-  if (summaryEl) {
-    const re = /<img[^>]+src\s*=\s*["']([^"']+)["']/i;
-    const match = re.exec(decodeXmlEntities(summaryEl.rawInner));
-    if (match && match[1] && isHttpUrl(match[1])) return match[1].trim();
+  const htmlCandidates: string[] = [];
+  if (summaryEl) htmlCandidates.push(summaryEl.rawInner);
+  for (const tag of SUMMARY_TAGS) {
+    const el = findDirectChild(item, tag) ?? findDescendants(item, tag)[0];
+    if (el && el !== summaryEl) htmlCandidates.push(el.rawInner);
+  }
+  const imgAttrRe = /<img[^>]+(?:data-src|data-original|data-lazy-src|src)\s*=\s*["']([^"']+)["']/gi;
+  for (const rawHtml of htmlCandidates) {
+    const decoded = decodeXmlEntities(rawHtml);
+    imgAttrRe.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = imgAttrRe.exec(decoded)) !== null) {
+      const u = normalizeImageCandidate(match[1]);
+      if (u) return u;
+    }
   }
 
   return null;
@@ -482,7 +545,7 @@ export function parseFeedXml(xml: string, source: FeedSource): NormalizedNewsIte
     seen.add(canonicalUrl);
 
     const summaryEl = findSummaryElement(node);
-    const summaryRaw = summaryEl ? stripHtmlTags(elementText(summaryEl)) : '';
+    const summaryRaw = summaryEl ? stripHtmlToParagraphs(elementText(summaryEl)) : '';
     const author = extractAuthor(node);
 
     let mediaType: NewsMediaType = 'article';
