@@ -770,9 +770,9 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
   ];
 
   return (
-    <div className="mx-auto max-w-[1040px] space-y-4 px-4 py-5">
+    <div className="mx-auto max-w-[1160px] space-y-4 px-4 py-5">
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] pb-4">
+      <header className="flex flex-col gap-3 border-b border-[var(--border-hairline)] pb-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Rss size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
@@ -1085,9 +1085,9 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
         </div>
       )}
 
-      {/* Status Tabs + Compact Controls */}
+      {/* Status Tabs + Compact 2-Row Controls */}
       <div className="space-y-3 border-b border-[var(--border-hairline)] pb-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="scrollbar-none flex flex-nowrap items-center gap-1.5 overflow-x-auto">
           {statusTabs.map((tab) => {
             const active = statusTab === tab.key;
             return (
@@ -1095,7 +1095,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                 key={tab.key}
                 type="button"
                 onClick={() => setStatusTab(tab.key)}
-                className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                className={`radar-transition-surface inline-flex h-9 sm:h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2.5 text-[13px] font-medium ${
                   active
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -1108,12 +1108,13 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
           })}
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-          <div className="relative sm:col-span-2">
+        <div className="space-y-2">
+          {/* Row 1: Full-width search input with tightly centered icon */}
+          <div className="relative h-10 sm:h-9 w-full">
             <Search
               size={14}
               strokeWidth={1.5}
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
             />
             <input
               type="search"
@@ -1121,27 +1122,32 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm tiêu đề, tóm tắt tin tức…"
               aria-label="Tìm kiếm tin tức"
-              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-8 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              className="h-full w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-9 pr-9 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Xóa từ khóa"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 <X size={14} strokeWidth={1.5} />
               </button>
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:col-span-2 sm:grid-cols-3">
+          {/* Row 2: Balanced equal-column dropdowns (single aligned row on desktop) */}
+          <div
+            className={`grid grid-cols-2 gap-2 ${
+              region !== 'vn' ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4'
+            }`}
+          >
             {region !== 'vn' && (
               <select
                 aria-label="Loại nguồn"
                 value={kindFilter}
                 onChange={(e) => setKindFilter(e.target.value as 'all' | NewsSourceKind)}
-                className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+                className="h-10 sm:h-8 w-full min-w-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
               >
                 <option value="all">Mọi loại nguồn</option>
                 <option value="rss">Web RSS</option>
@@ -1156,7 +1162,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               aria-label="Nguồn cụ thể"
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+              className="h-10 sm:h-8 w-full min-w-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
             >
               <option value="all">Tất cả nguồn</option>
               {regionSources.map((src) => (
@@ -1170,7 +1176,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               aria-label="Loại nội dung"
               value={mediaFilter}
               onChange={(e) => setMediaFilter(e.target.value as MediaFilterKey)}
-              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+              className="h-10 sm:h-8 w-full min-w-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
             >
               <option value="all">Bài &amp; Video</option>
               <option value="article">Bài viết</option>
@@ -1181,7 +1187,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               aria-label="Mức tin cậy"
               value={trustFilter}
               onChange={(e) => setTrustFilter(e.target.value as TrustFilterKey)}
-              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+              className="h-10 sm:h-8 w-full min-w-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
             >
               <option value="all">Mọi độ tin cậy</option>
               <option value="official">Chính thức</option>
@@ -1193,7 +1199,9 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
               aria-label="Sắp xếp"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+              className={`h-10 sm:h-8 w-full min-w-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)] ${
+                region !== 'vn' ? 'col-span-2 sm:col-span-1' : ''
+              }`}
             >
               <option value="recent">Mới nhất</option>
               <option value="vn_gap">Ước lượng VN Gap</option>

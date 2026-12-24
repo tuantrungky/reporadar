@@ -170,7 +170,7 @@ export function RawItemsModal({
               </button>
             ))}
 
-            <div className="relative min-w-[180px] flex-1">
+            <div className="relative h-9 sm:h-8 min-w-[180px] flex-1">
               <Search
                 size={13}
                 strokeWidth={1.5}
@@ -181,7 +181,7 @@ export function RawItemsModal({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Tìm tiêu đề trong kho…"
-                className="h-9 sm:h-8 w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-8 pr-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+                className="h-full w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-8 pr-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
               />
             </div>
           </div>

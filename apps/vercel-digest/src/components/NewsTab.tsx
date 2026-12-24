@@ -436,13 +436,13 @@ export function NewsTab({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:w-auto">
+          <div className={`grid gap-2 sm:flex sm:w-auto sm:items-center ${region !== 'vn' && sourceOptions.length > 0 ? 'grid-cols-2' : 'grid-cols-1'}`}>
             {region !== 'vn' && (
               <select
                 aria-label="Lọc loại nguồn"
                 value={kindFilter}
                 onChange={(e) => setKindFilter(e.target.value)}
-                className="h-10 sm:h-8 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+                className="h-10 sm:h-8 w-full min-w-0 sm:w-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
               >
                 <option value="all">Mọi loại nguồn</option>
                 <option value="rss">Web RSS</option>
@@ -457,7 +457,7 @@ export function NewsTab({
                 aria-label="Lọc nguồn cụ thể"
                 value={sourceFilter}
                 onChange={(e) => setSourceFilter(e.target.value)}
-                className="h-10 sm:h-8 max-w-[190px] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+                className="h-10 sm:h-8 w-full min-w-0 sm:w-auto sm:max-w-[190px] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
               >
                 <option value="all">Tất cả nguồn</option>
                 {sourceOptions.map((opt) => (
@@ -469,7 +469,7 @@ export function NewsTab({
             )}
           </div>
 
-          <div className="relative w-full sm:min-w-[200px] sm:flex-1">
+          <div className="relative h-10 sm:h-8 w-full sm:min-w-[200px] sm:flex-1">
             <Search
               size={14}
               strokeWidth={1.5}
@@ -481,7 +481,7 @@ export function NewsTab({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm tin tức AI..."
               aria-label="Tìm kiếm tin tức AI"
-              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-8 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              className="h-full w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-8 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
             {searchQuery && (
               <button
