@@ -58,10 +58,12 @@ function makeCluster(): NewsClusterDraft {
     primary_media_type: 'article',
     hero_image_url: null,
     video_embed_url: null,
-    source_links: [{ title: 'OpenAI', url: 'https://openai.com/blog/test', source_id: 'src-openai-news' }],
+    source_links: [{ title: 'OpenAI', url: 'https://openai.com/blog/test', source_id: 'src-openai-news', kind: 'rss' }],
     trust_level: 'official',
     intl_heat_score: 70,
     vn_gap_estimate: 65,
+    vn_matches: [],
+    vn_match_count: 0,
     is_ai_slop_media: false,
     has_manual_item: false,
     items: [{

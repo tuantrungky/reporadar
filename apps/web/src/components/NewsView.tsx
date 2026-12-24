@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpenCheck,
   Check,
   ChevronDown,
   ChevronRight,
   Clock,
   ExternalLink,
   EyeOff,
+  FileSearch,
   Link2,
   Loader2,
   Play,
@@ -184,11 +186,26 @@ export function NewsView() {
   const [logsExpanded, setLogsExpanded] = useState(false);
   const wasRunningRef = useRef(false);
 
-  // Bulk selection + Detail drawer
+  // Bulk selection + Detail drawer + Bulk deep-dive
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [drawerClusterId, setDrawerClusterId] = useState<string | null>(null);
   const [deepDiveBusyId, setDeepDiveBusyId] = useState<string | null>(null);
   const [deepDiveError, setDeepDiveError] = useState<string | null>(null);
+  const [deepDiveConfirm, setDeepDiveConfirm] = useState<{
+    all: NewsClusterItem[];
+    alreadyAnalyzed: NewsClusterItem[];
+    fresh: NewsClusterItem[];
+  } | null>(null);
+  const [bulkDeepDiveProgress, setBulkDeepDiveProgress] = useState<{
+    running: boolean;
+    currentIndex: number;
+    total: number;
+    currentTitle: string;
+    succeeded: number;
+    failed: number;
+    skipped: number;
+  } | null>(null);
+  const bulkDeepDiveCancelRef = useRef(false);
 
   // Quick manual link ingest panel
   const [showIngest, setShowIngest] = useState(false);
@@ -296,6 +313,25 @@ export function NewsView() {
       const res = await publishNewsToVercel();
       if (!res.ok) {
         setFeedback({ kind: 'error', text: res.error || 'Xuất bản tin lên Vercel thất bại.' });
+      } else if (res.skipped) {
+        setFeedback({
+          kind: 'ok',
+          text: `Không có thay đổi — cả ${res.count} bài trên Vercel đều giống hệt, đã bỏ qua xuất bản.`,
+        });
+      } else if (
+        typeof res.added === 'number' ||
+        typeof res.updated === 'number' ||
+        typeof res.unchanged === 'number'
+      ) {
+        const parts: string[] = [];
+        if (res.added) parts.push(`${res.added} mới`);
+        if (res.updated) parts.push(`${res.updated} cập nhật`);
+        if (res.unchanged) parts.push(`bỏ qua ${res.unchanged} bài không đổi`);
+        if (res.removed) parts.push(`gỡ ${res.removed} bài`);
+        setFeedback({
+          kind: 'ok',
+          text: `Đã xuất bản lên Vercel (${res.edition_date ?? ''}): ${parts.join(', ')} (tổng ${res.count} bài).`,
+        });
       } else {
         setFeedback({
           kind: 'ok',
@@ -391,6 +427,7 @@ export function NewsView() {
                 deep_analysis: res.deep_analysis,
                 deep_analyzed_at: res.deep_analyzed_at,
                 deep_engine: res.deep_engine,
+                updated_at: res.deep_analyzed_at,
               }
             : item,
         ),
@@ -402,6 +439,109 @@ export function NewsView() {
     } finally {
       setDeepDiveBusyId(null);
     }
+  };
+
+  const runBulkDeepDive = async (targets: NewsClusterItem[], skippedCount: number) => {
+    setDeepDiveConfirm(null);
+    if (targets.length === 0) {
+      setFeedback({
+        kind: 'ok',
+        text: `Đã bỏ qua cả ${skippedCount} bài vì đều đã có kết quả Tìm hiểu sâu trước đó.`,
+      });
+      return;
+    }
+
+    bulkDeepDiveCancelRef.current = false;
+    setBulkBusy(true);
+    setFeedback(null);
+    let succeeded = 0;
+    let failed = 0;
+
+    setBulkDeepDiveProgress({
+      running: true,
+      currentIndex: 0,
+      total: targets.length,
+      currentTitle: '',
+      succeeded: 0,
+      failed: 0,
+      skipped: skippedCount,
+    });
+
+    for (let i = 0; i < targets.length; i += 1) {
+      if (bulkDeepDiveCancelRef.current) break;
+      const target = targets[i]!;
+      setDeepDiveBusyId(target.id);
+      setBulkDeepDiveProgress({
+        running: true,
+        currentIndex: i + 1,
+        total: targets.length,
+        currentTitle: target.headline_vi,
+        succeeded,
+        failed,
+        skipped: skippedCount,
+      });
+
+      try {
+        const res = await triggerNewsDeepDive(target.id);
+        succeeded += 1;
+        setItems((prev) =>
+          prev.map((item) =>
+            item.id === target.id
+              ? {
+                  ...item,
+                  deep_analysis: res.deep_analysis,
+                  deep_analyzed_at: res.deep_analyzed_at,
+                  deep_engine: res.deep_engine,
+                  updated_at: res.deep_analyzed_at,
+                }
+              : item,
+          ),
+        );
+      } catch {
+        failed += 1;
+      } finally {
+        setDeepDiveBusyId(null);
+      }
+    }
+
+    const cancelled = bulkDeepDiveCancelRef.current;
+    bulkDeepDiveCancelRef.current = false;
+    setBulkBusy(false);
+    setBulkDeepDiveProgress({
+      running: false,
+      currentIndex: targets.length,
+      total: targets.length,
+      currentTitle: '',
+      succeeded,
+      failed,
+      skipped: skippedCount,
+    });
+    setSelectedIds(new Set());
+
+    const parts: string[] = [`hoàn tất ${succeeded}/${targets.length} bài`];
+    if (skippedCount > 0) parts.push(`bỏ qua ${skippedCount} bài đã có`);
+    if (failed > 0) parts.push(`${failed} lỗi`);
+    if (cancelled) parts.push('đã dừng giữa chừng');
+
+    setFeedback({
+      kind: failed > 0 && succeeded === 0 ? 'error' : 'ok',
+      text: `Tìm hiểu sâu hàng loạt: ${parts.join(', ')}.`,
+    });
+  };
+
+  const handleBulkDeepDiveClick = () => {
+    const selected = items.filter((item) => selectedIds.has(item.id));
+    if (selected.length === 0) return;
+
+    const alreadyAnalyzed = selected.filter((item) => Boolean(item.deep_analysis));
+    const fresh = selected.filter((item) => !item.deep_analysis);
+
+    if (alreadyAnalyzed.length > 0) {
+      setDeepDiveConfirm({ all: selected, alreadyAnalyzed, fresh });
+      return;
+    }
+
+    void runBulkDeepDive(selected, 0);
   };
 
   const handleIngestSubmit = async () => {
@@ -597,6 +737,48 @@ export function NewsView() {
         </section>
       )}
 
+      {/* Live Bulk Deep-Dive Progress Banner */}
+      {bulkDeepDiveProgress && bulkDeepDiveProgress.running && (
+        <section
+          aria-label="Tiến độ Tìm hiểu sâu hàng loạt"
+          className="space-y-2 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[12px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Loader2 size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-[var(--accent-text)]" />
+              <span className="num-tabular font-medium text-[var(--text-primary)]">
+                Đang tìm hiểu sâu {bulkDeepDiveProgress.currentIndex}/{bulkDeepDiveProgress.total}:
+              </span>
+              <span className="truncate text-[var(--text-secondary)]">
+                {bulkDeepDiveProgress.currentTitle}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                bulkDeepDiveCancelRef.current = true;
+              }}
+              className="rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              Dừng sau bài này
+            </button>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-card)]">
+            <div
+              className="h-full bg-[var(--accent)]"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.round(
+                    (bulkDeepDiveProgress.currentIndex / Math.max(1, bulkDeepDiveProgress.total)) * 100,
+                  ),
+                )}%`,
+              }}
+            />
+          </div>
+        </section>
+      )}
+
       {showIngest && (
         <div
           role="group"
@@ -769,6 +951,15 @@ export function NewsView() {
                 <button
                   type="button"
                   disabled={bulkBusy}
+                  onClick={handleBulkDeepDiveClick}
+                  className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <FileSearch size={12} strokeWidth={1.5} />
+                  <span>Tìm hiểu sâu</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
                   onClick={() => void handleBulkModerate('published')}
                   className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
                 >
@@ -846,6 +1037,14 @@ export function NewsView() {
                         {item.vn_gap_estimate !== null && (
                           <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                             Chưa nóng ở VN (ước lượng {item.vn_gap_estimate})
+                          </span>
+                        )}
+                        {item.deep_analysis && (
+                          <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-positive)]">
+                            <BookOpenCheck size={11} strokeWidth={1.5} />
+                            <span>
+                              Đã tìm hiểu sâu ({item.deep_analysis.engine === 'strata' ? 'Strata' : 'Dự phòng'})
+                            </span>
                           </span>
                         )}
                         <span className="num-tabular">
@@ -944,6 +1143,79 @@ export function NewsView() {
                 </article>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation modal when selected items already have deep-dive history */}
+      {deepDiveConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận chạy lại Tìm hiểu sâu"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDeepDiveConfirm(null);
+          }}
+        >
+          <div className="w-full max-w-lg space-y-4 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-4 shadow-lg">
+            <div className="space-y-1">
+              <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                Phát hiện {deepDiveConfirm.alreadyAnalyzed.length}/{deepDiveConfirm.all.length} bài đã từng Tìm hiểu sâu
+              </h2>
+              <p className="text-[13px] leading-[1.5] text-[var(--text-secondary)]">
+                Các bài dưới đây đã có lịch sử phân tích sâu hiển thị trong bài chi tiết. Bạn muốn bỏ qua hay chạy lại để ghi đè kết quả mới?
+              </p>
+            </div>
+
+            <ul className="max-h-44 space-y-1.5 overflow-y-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 text-[12px]">
+              {deepDiveConfirm.alreadyAnalyzed.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate font-medium text-[var(--text-primary)]">
+                    {item.headline_vi}
+                  </span>
+                  <span className="num-tabular shrink-0 text-[11px] text-[var(--text-muted)]">
+                    {item.deep_analysis?.analyzed_at
+                      ? formatUpdatedAtVi(item.deep_analysis.analyzed_at)
+                      : 'Đã phân tích'}
+                    {item.deep_analysis
+                      ? ` · ${item.deep_analysis.engine === 'strata' ? 'Strata' : 'Dự phòng'}`
+                      : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeepDiveConfirm(null)}
+                className="radar-transition-surface inline-flex h-9 items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                Hủy
+              </button>
+              {deepDiveConfirm.fresh.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void runBulkDeepDive(
+                      deepDiveConfirm.fresh,
+                      deepDiveConfirm.alreadyAnalyzed.length,
+                    )
+                  }
+                  className="radar-transition-surface inline-flex h-9 items-center whitespace-nowrap rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90"
+                >
+                  Chỉ chạy bài mới ({deepDiveConfirm.fresh.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void runBulkDeepDive(deepDiveConfirm.all, 0)}
+                className="radar-transition-surface inline-flex h-9 items-center rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]"
+              >
+                Chạy lại tất cả ({deepDiveConfirm.all.length})
+              </button>
+            </div>
           </div>
         </div>
       )}

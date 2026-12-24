@@ -434,12 +434,13 @@ export function createNewsRouter(
 
       db.prepare(
         `UPDATE news_clusters
-         SET deep_analysis_json = ?, deep_analyzed_at = ?, deep_engine = ?
+         SET deep_analysis_json = ?, deep_analyzed_at = ?, deep_engine = ?, updated_at = ?
          WHERE id = ?`,
       ).run(
         JSON.stringify(deepAnalysis),
         deepAnalysis.analyzed_at,
         deepAnalysis.engine,
+        deepAnalysis.analyzed_at,
         id,
       );
 

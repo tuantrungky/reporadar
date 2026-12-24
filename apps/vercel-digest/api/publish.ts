@@ -1,10 +1,13 @@
 import { list, put } from '@vercel/blob';
 import { safeCompareBearerToken } from './_lib/auth.js';
 import {
+  computeNewsClusterFingerprint,
   PublicNewsEditionIndexSchema,
   PublicNewsSnapshotSchema,
   renderNewsRssFeedXml,
+  type PublicNewsCluster,
   type PublicNewsEditionSummary,
+  type PublicNewsSnapshot,
 } from './_lib/news-schema.js';
 import { renderRssFeedXml } from './_lib/rss.js';
 import {
@@ -107,11 +110,105 @@ export async function handlePublishRequest(
       );
     }
 
-    const newsSnapshot = validatedNews.data;
-    const newsArchivePath = `news/archive/${newsSnapshot.edition_date}.json`;
+    const incomingSnapshot = validatedNews.data;
+    const newsArchivePath = `news/archive/${incomingSnapshot.edition_date}.json`;
     const newsLatestPath = 'news/latest.json';
     const newsIndexPath = 'news/index.json';
     const newsFeedPath = 'news/feed.xml';
+
+    // Load current live news snapshot so identical clusters are skipped and
+    // re-analyzed/deep-dived clusters cleanly replace their previous version.
+    let existingLatest: PublicNewsSnapshot | null = null;
+    try {
+      const latestListing = await listFn({ prefix: newsLatestPath, limit: 5 });
+      const latestBlob = latestListing.blobs.find((b) => b.pathname === newsLatestPath);
+      if (latestBlob) {
+        const latestRes = await fetchFn(latestBlob.url, { cache: 'no-store' });
+        if (latestRes.ok) {
+          const parsedLatest = PublicNewsSnapshotSchema.safeParse(await latestRes.json());
+          if (parsedLatest.success) {
+            existingLatest = parsedLatest.data;
+          }
+        }
+      }
+    } catch {
+      // Fail-safe: treat as first publish if reading existing snapshot fails.
+    }
+
+    const existingById = new Map<string, PublicNewsCluster>();
+    const existingFingerprintById = new Map<string, string>();
+    if (existingLatest) {
+      for (const prev of existingLatest.clusters) {
+        existingById.set(prev.id, prev);
+        existingFingerprintById.set(prev.id, computeNewsClusterFingerprint(prev));
+      }
+    }
+
+    let added = 0;
+    let updated = 0;
+    let unchanged = 0;
+    const incomingIds = new Set<string>();
+    const mergedClusters: PublicNewsCluster[] = [];
+
+    for (const cluster of incomingSnapshot.clusters) {
+      incomingIds.add(cluster.id);
+      const prev = existingById.get(cluster.id);
+      if (!prev) {
+        added += 1;
+        mergedClusters.push(cluster);
+        continue;
+      }
+      const prevFp = existingFingerprintById.get(cluster.id);
+      const nextFp = computeNewsClusterFingerprint(cluster);
+      if (prevFp === nextFp) {
+        unchanged += 1;
+        // Preserve existing identical object verbatim (no churn).
+        mergedClusters.push(prev);
+      } else {
+        updated += 1;
+        mergedClusters.push(cluster);
+      }
+    }
+
+    let removed = 0;
+    if (existingLatest) {
+      for (const prevId of existingById.keys()) {
+        if (!incomingIds.has(prevId)) removed += 1;
+      }
+    }
+
+    if (existingLatest !== null && added === 0 && updated === 0 && removed === 0) {
+      return jsonResponse({
+        ok: true,
+        kind: 'news',
+        edition_date: existingLatest.edition_date,
+        published_at: existingLatest.published_at,
+        count: existingLatest.stats.total,
+        added: 0,
+        updated: 0,
+        unchanged,
+        removed: 0,
+        skipped: true,
+      });
+    }
+
+    mergedClusters.sort((a, b) => {
+      if (b.importance_score !== a.importance_score) {
+        return b.importance_score - a.importance_score;
+      }
+      return b.updated_at.localeCompare(a.updated_at);
+    });
+
+    const newsSnapshot: PublicNewsSnapshot = PublicNewsSnapshotSchema.parse({
+      ...incomingSnapshot,
+      stats: {
+        total: mergedClusters.length,
+        articles: mergedClusters.filter((c) => c.primary_media_type !== 'video').length,
+        videos: mergedClusters.filter((c) => c.primary_media_type === 'video').length,
+        official_count: mergedClusters.filter((c) => c.trust_level === 'official').length,
+      },
+      clusters: mergedClusters,
+    });
 
     const serializedNews = JSON.stringify(newsSnapshot);
     const newsRssXml = renderNewsRssFeedXml(newsSnapshot, baseUrl);
@@ -171,6 +268,11 @@ export async function handlePublishRequest(
       published_at: newsSnapshot.published_at,
       archive_url: newsArchiveBlob.url,
       count: newsSnapshot.stats.total,
+      added,
+      updated,
+      unchanged,
+      removed,
+      skipped: false,
     });
   }
 

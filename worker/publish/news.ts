@@ -425,6 +425,11 @@ export interface PublishNewsResult {
   ok: boolean;
   count: number;
   edition_date: string;
+  added?: number;
+  updated?: number;
+  unchanged?: number;
+  removed?: number;
+  skipped?: boolean;
   error?: string;
 }
 
@@ -468,7 +473,32 @@ export async function publishNewsSnapshotToVercel(
       };
     }
 
-    return { ok: true, count, edition_date: editionDate };
+    let payload: Record<string, unknown> = {};
+    try {
+      const json = (await response.json()) as unknown;
+      if (json && typeof json === 'object' && !Array.isArray(json)) {
+        payload = json as Record<string, unknown>;
+      }
+    } catch {
+      // Optional JSON body — treat OK response as published.
+    }
+
+    const numOrUndef = (v: unknown) =>
+      typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+
+    return {
+      ok: true,
+      count: numOrUndef(payload.count) ?? count,
+      edition_date:
+        typeof payload.edition_date === 'string' && payload.edition_date.trim()
+          ? payload.edition_date
+          : editionDate,
+      added: numOrUndef(payload.added),
+      updated: numOrUndef(payload.updated),
+      unchanged: numOrUndef(payload.unchanged),
+      removed: numOrUndef(payload.removed),
+      skipped: typeof payload.skipped === 'boolean' ? payload.skipped : undefined,
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'News publish failed';
     return {

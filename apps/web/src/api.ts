@@ -339,6 +339,11 @@ export async function publishNewsToVercel(): Promise<{
   ok: boolean;
   count: number;
   edition_date?: string;
+  added?: number;
+  updated?: number;
+  unchanged?: number;
+  removed?: number;
+  skipped?: boolean;
   error?: string;
 }> {
   const res = await fetch('/api/news/publish', {
@@ -350,6 +355,11 @@ export async function publishNewsToVercel(): Promise<{
     ok: boolean;
     count: number;
     edition_date?: string;
+    added?: number;
+    updated?: number;
+    unchanged?: number;
+    removed?: number;
+    skipped?: boolean;
     error?: string;
   }>;
 }

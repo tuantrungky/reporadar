@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { z } from 'zod';
 
 export const PublicNewsSourceLinkSchema = z.object({
@@ -117,6 +118,54 @@ function toRfc822(raw: unknown): string {
     if (Number.isFinite(ms)) return new Date(ms).toUTCString();
   }
   return new Date().toUTCString();
+}
+
+/**
+ * Deterministic content fingerprint for a published news cluster.
+ * Excludes transport/cache timestamps (`updated_at`, `expires_at`) so unchanged
+ * items are cleanly skipped during Vercel publish while any edit to summary,
+ * detail_vi, or deep_analysis triggers an update.
+ */
+export function computeNewsClusterFingerprint(cluster: PublicNewsCluster): string {
+  const canonicalPayload = {
+    id: cluster.id,
+    headline_vi: cluster.headline_vi,
+    summary_vi: cluster.summary_vi,
+    detail_vi: cluster.detail_vi ?? '',
+    takeaway_vi: cluster.takeaway_vi,
+    category: cluster.category,
+    trust_level: cluster.trust_level,
+    importance_score: cluster.importance_score,
+    vn_gap_estimate: cluster.vn_gap_estimate,
+    primary_media_type: cluster.primary_media_type,
+    hero_image_url: cluster.hero_image_url,
+    video_embed_url: cluster.video_embed_url,
+    source_links: [...cluster.source_links]
+      .map((s) => ({
+        title: s.title,
+        url: s.url,
+        source_id: s.source_id,
+        kind: s.kind,
+      }))
+      .sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0)),
+    deep_analysis: cluster.deep_analysis
+      ? {
+          tom_tat_sau: cluster.deep_analysis.tom_tat_sau,
+          boi_canh_va_tac_dong: cluster.deep_analysis.boi_canh_va_tac_dong,
+          diem_then_chot: cluster.deep_analysis.diem_then_chot,
+          muc_do_lien_quan: cluster.deep_analysis.muc_do_lien_quan,
+          ly_do_lien_quan: cluster.deep_analysis.ly_do_lien_quan,
+          swot: cluster.deep_analysis.swot,
+          hanh_dong_de_xuat: cluster.deep_analysis.hanh_dong_de_xuat,
+          cau_hoi_mo: cluster.deep_analysis.cau_hoi_mo,
+          do_tin_cay_nguon: cluster.deep_analysis.do_tin_cay_nguon,
+          fetched_sources: cluster.deep_analysis.fetched_sources,
+          engine: cluster.deep_analysis.engine,
+          analyzed_at: cluster.deep_analysis.analyzed_at,
+        }
+      : null,
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(canonicalPayload)).digest('hex');
 }
 
 export function renderNewsRssFeedXml(snapshot: PublicNewsSnapshot, baseUrl: string): string {
