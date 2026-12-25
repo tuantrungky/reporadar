@@ -578,6 +578,18 @@ function extractThumbnail(item: XmlElement, summaryEl: XmlElement | null): strin
     }
   }
 
+  // Reddit Atom feeds often link directly to i.redd.it / preview.redd.it / .jpg/.png/.webp inside <a href>
+  const directImgLinkRe = /href\s*=\s*["'](https?:\/\/(?:i\.redd\.it|preview\.redd\.it|i\.imgur\.com)\/[^"']+|https?:\/\/[^"']+\.(?:jpe?g|png|webp|gif)(?:\?[^"']*)?)["']/gi;
+  for (const rawHtml of htmlCandidates) {
+    const decoded = decodeXmlEntities(rawHtml);
+    directImgLinkRe.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = directImgLinkRe.exec(decoded)) !== null) {
+      const u = normalizeImageCandidate(match[1]);
+      if (u) return u;
+    }
+  }
+
   return null;
 }
 
@@ -652,13 +664,22 @@ export function parseFeedXml(xml: string, source: FeedSource): NormalizedNewsIte
       thumbnailUrl = extractThumbnail(node, summaryEl);
     }
 
+    const cleanedSummaryRaw =
+      source.kind === 'reddit'
+        ? summaryRaw
+            .replace(/submitted\s+by\s+\/?u\/[A-Za-z0-9_-]+/gi, '')
+            .replace(/\[\s*link\s*\]/gi, '')
+            .replace(/\[\s*comments\s*\]/gi, '')
+            .trim()
+        : summaryRaw;
+
     items.push({
       source_id: source.id,
       external_id: externalId,
       url: url.trim(),
       canonical_url: canonicalUrl,
       title,
-      summary_raw: summaryRaw,
+      summary_raw: cleanedSummaryRaw,
       author,
       media_type: mediaType,
       thumbnail_url: thumbnailUrl,

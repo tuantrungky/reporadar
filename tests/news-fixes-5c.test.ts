@@ -147,7 +147,7 @@ describe('Reddit HTML rejection & Google News RSS fallback', () => {
     expect(calls.map((c) => c.url)).toEqual([
       `${RSSHUB_BASE}/reddit/subreddit/LocalLLaMA/hot`,
       'https://old.reddit.com/r/LocalLLaMA/hot.rss?limit=15',
-      'https://www.reddit.com/r/LocalLLaMA/.rss',
+      'https://www.reddit.com/r/LocalLLaMA/top/.rss?t=week&limit=15',
       'https://news.google.com/rss/search?q=site%3Areddit.com%2Fr%2FLocalLLaMA+when%3A3d&hl=en-US&gl=US&ceid=US:en',
     ]);
     expect(calls[1]?.ua).toBe(REDDIT_USER_AGENT);

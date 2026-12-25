@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { NewsClusterDraft } from './clustering.js';
 import { decodeXmlEntities } from './fetchers/rss.js';
+import { fetchSafeImageAsDataUrl } from './reddit-media.js';
 import {
   extractBulletArray,
   hasCjkChars,
@@ -52,6 +53,7 @@ FIELD RULES
   - Keep every paragraph short (2-4 sentences). Put bullet lists inside "diem_chinh" as clean array strings (do NOT paste "• " inline into a single paragraph).
   - ALWAYS cite sources naturally inside the text using the provided source_name (and author if given), e.g., "Theo OpenAI Blog...", "Simon Willison nhận xét...", "Trên Hacker News...". Attribute direct quotes or specific figures to the exact source that reported them.
   - Cover the concrete facts, examples, prices, dates, limitations, and caveats found in the provided article text — do NOT drop rich details into vague abstractions.
+  - If an image is attached to the message, READ visible text, numbers, charts, UI screenshots, benchmarks, or diagrams inside the image and weave those specific details into detail_vi, diem_chinh, and co_hoi_vi. Do NOT write generic filler when image/comment evidence exists.
   - Explain unfamiliar jargon in plain words on first mention. No stiff academic tone, no empty filler ("Trong bối cảnh hiện nay...", "đột phá", "mạnh mẽ", "toàn diện", "cách mạng hóa").
 - diem_chinh: 2-5 short, concrete bullet facts as an array of complete Vietnamese sentences (no leading "• ").
 - co_hoi_vi: 1-3 practical opportunities in Vietnamese as an array (e.g., automation ideas, tool/product opportunities, content/short-video angles, or early-mover advantages in Vietnam grounded in the article).
@@ -522,6 +524,9 @@ export interface SummarizeNewsOptions {
   readTimeoutMs?: number;
   maxTokens?: number;
   fetchImpl?: typeof fetch;
+  dnsLookup?: (hostname: string) => Promise<string[]>;
+  skipDnsCheck?: boolean;
+  enableVision?: boolean;
   signal?: AbortSignal;
   maxClusters?: number;
   maxVideos?: number;
@@ -546,6 +551,16 @@ function extractJsonBlock(text: string): string {
   const end = trimmed.lastIndexOf('}');
   if (start >= 0 && end > start) return trimmed.slice(start, end + 1);
   return trimmed;
+}
+
+function draftImageCandidate(cluster: NewsClusterDraft): string | null {
+  const hero = (cluster.hero_image_url ?? '').trim();
+  if (/^https?:\/\//i.test(hero)) return hero;
+  for (const item of cluster.items) {
+    const thumb = (item.thumbnail_url ?? '').trim();
+    if (/^https?:\/\//i.test(thumb)) return thumb;
+  }
+  return null;
 }
 
 export async function summarizeNewsClusterWithStrata(
@@ -603,8 +618,33 @@ export async function summarizeNewsClusterWithStrata(
       }
     }
 
-    const callOnce = async (extraCorrection?: string): Promise<string> => {
-      const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    // Optional multimodal vision: attach hero_image_url as base64 data URL so Strata can read charts/screenshots/text.
+    // Automatically falls back to text-only if the model/server rejects image_url (HTTP 400/415/422).
+    const visionImageDataUrl =
+      !isVn &&
+      options.enableVision !== false &&
+      draftImageCandidate(cluster)
+        ? await fetchSafeImageAsDataUrl(draftImageCandidate(cluster)!, {
+            fetchImpl,
+            dnsLookup: options.dnsLookup,
+            skipDnsCheck: options.skipDnsCheck,
+          })
+        : null;
+
+    const callOnce = async (extraCorrection?: string, useVision = Boolean(visionImageDataUrl)): Promise<string> => {
+      const baseUserText = isVn ? buildVnNewsUserPrompt(cluster) : buildNewsClusterUserPrompt(cluster);
+      type MsgContent =
+        | string
+        | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+      const userContent: MsgContent =
+        useVision && visionImageDataUrl
+          ? [
+              { type: 'text', text: baseUserText },
+              { type: 'image_url', image_url: { url: visionImageDataUrl } },
+            ]
+          : baseUserText;
+
+      const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: MsgContent }> = [
         {
           role: 'system',
           content: isVn
@@ -615,7 +655,7 @@ export async function summarizeNewsClusterWithStrata(
         },
         {
           role: 'user',
-          content: isVn ? buildVnNewsUserPrompt(cluster) : buildNewsClusterUserPrompt(cluster),
+          content: userContent,
         },
       ];
       if (extraCorrection) {
@@ -634,6 +674,10 @@ export async function summarizeNewsClusterWithStrata(
       });
 
       if (!response.ok) {
+        // Graceful fallback if the loaded LLM does not support multimodal image_url
+        if (useVision && (response.status === 400 || response.status === 415 || response.status === 422)) {
+          return await callOnce(extraCorrection, false);
+        }
         const body = await response.text().catch(() => '');
         throw new Error(`HTTP ${response.status}: ${truncateAtWordBoundary(body, 200) || 'no body'}`);
       }

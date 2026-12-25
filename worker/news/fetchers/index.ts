@@ -80,6 +80,42 @@ export function extractRedditSubreddit(source: Pick<NewsSourceRecord, 'url'>): s
   }
 }
 
+export type RedditTopPeriod = 'day' | 'week' | 'month';
+
+export function extractRedditTopPeriod(
+  source: Pick<NewsSourceRecord, 'url'>,
+): RedditTopPeriod | null {
+  const rawUrl = typeof source.url === 'string' ? source.url.trim() : '';
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (!/\/top(?:\/|\.rss|$)/i.test(parsed.pathname)) return null;
+    const t = (parsed.searchParams.get('t') ?? 'week').trim().toLowerCase();
+    if (t === 'day' || t === 'week' || t === 'month') return t;
+    return 'week';
+  } catch {
+    if (!/\/top(?:\/|\.rss|$)/i.test(rawUrl)) return null;
+    const m = /[?&]t=(day|week|month)\b/i.exec(rawUrl);
+    return (m?.[1]?.toLowerCase() as RedditTopPeriod | undefined) ?? 'week';
+  }
+}
+
+export function normalizeRedditTopOrHotUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return trimmed;
+  const sub = extractRedditSubreddit({ url: trimmed });
+  if (!sub) return trimmed;
+  const period = extractRedditTopPeriod({ url: trimmed });
+  if (period) {
+    return `https://www.reddit.com/r/${encodeURIComponent(sub)}/top/.rss?t=${period}&limit=15`;
+  }
+  if (/\/hot(?:\/|\.rss|$)/i.test(trimmed)) {
+    return trimmed;
+  }
+  // Plain /.rss, /new.rss, /rising.rss, or bare subreddit URL -> rewrite to top week to avoid spam
+  return `https://www.reddit.com/r/${encodeURIComponent(sub)}/top/.rss?t=week&limit=15`;
+}
+
 export function buildRsshubFeedUrl(
   source: Pick<NewsSourceRecord, 'kind' | 'channel_id' | 'url'>,
   rsshubBaseUrl: string | undefined | null,
@@ -94,7 +130,12 @@ export function buildRsshubFeedUrl(
 
   if (source.kind === 'reddit') {
     const subreddit = extractRedditSubreddit(source);
-    return subreddit ? `${base}/reddit/subreddit/${encodeURIComponent(subreddit)}/hot` : null;
+    if (!subreddit) return null;
+    const topPeriod = extractRedditTopPeriod(source);
+    if (topPeriod) {
+      return `${base}/reddit/subreddit/${encodeURIComponent(subreddit)}/top/${topPeriod}`;
+    }
+    return `${base}/reddit/subreddit/${encodeURIComponent(subreddit)}/hot`;
   }
 
   return null;
@@ -114,9 +155,12 @@ export function buildDirectRedditFallbackUrl(
 ): string | null {
   if (source.kind !== 'reddit') return null;
   const subreddit = extractRedditSubreddit(source);
-  return subreddit
-    ? `https://old.reddit.com/r/${encodeURIComponent(subreddit)}/hot.rss?limit=15`
-    : null;
+  if (!subreddit) return null;
+  const topPeriod = extractRedditTopPeriod(source);
+  if (topPeriod) {
+    return `https://old.reddit.com/r/${encodeURIComponent(subreddit)}/top.rss?t=${topPeriod}&limit=15`;
+  }
+  return `https://old.reddit.com/r/${encodeURIComponent(subreddit)}/hot.rss?limit=15`;
 }
 
 export function buildGoogleNewsRedditFallbackUrl(
@@ -236,6 +280,7 @@ export async function fetchNewsSource(
 
       if (source.kind === 'reddit') {
         const directFallback = buildDirectRedditFallbackUrl(source);
+        const normalizedPrimary = normalizeRedditTopOrHotUrl(source.url);
         const googleNewsFallback = buildGoogleNewsRedditFallbackUrl(source);
         const candidates: string[] = [];
         const pushUnique = (u: string | null) => {
@@ -243,9 +288,9 @@ export async function fetchNewsSource(
         };
         if (rsshubUrl) {
           pushUnique(directFallback);
-          pushUnique(source.url);
+          pushUnique(normalizedPrimary);
         } else {
-          pushUnique(source.url);
+          pushUnique(normalizedPrimary);
           pushUnique(directFallback);
         }
         pushUnique(googleNewsFallback);

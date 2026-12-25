@@ -1,10 +1,18 @@
 /**
  * RepoRadar News — Top-5 comment fetcher (Reddit / YouTube) + Strata discussion.
+ * Resilient Reddit chain:
+ *   0. Resolve mobile share links (/r/<sub>/s/<code>, redd.it/<code>) if needed
+ *   1. www.reddit.com<path>.json?sort=top&limit=15&raw_json=1
+ *   2. old.reddit.com<path>.json?sort=top&limit=15&raw_json=1
+ *   3. www.reddit.com<path>.rss?sort=top&limit=15 (Atom XML via cheerio)
+ *   4. old.reddit.com<path>.rss?sort=top&limit=15 (Atom XML via cheerio)
+ *   5. Internal RSSHub (if configured)
  * Strict SSRF guard via safeFetchText; untrusted comments always wrapped in <untrusted_content>.
  */
 
+import * as cheerio from 'cheerio';
 import { z } from 'zod';
-import { safeFetchText } from './safe-fetch.js';
+import { assertPublicHttpUrl, safeFetchText } from './safe-fetch.js';
 import { truncateAtWordBoundary, wrapUntrustedNewsContent } from './summarizer.js';
 import { hasCjkChars, stripCjkChars, truncateAtSentenceBoundary } from './text-utils.js';
 
@@ -54,18 +62,87 @@ QUY TẮC
 const REDDIT_COMMENT_UA = 'linux:reporadar:v1.0 (comment-fetcher)';
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{6,24}$/;
 
+export function isRedditUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(String(rawUrl ?? '').trim());
+    const host = parsed.hostname.toLowerCase().replace(/^(?:www\.|old\.|new\.|np\.|m\.)/, '');
+    return host === 'reddit.com' || host === 'redd.it';
+  } catch {
+    return false;
+  }
+}
+
 export function extractRedditPostUrl(rawUrl: string): string | null {
   const value = String(rawUrl ?? '').trim();
   if (!value) return null;
   try {
     const parsed = new URL(value);
-    const host = parsed.hostname.toLowerCase().replace(/^(?:www\.|old\.|new\.|np\.)/, '');
+    const host = parsed.hostname.toLowerCase().replace(/^(?:www\.|old\.|new\.|np\.|m\.)/, '');
     if (host !== 'reddit.com' && host !== 'redd.it') return null;
     if (host === 'reddit.com' && !/\/comments\/[a-z0-9]+/i.test(parsed.pathname)) return null;
-    const cleanPath = parsed.pathname.replace(/\/+$/, '').replace(/\.json$/i, '');
+    const cleanPath = parsed.pathname.replace(/\/+$/, '').replace(/\.(?:json|rss)$/i, '');
     return `https://www.reddit.com${cleanPath}.json?sort=top&limit=15&raw_json=1`;
   } catch {
     return null;
+  }
+}
+
+function extractRedditCleanPath(rawUrl: string): string | null {
+  const value = String(rawUrl ?? '').trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase().replace(/^(?:www\.|old\.|new\.|np\.|m\.)/, '');
+    if (host === 'redd.it') {
+      const code = parsed.pathname.split('/').filter(Boolean)[0];
+      return code ? `/comments/${code}` : null;
+    }
+    if (host !== 'reddit.com') return null;
+    if (!/\/comments\/[a-z0-9]+/i.test(parsed.pathname)) return null;
+    return parsed.pathname.replace(/\/+$/, '').replace(/\.(?:json|rss)$/i, '');
+  } catch {
+    return null;
+  }
+}
+
+async function resolveRedditShareUrl(
+  rawUrl: string,
+  fetchImpl: typeof fetch,
+  skipDnsCheck?: boolean,
+): Promise<string> {
+  // Handle /r/<sub>/s/<code> mobile share URLs and redd.it short links
+  if (!/\/s\/[A-Za-z0-9_-]+|redd\.it\//i.test(rawUrl)) {
+    return rawUrl;
+  }
+  try {
+    const checked = assertPublicHttpUrl(rawUrl);
+    if (!skipDnsCheck) {
+      // safeFetchText validates DNS & redirects and returns the final URL
+      const res = await safeFetchText(checked.toString(), {
+        timeoutMs: 8_000,
+        maxBytes: 256 * 1024,
+        maxRedirects: 4,
+        fetchImpl,
+        headers: { 'User-Agent': REDDIT_COMMENT_UA },
+      });
+      if (/\/comments\/[a-z0-9]+/i.test(res.url)) {
+        return res.url;
+      }
+      const match = res.text.match(/https?:\/\/(?:www\.|old\.)?reddit\.com\/r\/[^"'\s]+\/comments\/[a-z0-9]+[^"'\s]*/i);
+      return match?.[0] ?? res.url;
+    }
+    const res = await fetchImpl(checked.toString(), {
+      redirect: 'manual',
+      headers: { 'User-Agent': REDDIT_COMMENT_UA },
+      signal: AbortSignal.timeout(8_000),
+    });
+    const loc = res.headers.get('location');
+    if (loc) {
+      return new URL(loc, checked).toString();
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
   }
 }
 
@@ -104,73 +181,204 @@ interface RedditChild {
   };
 }
 
+function parseRedditJsonComments(text: string, limit: number): NewsComment[] {
+  const payload = JSON.parse(text) as unknown;
+  if (!Array.isArray(payload) || payload.length < 2) return [];
+  const listing = payload[1] as { data?: { children?: RedditChild[] } };
+  const children = Array.isArray(listing?.data?.children) ? listing.data.children : [];
+  const comments: NewsComment[] = [];
+
+  for (const child of children) {
+    if (child?.kind !== 't1' || !child.data) continue;
+    const d = child.data;
+    const author = String(d.author ?? '').trim();
+    const body = String(d.body ?? '').replace(/\s+/g, ' ').trim();
+    if (!d.id || !author || !body) continue;
+    if (d.stickied) continue;
+    if (author === 'AutoModerator' || author === '[deleted]' || body === '[deleted]' || body === '[removed]') {
+      continue;
+    }
+    const createdAt =
+      typeof d.created_utc === 'number' && Number.isFinite(d.created_utc)
+        ? new Date(d.created_utc * 1000).toISOString()
+        : null;
+    comments.push({
+      id: `rd-${d.id}`,
+      author,
+      score: typeof d.score === 'number' && Number.isFinite(d.score) ? Math.round(d.score) : 0,
+      body: truncateAtWordBoundary(body, 800),
+      url: d.permalink ? `https://www.reddit.com${d.permalink}` : null,
+      created_at: createdAt,
+      platform: 'reddit',
+    });
+  }
+
+  comments.sort((a, b) => b.score - a.score);
+  return comments.slice(0, limit);
+}
+
+function parseRedditRssComments(xml: string, limit: number): NewsComment[] {
+  if (!/<(?:feed|rss)\b/i.test(xml)) return [];
+  const $ = cheerio.load(xml, { xmlMode: true });
+  const comments: NewsComment[] = [];
+
+  // Reddit Atom comment feeds put the post itself first; subsequent entries are comments
+  const entries = $('entry').length > 0 ? $('entry').toArray() : $('item').toArray();
+  const commentEntries = entries.length > 1 ? entries.slice(1) : [];
+
+  for (let i = 0; i < commentEntries.length; i += 1) {
+    const el = $(commentEntries[i]!);
+    const authorRaw = el.find('author > name').first().text() || el.find('author').first().text() || 'redditor';
+    const author = authorRaw.replace(/^\/u\//i, '').trim() || 'redditor';
+    if (author === 'AutoModerator' || author === '[deleted]') continue;
+
+    const rawHtml = el.find('content').first().text() || el.find('description').first().text() || '';
+    const body = cheerio.load(rawHtml).text().replace(/\s+/g, ' ').trim();
+    if (!body || body === '[deleted]' || body === '[removed]') continue;
+
+    const href =
+      el.find('link').first().attr('href') ||
+      el.find('link').first().text().trim() ||
+      null;
+    const idRaw = el.find('id').first().text().trim() || el.find('guid').first().text().trim() || `rss-${i}`;
+    const updated = el.find('updated').first().text().trim() || el.find('pubDate').first().text().trim() || null;
+
+    comments.push({
+      id: `rd-${idRaw.replace(/[^a-zA-Z0-9_-]/g, '').slice(-16) || i}`,
+      author,
+      score: Math.max(0, limit - comments.length), // RSS omits score; preserve top-sort order
+      body: truncateAtWordBoundary(body, 800),
+      url: href && /^https?:\/\//i.test(href) ? href : null,
+      created_at: updated && !Number.isNaN(Date.parse(updated)) ? new Date(updated).toISOString() : null,
+      platform: 'reddit',
+    });
+    if (comments.length >= limit) break;
+  }
+
+  return comments;
+}
+
 export async function fetchTopCommentsForUrl(
   url: string,
   options: {
     fetchImpl?: typeof fetch;
     youtubeApiKey?: string;
+    rsshubBaseUrl?: string;
     limit?: number;
     skipDnsCheck?: boolean;
   } = {},
 ): Promise<{ platform: 'reddit' | 'youtube' | null; comments: NewsComment[]; note?: string }> {
   const limit = Math.max(1, Math.min(10, options.limit ?? 5));
-  const redditJsonUrl = extractRedditPostUrl(url);
+  const fetchImpl = options.fetchImpl ?? fetch;
 
-  if (redditJsonUrl) {
-    try {
-      const res = await safeFetchText(redditJsonUrl, {
-        timeoutMs: 10_000,
-        maxBytes: 2 * 1024 * 1024,
-        fetchImpl: options.fetchImpl,
-        skipDnsCheck: options.skipDnsCheck,
-        headers: {
-          'User-Agent': REDDIT_COMMENT_UA,
-          Accept: 'application/json',
-        },
-      });
-      const payload = JSON.parse(res.text) as unknown;
-      if (!Array.isArray(payload) || payload.length < 2) {
-        return { platform: 'reddit', comments: [], note: 'Không đọc được danh sách bình luận Reddit.' };
-      }
-      const listing = payload[1] as { data?: { children?: RedditChild[] } };
-      const children = Array.isArray(listing?.data?.children) ? listing.data.children : [];
-      const comments: NewsComment[] = [];
-
-      for (const child of children) {
-        if (child?.kind !== 't1' || !child.data) continue;
-        const d = child.data;
-        const author = String(d.author ?? '').trim();
-        const body = String(d.body ?? '').replace(/\s+/g, ' ').trim();
-        if (!d.id || !author || !body) continue;
-        if (d.stickied) continue;
-        if (author === 'AutoModerator' || author === '[deleted]' || body === '[deleted]' || body === '[removed]') {
-          continue;
-        }
-        const createdAt =
-          typeof d.created_utc === 'number' && Number.isFinite(d.created_utc)
-            ? new Date(d.created_utc * 1000).toISOString()
-            : null;
-        comments.push({
-          id: `rd-${d.id}`,
-          author,
-          score: typeof d.score === 'number' && Number.isFinite(d.score) ? Math.round(d.score) : 0,
-          body: truncateAtWordBoundary(body, 800),
-          url: d.permalink ? `https://www.reddit.com${d.permalink}` : null,
-          created_at: createdAt,
-          platform: 'reddit',
-        });
-      }
-
-      comments.sort((a, b) => b.score - a.score);
-      return { platform: 'reddit', comments: comments.slice(0, limit) };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+  if (isRedditUrl(url)) {
+    const resolvedUrl = await resolveRedditShareUrl(url, fetchImpl, options.skipDnsCheck);
+    const cleanPath = extractRedditCleanPath(resolvedUrl);
+    if (!cleanPath) {
       return {
         platform: 'reddit',
         comments: [],
-        note: `Không tải được bình luận Reddit: ${truncateAtWordBoundary(msg, 120)}`,
+        note: 'Liên kết Reddit này không trỏ tới một bài viết có phần bình luận (/comments/<id>).',
       };
     }
+
+    const errors: string[] = [];
+    const jsonCandidates = [
+      `https://www.reddit.com${cleanPath}.json?sort=top&limit=15&raw_json=1`,
+      `https://old.reddit.com${cleanPath}.json?sort=top&limit=15&raw_json=1`,
+    ];
+
+    for (const candidate of jsonCandidates) {
+      try {
+        const res = await safeFetchText(candidate, {
+          timeoutMs: 10_000,
+          maxBytes: 2 * 1024 * 1024,
+          fetchImpl,
+          skipDnsCheck: options.skipDnsCheck,
+          headers: {
+            'User-Agent': REDDIT_COMMENT_UA,
+            Accept: 'application/json',
+          },
+        });
+        const parsed = parseRedditJsonComments(res.text, limit);
+        if (parsed.length > 0) {
+          return { platform: 'reddit', comments: parsed };
+        }
+        errors.push(`${new URL(candidate).hostname}(JSON: 0 comment)`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`${new URL(candidate).hostname}(${truncateAtWordBoundary(msg, 48)})`);
+      }
+    }
+
+    // Fallback to Reddit Atom comment feeds (.rss) — often allowed when .json is blocked
+    const rssCandidates = [
+      `https://www.reddit.com${cleanPath}.rss?sort=top&limit=15`,
+      `https://old.reddit.com${cleanPath}.rss?sort=top&limit=15`,
+    ];
+    for (const candidate of rssCandidates) {
+      try {
+        const res = await safeFetchText(candidate, {
+          timeoutMs: 10_000,
+          maxBytes: 2 * 1024 * 1024,
+          fetchImpl,
+          skipDnsCheck: options.skipDnsCheck,
+          headers: {
+            'User-Agent': REDDIT_COMMENT_UA,
+            Accept: 'application/atom+xml, application/rss+xml, application/xml, text/xml',
+          },
+        });
+        const parsed = parseRedditRssComments(res.text, limit);
+        if (parsed.length > 0) {
+          return {
+            platform: 'reddit',
+            comments: parsed,
+            note: 'Đã tải bình luận qua nguồn RSS dự phòng (thứ tự Top của Reddit, không có số điểm upvote).',
+          };
+        }
+        errors.push(`${new URL(candidate).hostname}(RSS: 0 comment)`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`${new URL(candidate).hostname} RSS(${truncateAtWordBoundary(msg, 48)})`);
+      }
+    }
+
+    // Optional internal RSSHub comment fallback (if configured)
+    const rsshubBase = (options.rsshubBaseUrl ?? '').trim().replace(/\/+$/, '');
+    const postIdMatch = /\/comments\/([a-z0-9]+)/i.exec(cleanPath);
+    const subMatch = /\/r\/([A-Za-z0-9_]+)/i.exec(cleanPath);
+    if (rsshubBase && postIdMatch?.[1]) {
+      const rsshubCommentUrl = subMatch?.[1]
+        ? `${rsshubBase}/reddit/subreddit/${encodeURIComponent(subMatch[1])}/comments/${encodeURIComponent(postIdMatch[1])}`
+        : `${rsshubBase}/reddit/comments/${encodeURIComponent(postIdMatch[1])}`;
+      try {
+        const res = await fetchImpl(rsshubCommentUrl, {
+          headers: { 'User-Agent': REDDIT_COMMENT_UA, Accept: 'application/rss+xml, application/atom+xml, text/xml' },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.ok) {
+          const xml = await res.text();
+          const parsed = parseRedditRssComments(xml, limit);
+          if (parsed.length > 0) {
+            return {
+              platform: 'reddit',
+              comments: parsed,
+              note: 'Đã tải bình luận qua RSSHub nội bộ.',
+            };
+          }
+        }
+        errors.push(`RSSHub(HTTP ${res.status})`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`RSSHub(${truncateAtWordBoundary(msg, 40)})`);
+      }
+    }
+
+    return {
+      platform: 'reddit',
+      comments: [],
+      note: `Không tải được bình luận Reddit (${errors.join('; ')}). Nếu NAS bị Reddit chặn 403, hãy cấu hình RSSHUB_BASE_URL trong Cài đặt → Tin tức.`,
+    };
   }
 
   const videoId = extractYoutubeVideoIdFromUrl(url);
@@ -188,7 +396,7 @@ export async function fetchTopCommentsForUrl(
       const res = await safeFetchText(apiUrl, {
         timeoutMs: 10_000,
         maxBytes: 1024 * 1024,
-        fetchImpl: options.fetchImpl,
+        fetchImpl,
         skipDnsCheck: options.skipDnsCheck,
       });
       const json = JSON.parse(res.text) as {

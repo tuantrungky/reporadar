@@ -345,7 +345,7 @@ export function NewsCommentsPanel(props: NewsCommentsPanelProps) {
                 : comment.score < 0
                   ? 'text-[var(--sem-danger)]'
                   : 'text-[var(--text-muted)]';
-            const safeUrl = comment.url.startsWith('https://');
+            const safeUrl = Boolean(comment.url && comment.url.startsWith('https://'));
 
             return (
               <li

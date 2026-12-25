@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { fetchAndExtractArticle } from './article-extract.js';
+import { isRedditUrl } from './comments.js';
 import { clusterNewsItems, type ClusterableNewsItem, type NewsClusterDraft } from './clustering.js';
 import { fetchNewsSource, type DispatchFetchOptions } from './fetchers/index.js';
 import { decideClusterStatus } from './publish-gate.js';
+import { fetchRedditPostEnrichment } from './reddit-media.js';
 import { SafeFetchError } from './safe-fetch.js';
 import { evaluateAiSlopMedia } from './slop-filter.js';
 import {
@@ -291,6 +293,54 @@ export async function enrichClusterDraftFromWeb(
 
   for (const item of targets) {
     if (options.signal?.aborted) break;
+
+    // Reddit-specific enrichment: pull full selftext, high-res i.redd.it/preview image, video embed, and top 3 comments
+    if (item.source_kind === 'reddit' || isRedditUrl(item.url)) {
+      const redditData = await fetchRedditPostEnrichment(item.url, {
+        fetchImpl: options.fetchImpl,
+        dnsLookup: options.dnsLookup,
+        signal: options.signal,
+      }).catch(() => null);
+
+      if (redditData) {
+        if (redditData.imageUrl) {
+          item.thumbnail_url = redditData.imageUrl;
+          draft.hero_image_url = redditData.imageUrl;
+          foundHeroImage = true;
+        }
+        if (redditData.youtubeEmbedUrl && !draft.video_embed_url) {
+          item.embed_url = redditData.youtubeEmbedUrl;
+          draft.video_embed_url = redditData.youtubeEmbedUrl;
+          draft.primary_media_type = 'video';
+        }
+        let combinedText = redditData.summaryText;
+        if (redditData.externalUrl && !redditData.youtubeEmbedUrl) {
+          const extArticle = await fetchAndExtractArticle(redditData.externalUrl, {
+            fetchImpl: options.fetchImpl,
+            dnsLookup: options.dnsLookup,
+            signal: options.signal,
+            maxChars: 2500,
+          }).catch(() => null);
+          if (extArticle?.text) {
+            combinedText = `${combinedText}\n\nNội dung bài gốc (${redditData.externalUrl}):\n${extArticle.text}`.slice(0, 4500);
+          }
+          if (!draft.hero_image_url && extArticle?.imageUrl) {
+            item.thumbnail_url = extArticle.imageUrl;
+            draft.hero_image_url = extArticle.imageUrl;
+            foundHeroImage = true;
+          }
+        }
+        if (combinedText && combinedText.length > (item.summary_raw ?? '').trim().length) {
+          item.summary_raw = combinedText;
+          enrichedTextCount += 1;
+        }
+        if (item.id) {
+          updateItemStmt.run(item.summary_raw, item.summary_raw, item.thumbnail_url, item.id);
+        }
+        continue;
+      }
+    }
+
     const needsText = (item.summary_raw ?? '').trim().length < 700;
     const needsImage = !item.thumbnail_url || !draft.hero_image_url;
     if (!needsText && !needsImage) continue;

@@ -513,4 +513,106 @@ describe('Telegram isolation from Intl/VN tabs & SPA web bookmark saving', () =>
     expect(afterDel).toBeUndefined();
     db.close();
   });
+
+  it('normalizes Reddit feeds to hot/top day-week-month and upgrades DB rows via migration v10', async () => {
+    const {
+      buildDirectRedditFallbackUrl,
+      buildRsshubFeedUrl,
+      extractRedditTopPeriod,
+      normalizeRedditTopOrHotUrl,
+    } = await import('../worker/news/fetchers/index.js');
+
+    expect(extractRedditTopPeriod({ url: 'https://www.reddit.com/r/LocalLLaMA/top/.rss?t=day' })).toBe('day');
+    expect(extractRedditTopPeriod({ url: 'https://www.reddit.com/r/OpenAI/top/.rss?t=month&limit=15' })).toBe('month');
+    expect(extractRedditTopPeriod({ url: 'https://www.reddit.com/r/LocalLLaMA/new/.rss' })).toBeNull();
+
+    // /new and bare /.rss automatically rewrite to top week to drop low-signal spam
+    expect(normalizeRedditTopOrHotUrl('https://www.reddit.com/r/LocalLLaMA/new/.rss')).toBe(
+      'https://www.reddit.com/r/LocalLLaMA/top/.rss?t=week&limit=15',
+    );
+    expect(normalizeRedditTopOrHotUrl('https://www.reddit.com/r/ClaudeAI/.rss')).toBe(
+      'https://www.reddit.com/r/ClaudeAI/top/.rss?t=week&limit=15',
+    );
+    // Explicit top/day and hot are preserved
+    expect(normalizeRedditTopOrHotUrl('https://www.reddit.com/r/LocalLLaMA/top/.rss?t=day')).toBe(
+      'https://www.reddit.com/r/LocalLLaMA/top/.rss?t=day&limit=15',
+    );
+    expect(normalizeRedditTopOrHotUrl('https://www.reddit.com/r/LocalLLaMA/hot.rss')).toBe(
+      'https://www.reddit.com/r/LocalLLaMA/hot.rss',
+    );
+    // RSSHub and old.reddit fallback honor top period
+    expect(
+      buildRsshubFeedUrl(
+        { kind: 'reddit', channel_id: null, url: 'https://www.reddit.com/r/LocalLLaMA/top/.rss?t=month' },
+        'http://rsshub:1200',
+      ),
+    ).toBe('http://rsshub:1200/reddit/subreddit/LocalLLaMA/top/month');
+    expect(
+      buildDirectRedditFallbackUrl({
+        kind: 'reddit',
+        url: 'https://www.reddit.com/r/LocalLLaMA/top/.rss?t=day',
+      }),
+    ).toBe('https://old.reddit.com/r/LocalLLaMA/top.rss?t=day&limit=15');
+  });
+
+  it('resolves Reddit /s/ share links and falls back from 403 JSON to Atom .rss comments', async () => {
+    const atomXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns="http://www.w3.org/2005/Atom">
+        <entry>
+          <id>t3_abc123</id>
+          <author><name>/u/op_user</name></author>
+          <content type="html">&lt;p&gt;Original post body skipped&lt;/p&gt;</content>
+          <link href="https://www.reddit.com/r/LocalLLaMA/comments/abc123/test/" />
+        </entry>
+        <entry>
+          <id>t1_c1</id>
+          <author><name>/u/alice</name></author>
+          <updated>2026-12-25T02:00:00Z</updated>
+          <content type="html">&lt;div&gt;&lt;p&gt;Great quantization tips for 24GB GPUs!&lt;/p&gt;&lt;/div&gt;</content>
+          <link href="https://www.reddit.com/r/LocalLLaMA/comments/abc123/test/c1/" />
+        </entry>
+        <entry>
+          <id>t1_bot</id>
+          <author><name>/u/AutoModerator</name></author>
+          <content type="html">&lt;p&gt;Pinned rules&lt;/p&gt;</content>
+        </entry>
+        <entry>
+          <id>t1_c2</id>
+          <author><name>/u/bob</name></author>
+          <updated>2026-12-25T03:00:00Z</updated>
+          <content type="html">&lt;p&gt;KV cache q8 works nicely here.&lt;/p&gt;</content>
+          <link href="https://www.reddit.com/r/LocalLLaMA/comments/abc123/test/c2/" />
+        </entry>
+      </feed>`;
+
+    const fakeFetch: typeof fetch = vi.fn(async (url) => {
+      const s = String(url);
+      if (s.includes('/s/ShareXYZ')) {
+        return new Response('', {
+          status: 302,
+          headers: { location: 'https://www.reddit.com/r/LocalLLaMA/comments/abc123/test/' },
+        });
+      }
+      if (s.includes('.json')) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      if (s.includes('www.reddit.com') && s.includes('.rss')) {
+        return new Response(atomXml, { status: 200, headers: { 'content-type': 'application/atom+xml' } });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const res = await fetchTopCommentsForUrl('https://www.reddit.com/r/LocalLLaMA/s/ShareXYZ', {
+      fetchImpl: fakeFetch,
+      skipDnsCheck: true,
+      limit: 5,
+    });
+
+    expect(res.platform).toBe('reddit');
+    expect(res.comments).toHaveLength(2);
+    expect(res.comments[0]?.author).toBe('alice');
+    expect(res.comments[0]?.body).toContain('Great quantization tips');
+    expect(res.comments[1]?.author).toBe('bob');
+    expect(res.note).toContain('RSS');
+  });
 });

@@ -357,6 +357,29 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 10,
+    name: '010_reddit_top_hot_feeds',
+    sql: '',
+    run: (db) => {
+      const redditRows = db
+        .prepare(`SELECT id, url FROM news_sources WHERE kind = 'reddit'`)
+        .all() as Array<{ id: string; url: string }>;
+      const updateUrl = db.prepare(`UPDATE news_sources SET url = ? WHERE id = ?`);
+      const dailySubs = new Set(['localllama', 'claudeai', 'openai']);
+      for (const row of redditRows) {
+        const url = String(row.url ?? '').trim();
+        // Preserve explicit /hot or /top?t=day|week|month URLs
+        if (/\/top(?:\/|\.rss).*[?&]t=(?:day|week|month)\b/i.test(url)) continue;
+        if (/\/hot(?:\/|\.rss|$)/i.test(url)) continue;
+        const m = /\/r\/([A-Za-z0-9_]{2,40})(?:\/|\.rss|$)/i.exec(url);
+        const sub = m?.[1];
+        if (!sub) continue;
+        const period = dailySubs.has(sub.toLowerCase()) ? 'day' : 'week';
+        updateUrl.run(`https://www.reddit.com/r/${sub}/top/.rss?t=${period}&limit=15`, row.id);
+      }
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

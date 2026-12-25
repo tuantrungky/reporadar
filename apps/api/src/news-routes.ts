@@ -1975,10 +1975,22 @@ export function createNewsRouter(
     if (!row) return c.json({ ok: false, error: 'Cluster not found' }, 404);
 
     const links = parseSourceLinks(row.source_links_json) as Array<{ url?: string; kind?: string }>;
-    const candidateUrls = links
-      .filter((l) => l.kind === 'reddit' || l.kind === 'youtube' || /reddit\.com|redd\.it|youtube\.com|youtu\.be/i.test(String(l.url ?? '')))
-      .map((l) => String(l.url ?? ''))
-      .filter(Boolean);
+    const rawItemRows = db
+      .prepare('SELECT url, canonical_url FROM news_items WHERE cluster_id = ?')
+      .all(id) as Array<{ url?: string | null; canonical_url?: string | null }>;
+    const allUrls = [
+      ...links.map((l) => String(l.url ?? '')),
+      ...rawItemRows.map((r) => String(r.url ?? '')),
+      ...rawItemRows.map((r) => String(r.canonical_url ?? '')),
+    ];
+    const seenUrls = new Set<string>();
+    const candidateUrls = allUrls.filter((u) => {
+      const clean = u.trim();
+      if (!clean || seenUrls.has(clean)) return false;
+      if (!/reddit\.com|redd\.it|youtube\.com|youtu\.be/i.test(clean)) return false;
+      seenUrls.add(clean);
+      return true;
+    });
 
     if (candidateUrls.length === 0) {
       return c.json({
@@ -1996,6 +2008,7 @@ export function createNewsRouter(
       const res = await fetchTopCommentsForUrl(targetUrl, {
         fetchImpl: deps.fetchImpl,
         youtubeApiKey: effective.youtubeApiKey || undefined,
+        rsshubBaseUrl: effective.rsshubBaseUrl || undefined,
         limit: 5,
       });
       if (res.platform) {
