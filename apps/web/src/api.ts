@@ -18,6 +18,7 @@ import type {
   NewsRegion,
   NewsSourceItem,
   NewsSourceKind,
+  NewsSyncRun,
   NewsSyncStatus,
   NewsSyncSummary,
   PublicSettingsResponse,
@@ -458,6 +459,10 @@ export function triggerNewsSync(): Promise<NewsSyncSummary> {
 
 export function fetchNewsStatus(): Promise<NewsSyncStatus> {
   return requestJson<NewsSyncStatus>('/api/news/status');
+}
+
+export function fetchNewsRuns(limit = 25): Promise<{ items: NewsSyncRun[] }> {
+  return requestJson<{ items: NewsSyncRun[] }>(`/api/news/runs?limit=${encodeURIComponent(String(limit))}`);
 }
 
 export function bulkUpdateNewsClusterStatus(

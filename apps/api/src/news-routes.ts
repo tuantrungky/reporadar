@@ -330,6 +330,37 @@ export function createNewsRouter(
     return c.json(getNewsSyncStatus());
   });
 
+  router.get('/runs', (c) => {
+    try {
+      const limit = Math.max(1, Math.min(100, Number(c.req.query('limit') ?? 25) || 25));
+      const rows = db
+        .prepare(
+          `SELECT * FROM news_sync_runs ORDER BY started_at DESC LIMIT ?`,
+        )
+        .all(limit) as Array<Record<string, unknown>>;
+      const items = rows.map((row) => ({
+        id: String(row.id),
+        trigger: String(row.trigger ?? 'manual'),
+        status: String(row.status ?? 'ok'),
+        sources_scanned: Number(row.sources_scanned ?? 0),
+        sources_failed: Number(row.sources_failed ?? 0),
+        items_ingested: Number(row.items_ingested ?? 0),
+        items_skipped_old: Number(row.items_skipped_old ?? 0),
+        clusters_created: Number(row.clusters_created ?? 0),
+        published_count: Number(row.published_count ?? 0),
+        pending_count: Number(row.pending_count ?? 0),
+        hidden_count: Number(row.hidden_count ?? 0),
+        logs: parseSafeJsonArray<string>(row.logs_json).map(String),
+        notes: String(row.notes ?? ''),
+        started_at: String(row.started_at ?? ''),
+        finished_at: row.finished_at ? String(row.finished_at) : null,
+      }));
+      return c.json({ items });
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err), items: [] }, 500);
+    }
+  });
+
   router.post('/clusters/bulk-status', async (c) => {
     let payload: unknown;
     try {

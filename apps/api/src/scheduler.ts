@@ -68,11 +68,11 @@ export function isRepoSyncRunning(): boolean {
 
 export function recoverStaleSyncRuns(db: Database.Database): number {
   const now = new Date().toISOString();
+  let recovered = 0;
+
   const rows = db
     .prepare(`SELECT id, notes FROM sync_runs WHERE status = 'running'`)
     .all() as Array<{ id: string; notes: string }>;
-  if (rows.length === 0) return 0;
-
   const stmt = db.prepare(`
     UPDATE sync_runs
     SET status = 'failed', notes = ?, finished_at = ?
@@ -84,8 +84,31 @@ export function recoverStaleSyncRuns(db: Database.Database): number {
       ? `${prefix}; Gián đoạn do khởi động lại/redeploy`
       : 'Gián đoạn do khởi động lại/redeploy (tự động dọn dẹp)';
     stmt.run(msg.slice(0, 1000), now, row.id);
+    recovered += 1;
   }
-  return rows.length;
+
+  try {
+    const newsRows = db
+      .prepare(`SELECT id, notes FROM news_sync_runs WHERE status = 'running'`)
+      .all() as Array<{ id: string; notes: string }>;
+    const newsStmt = db.prepare(`
+      UPDATE news_sync_runs
+      SET status = 'failed', notes = ?, finished_at = ?
+      WHERE id = ? AND status = 'running'
+    `);
+    for (const row of newsRows) {
+      const prefix = (row.notes || '').trim();
+      const msg = prefix
+        ? `${prefix}; Gián đoạn do khởi động lại/redeploy`
+        : 'Gián đoạn do khởi động lại/redeploy (tự động dọn dẹp)';
+      newsStmt.run(msg.slice(0, 1000), now, row.id);
+      recovered += 1;
+    }
+  } catch {
+    // Ignore on legacy databases before migration v11
+  }
+
+  return recovered;
 }
 
 const INITIAL_NEWS_SYNC_STATUS: NewsSyncProgress = {
@@ -689,7 +712,7 @@ export function startSyncScheduler(
 export async function executeNewsSyncRun(
   db: Database.Database,
   baseConfig: AppConfig,
-  options: NewsSyncPipelineOptions = {},
+  options: NewsSyncPipelineOptions & { trigger?: 'cron' | 'manual' } = {},
 ): Promise<NewsSyncPipelineResult> {
   if (newsSyncInFlight) {
     throw new Error('News sync already in progress');
@@ -698,6 +721,44 @@ export async function executeNewsSyncRun(
   newsSyncAbortController = new AbortController();
   const runSignal = newsSyncAbortController.signal;
   const startedAt = new Date().toISOString();
+  const runId = `nsync-${crypto.randomUUID().slice(0, 8)}`;
+  const trigger = options.trigger ?? 'manual';
+  const persistedLogs: string[] = [];
+
+  const appendLog = (line: string) => {
+    const clean = String(line ?? '').trim();
+    if (!clean) return;
+    if (persistedLogs[persistedLogs.length - 1] === clean) return;
+    persistedLogs.push(clean);
+    if (persistedLogs.length > 60) persistedLogs.shift();
+  };
+
+  const insertRunSafe = () => {
+    try {
+      db.prepare(`
+        INSERT INTO news_sync_runs (
+          id, trigger, status, sources_scanned, sources_failed, items_ingested,
+          items_skipped_old, clusters_created, published_count, pending_count,
+          hidden_count, logs_json, notes, started_at, finished_at
+        ) VALUES (?, ?, 'running', 0, 0, 0, 0, 0, 0, 0, 0, '[]', '', ?, NULL)
+      `).run(runId, trigger, startedAt);
+    } catch {
+      // Ignore if table unavailable in minimal test fixtures
+    }
+  };
+
+  const flushRunLogsSafe = () => {
+    try {
+      db.prepare(`UPDATE news_sync_runs SET logs_json = ? WHERE id = ? AND status = 'running'`).run(
+        JSON.stringify(persistedLogs),
+        runId,
+      );
+    } catch {
+      // Ignore
+    }
+  };
+
+  insertRunSafe();
   newsSyncStatus = {
     ...INITIAL_NEWS_SYNC_STATUS,
     running: true,
@@ -725,6 +786,8 @@ export async function executeNewsSyncRun(
         ...(options.fetchOptions ?? {}),
       },
       onProgress: (progress) => {
+        for (const line of progress.recentLogs) appendLog(line);
+        flushRunLogsSafe();
         if (willAutoPublish && !runSignal.aborted && !progress.running && progress.phase === 'done') {
           newsSyncStatus = {
             ...progress,
@@ -831,20 +894,66 @@ export async function executeNewsSyncRun(
       }
     }
 
+    const finishedAt = new Date().toISOString();
+    for (const line of newsSyncStatus.recentLogs) appendLog(line);
+    const finalStatus = runSignal.aborted
+      ? 'partial'
+      : result.sourcesFailed > 0 && result.clustersCreated === 0
+        ? 'failed'
+        : result.sourcesFailed > 0
+          ? 'partial'
+          : 'ok';
+    try {
+      db.prepare(`
+        UPDATE news_sync_runs
+        SET status = ?, sources_scanned = ?, sources_failed = ?, items_ingested = ?,
+            items_skipped_old = ?, clusters_created = ?, published_count = ?,
+            pending_count = ?, hidden_count = ?, logs_json = ?, notes = ?, finished_at = ?
+        WHERE id = ?
+      `).run(
+        finalStatus,
+        result.sourcesScanned,
+        result.sourcesFailed,
+        result.itemsIngested,
+        result.itemsSkippedOld,
+        result.clustersCreated,
+        result.publishedCount,
+        result.pendingCount,
+        result.hiddenCount,
+        JSON.stringify(persistedLogs),
+        result.notes.join('; ').slice(0, 1500),
+        finishedAt,
+        runId,
+      );
+    } catch {
+      // Ignore
+    }
+
     newsSyncStatus = {
       ...newsSyncStatus,
       running: false,
       phase: 'done',
-      finishedAt: new Date().toISOString(),
+      finishedAt,
     };
     return result;
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
+    const finishedAt = new Date().toISOString();
+    appendLog(`Lỗi quét tin: ${errMsg.slice(0, 160)}`);
+    try {
+      db.prepare(`
+        UPDATE news_sync_runs
+        SET status = 'failed', logs_json = ?, notes = ?, finished_at = ?
+        WHERE id = ?
+      `).run(JSON.stringify(persistedLogs), errMsg.slice(0, 1500), finishedAt, runId);
+    } catch {
+      // Ignore
+    }
     newsSyncStatus = {
       ...newsSyncStatus,
       running: false,
       phase: 'error',
-      finishedAt: new Date().toISOString(),
+      finishedAt,
       lastError: errMsg,
       recentLogs: [...newsSyncStatus.recentLogs, `Lỗi quét tin: ${errMsg.slice(0, 120)}`].slice(-12),
     };
@@ -882,7 +991,7 @@ export function startNewsScheduler(
     const task = cron.schedule(
       expr,
       () => {
-        void executeNewsSyncRun(db, baseConfig).catch((err) => {
+        void executeNewsSyncRun(db, baseConfig, { trigger: 'cron' }).catch((err) => {
           console.error('Scheduled news sync failed:', err instanceof Error ? err.message : err);
         });
       },

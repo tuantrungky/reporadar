@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   fetchNewsBulkTaskStatus,
+  fetchNewsRuns,
   fetchNewsStatus,
   stopAllJobs,
   stopNewsBulkTask,
@@ -22,6 +23,7 @@ import type {
   ActiveQueueSnapshot,
   HealthResponse,
   NewsBulkTaskStatus,
+  NewsSyncRun,
   NewsSyncStatus,
   SyncRun,
 } from '../types';
@@ -174,6 +176,8 @@ export function SystemLogs({
   const [stoppingRepo, setStoppingRepo] = useState(false);
   const [stoppingBulk, setStoppingBulk] = useState(false);
   const [newsStatus, setNewsStatus] = useState<NewsSyncStatus | null>(null);
+  const [newsRuns, setNewsRuns] = useState<NewsSyncRun[]>([]);
+  const [expandedNewsRunId, setExpandedNewsRunId] = useState<string | null>(null);
   const [bulkStatus, setBulkStatus] = useState<NewsBulkTaskStatus | null>(null);
   const [logTab, setLogTab] = useState<LogTabKey>('news_sync');
   const [actionMsg, setActionMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -184,6 +188,11 @@ export function SystemLogs({
       fetchNewsStatus()
         .then((s) => {
           if (alive) setNewsStatus(s);
+        })
+        .catch(() => {});
+      fetchNewsRuns(20)
+        .then((r) => {
+          if (alive) setNewsRuns(r.items ?? []);
         })
         .catch(() => {});
       fetchNewsBulkTaskStatus()
@@ -840,6 +849,80 @@ export function SystemLogs({
         </div>
       </section>
 
+      {/* SECTION 4B: PERSISTENT NEWS SYNC RUN HISTORY */}
+      <section className="space-y-2.5">
+        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+          4b. Lịch sử quét tin tức (lưu bền SQLite)
+        </h3>
+        <div className="overflow-x-auto rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
+          {newsRuns.length === 0 ? (
+            <div className="p-4 text-[13px] text-[var(--text-muted)]">
+              Chưa có lượt quét tin nào được lưu trong SQLite (sẽ bắt đầu ghi từ lần quét tiếp theo sau khi cập nhật bản v11).
+            </div>
+          ) : (
+            <table className="w-full min-w-[820px] border-collapse text-left text-[12px]">
+              <thead>
+                <tr className="border-b border-[var(--border-hairline)] text-[var(--text-secondary)]">
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Thời gian</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Nguồn</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Trạng thái</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Nguồn (lỗi)</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Tin nạp (bỏ cũ)</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Đã đăng / Chờ / Ẩn</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody>
+                {newsRuns.map((run) => {
+                  const isOpen = expandedNewsRunId === run.id;
+                  return (
+                    <tr
+                      key={run.id}
+                      onClick={() => setExpandedNewsRunId(isOpen ? null : run.id)}
+                      className="cursor-pointer border-t border-[var(--border-hairline)] align-top text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                      title="Bấm để xem/ẩn chi tiết log từng lượt quét"
+                    >
+                      <td className="num-tabular whitespace-nowrap px-3 py-2.5 text-[var(--text-primary)]">
+                        {formatDateTime(run.started_at)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5">{run.trigger}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <span
+                          className={`inline-block rounded-[4px] border px-2 py-0.5 ${
+                            RUN_STATUS_META[run.status] ?? RUN_STATUS_META.partial
+                          }`}
+                        >
+                          {run.status}
+                        </span>
+                      </td>
+                      <td className="num-tabular whitespace-nowrap px-3 py-2.5 text-right">
+                        {run.sources_scanned} ({run.sources_failed})
+                      </td>
+                      <td className="num-tabular whitespace-nowrap px-3 py-2.5 text-right">
+                        {run.items_ingested} ({run.items_skipped_old})
+                      </td>
+                      <td className="num-tabular whitespace-nowrap px-3 py-2.5 text-right">
+                        {run.published_count} / {run.pending_count} / {run.hidden_count}
+                      </td>
+                      <td className="max-w-[300px] px-3 py-2.5 text-[var(--text-muted)]">
+                        <div className="truncate">{run.notes || `${run.logs.length} dòng log`}</div>
+                        {isOpen && run.logs.length > 0 && (
+                          <ul className="mt-2 space-y-1 border-t border-[var(--border-hairline)] pt-2 text-[11px] text-[var(--text-secondary)]">
+                            {run.logs.map((line, i) => (
+                              <li key={i} className="break-words">{line}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
       {/* SECTION 5: CATEGORIZED LOG VIEWER */}
       <section className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -862,7 +945,7 @@ export function SystemLogs({
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              Quét tin ({newsStatus?.recentLogs.length ?? 0})
+              Quét tin ({(newsStatus?.recentLogs.length || newsRuns[0]?.logs.length) ?? 0})
             </button>
             <button
               type="button"
@@ -894,19 +977,29 @@ export function SystemLogs({
         </div>
 
         <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3.5 text-[12px]">
-          {logTab === 'news_sync' && (
-            newsStatus && newsStatus.recentLogs.length > 0 ? (
-              <ul className="space-y-1.5 text-[var(--text-secondary)]">
-                {newsStatus.recentLogs.map((line, i) => (
-                  <li key={i} className="break-words border-b border-[var(--border-hairline)] pb-1.5 last:border-b-0 last:pb-0">
-                    {line}
-                  </li>
-                ))}
-              </ul>
+          {logTab === 'news_sync' && (() => {
+            const liveLines = newsStatus?.recentLogs ?? [];
+            const fallbackLines = liveLines.length === 0 ? (newsRuns[0]?.logs ?? []) : [];
+            const lines = liveLines.length > 0 ? liveLines : fallbackLines;
+            return lines.length > 0 ? (
+              <div className="space-y-2">
+                {liveLines.length === 0 && newsRuns[0] && (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Đang hiển thị log đã lưu từ lượt quét gần nhất ({formatDateTime(newsRuns[0].started_at)} · {newsRuns[0].trigger}).
+                  </p>
+                )}
+                <ul className="space-y-1.5 text-[var(--text-secondary)]">
+                  {lines.map((line, i) => (
+                    <li key={i} className="break-words border-b border-[var(--border-hairline)] pb-1.5 last:border-b-0 last:pb-0">
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ) : (
-              <p className="text-[var(--text-muted)]">Chưa có nhật ký quét tin trong phiên này.</p>
-            )
-          )}
+              <p className="text-[var(--text-muted)]">Chưa có nhật ký quét tin nào được lưu.</p>
+            );
+          })()}
 
           {logTab === 'bulk_ai' && (
             bulkStatus && bulkStatus.recentLogs.length > 0 ? (

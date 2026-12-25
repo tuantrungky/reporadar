@@ -380,6 +380,30 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 11,
+    name: '011_news_sync_runs_history',
+    sql: `
+      CREATE TABLE IF NOT EXISTS news_sync_runs (
+        id TEXT PRIMARY KEY,
+        trigger TEXT NOT NULL DEFAULT 'manual',
+        status TEXT NOT NULL,
+        sources_scanned INTEGER NOT NULL DEFAULT 0,
+        sources_failed INTEGER NOT NULL DEFAULT 0,
+        items_ingested INTEGER NOT NULL DEFAULT 0,
+        items_skipped_old INTEGER NOT NULL DEFAULT 0,
+        clusters_created INTEGER NOT NULL DEFAULT 0,
+        published_count INTEGER NOT NULL DEFAULT 0,
+        pending_count INTEGER NOT NULL DEFAULT 0,
+        hidden_count INTEGER NOT NULL DEFAULT 0,
+        logs_json TEXT NOT NULL DEFAULT '[]',
+        notes TEXT NOT NULL DEFAULT '',
+        started_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_news_sync_runs_started ON news_sync_runs(started_at DESC);
+    `,
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

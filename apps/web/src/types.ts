@@ -555,6 +555,24 @@ export interface NewsSyncSummary {
   notes: string[];
 }
 
+export interface NewsSyncRun {
+  id: string;
+  trigger: string;
+  status: string;
+  sources_scanned: number;
+  sources_failed: number;
+  items_ingested: number;
+  items_skipped_old: number;
+  clusters_created: number;
+  published_count: number;
+  pending_count: number;
+  hidden_count: number;
+  logs: string[];
+  notes: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
 export interface NewsSyncStatus {
   running: boolean;
   phase: 'idle' | 'fetching' | 'clustering' | 'summarizing' | 'publishing' | 'done' | 'error';
