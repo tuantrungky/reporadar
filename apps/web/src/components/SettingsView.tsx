@@ -3,20 +3,29 @@ import {
   ArrowDown,
   ArrowUp,
   Bell,
+  BookOpen,
   Check,
   Cpu,
   Database,
   Globe,
   Loader2,
   PlugZap,
+  RefreshCw,
   Save,
+  Search,
   Send,
   Server,
   ShieldCheck,
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { fetchSettings, saveSettings, testSettingsConnection } from '../api';
+import {
+  discoverStrataModels,
+  fetchSettings,
+  saveSettings,
+  syncAllToObsidian,
+  testSettingsConnection,
+} from '../api';
 import type { PublicSettingsResponse, SecretStatus, TestConnectionResult } from '../types';
 import { NewsSourcesSettings } from './NewsSourcesSettings';
 
@@ -26,7 +35,15 @@ interface SettingsViewProps {
 
 const ALL_ENGINES = ['strata', 'opencode', 'agy', 'hermes'] as const;
 
-type TestTarget = 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram' | 'rsshub';
+type TestTarget =
+  | 'goodailist'
+  | 'github'
+  | 'strata'
+  | 'bridge'
+  | 'webhook'
+  | 'telegram'
+  | 'rsshub'
+  | 'obsidian';
 
 function TestButtonWithResult({
   target,
@@ -171,6 +188,14 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [strataReadMs, setStrataReadMs] = useState(240000);
   const [enableAiFactcheck, setEnableAiFactcheck] = useState(false);
 
+  const [discoveringModels, setDiscoveringModels] = useState(false);
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [modelsDiscoveryMeta, setModelsDiscoveryMeta] = useState<{
+    ok: boolean;
+    latencyMs: number;
+    error?: string;
+  } | null>(null);
+
   const [bridgeMode, setBridgeMode] = useState<'mock' | 'http'>('mock');
   const [bridgeUrl, setBridgeUrl] = useState('');
   const [enableNotify, setEnableNotify] = useState(false);
@@ -201,6 +226,24 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [clearVercelToken, setClearVercelToken] = useState(false);
   const [telegramTokenDraft, setTelegramTokenDraft] = useState('');
   const [clearTelegramToken, setClearTelegramToken] = useState(false);
+  const [youtubeApiKeyDraft, setYoutubeApiKeyDraft] = useState('');
+  const [clearYoutubeApiKey, setClearYoutubeApiKey] = useState(false);
+
+  // Obsidian Local REST API settings
+  const [obsidianEnabled, setObsidianEnabled] = useState(false);
+  const [obsidianApiUrl, setObsidianApiUrl] = useState('');
+  const [obsidianVaultFolder, setObsidianVaultFolder] = useState('RepoRadar');
+  const [obsidianAutoSync, setObsidianAutoSync] = useState(false);
+  const [obsidianApiKeyDraft, setObsidianApiKeyDraft] = useState('');
+  const [clearObsidianApiKey, setClearObsidianApiKey] = useState(false);
+  const [syncingObsidian, setSyncingObsidian] = useState(false);
+  const [obsidianSyncResult, setObsidianSyncResult] = useState<{
+    ok: boolean;
+    exportedNews: number;
+    exportedRepos: number;
+    failed: number;
+    error?: string;
+  } | null>(null);
 
   const hydrateFromResponse = useCallback((res: PublicSettingsResponse) => {
     setSettings(res);
@@ -229,6 +272,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setTelegramChannelId(res.values.TELEGRAM_CHANNEL_ID ?? '');
     setTelegramIngestEnabled(Boolean(res.values.TELEGRAM_INGEST_ENABLED));
     setTelegramAllowedUserId(res.values.TELEGRAM_ALLOWED_USER_ID ?? '');
+    setObsidianEnabled(Boolean(res.values.OBSIDIAN_ENABLED));
+    setObsidianApiUrl(res.values.OBSIDIAN_API_URL ?? '');
+    setObsidianVaultFolder(res.values.OBSIDIAN_VAULT_FOLDER || 'RepoRadar');
+    setObsidianAutoSync(Boolean(res.values.OBSIDIAN_AUTO_SYNC));
     setNewsEnabled(res.values.NEWS_ENABLED ?? true);
     setNewsCron(res.values.NEWS_CRON ?? '30 5 * * *; 1 15 * * *');
     setNewsMaxClusters(res.values.NEWS_MAX_CLUSTERS_PER_RUN ?? 8);
@@ -247,6 +294,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setClearVercelToken(false);
     setTelegramTokenDraft('');
     setClearTelegramToken(false);
+    setYoutubeApiKeyDraft('');
+    setClearYoutubeApiKey(false);
+    setObsidianApiKeyDraft('');
+    setClearObsidianApiKey(false);
     setDirty(false);
   }, []);
 
@@ -333,6 +384,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         TELEGRAM_CHANNEL_ID: telegramChannelId.trim(),
         TELEGRAM_INGEST_ENABLED: telegramIngestEnabled,
         TELEGRAM_ALLOWED_USER_ID: telegramAllowedUserId.trim(),
+        OBSIDIAN_ENABLED: obsidianEnabled,
+        OBSIDIAN_API_URL: obsidianApiUrl.trim(),
+        OBSIDIAN_VAULT_FOLDER: obsidianVaultFolder.trim() || 'RepoRadar',
+        OBSIDIAN_AUTO_SYNC: obsidianAutoSync,
         NEWS_ENABLED: newsEnabled,
         NEWS_CRON: newsCron.trim(),
         NEWS_MAX_CLUSTERS_PER_RUN: Number(newsMaxClusters),
@@ -358,6 +413,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
       if (clearTelegramToken) payload.TELEGRAM_BOT_TOKEN = { clear: true };
       else if (telegramTokenDraft.trim()) payload.TELEGRAM_BOT_TOKEN = { value: telegramTokenDraft.trim() };
+
+      if (clearYoutubeApiKey) payload.YOUTUBE_API_KEY = { clear: true };
+      else if (youtubeApiKeyDraft.trim()) payload.YOUTUBE_API_KEY = { value: youtubeApiKeyDraft.trim() };
+
+      if (clearObsidianApiKey) payload.OBSIDIAN_API_KEY = { clear: true };
+      else if (obsidianApiKeyDraft.trim()) payload.OBSIDIAN_API_KEY = { value: obsidianApiKeyDraft.trim() };
 
       const updated = await saveSettings(payload);
       hydrateFromResponse(updated);
@@ -391,6 +452,47 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       }));
     } finally {
       setTestingTarget(null);
+    }
+  };
+
+  const handleDiscoverStrataModels = async () => {
+    setDiscoveringModels(true);
+    setModelsDiscoveryMeta(null);
+    try {
+      const res = await discoverStrataModels(strataUrl.trim() || undefined);
+      setDiscoveredModels(res.models ?? []);
+      setModelsDiscoveryMeta({
+        ok: res.ok,
+        latencyMs: res.latencyMs,
+        error: res.error,
+      });
+    } catch (err) {
+      setModelsDiscoveryMeta({
+        ok: false,
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : 'Không quét được model từ Strata.',
+      });
+    } finally {
+      setDiscoveringModels(false);
+    }
+  };
+
+  const handleSyncAllToObsidian = async () => {
+    setSyncingObsidian(true);
+    setObsidianSyncResult(null);
+    try {
+      const res = await syncAllToObsidian(30);
+      setObsidianSyncResult(res);
+    } catch (err) {
+      setObsidianSyncResult({
+        ok: false,
+        exportedNews: 0,
+        exportedRepos: 0,
+        failed: 0,
+        error: err instanceof Error ? err.message : 'Đồng bộ Obsidian thất bại.',
+      });
+    } finally {
+      setSyncingObsidian(false);
     }
   };
 
@@ -710,20 +812,76 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             />
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <label htmlFor="strata-model" className="text-[12px] font-medium text-[var(--text-secondary)]">
               STRATA_MODEL
             </label>
-            <input
-              id="strata-model"
-              type="text"
-              value={strataModel}
-              onChange={(e) => {
-                setStrataModel(e.target.value);
-                markDirty();
-              }}
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                id="strata-model"
+                type="text"
+                value={strataModel}
+                onChange={(e) => {
+                  setStrataModel(e.target.value);
+                  markDirty();
+                }}
+                className="num-tabular h-10 sm:h-8 min-w-0 flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
+              />
+              <button
+                type="button"
+                onClick={handleDiscoverStrataModels}
+                disabled={discoveringModels}
+                className="radar-transition-surface inline-flex h-10 sm:h-8 shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+              >
+                {discoveringModels ? (
+                  <Loader2 size={13} strokeWidth={1.5} className="animate-spin" />
+                ) : (
+                  <Search size={13} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                )}
+                <span>{discoveringModels ? 'Đang quét…' : 'Quét model'}</span>
+              </button>
+            </div>
+
+            {discoveredModels.length > 0 && (
+              <select
+                aria-label="Chọn model Strata đã quét"
+                value={discoveredModels.includes(strataModel) ? strataModel : ''}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setStrataModel(e.target.value);
+                    markDirty();
+                  }
+                }}
+                className="num-tabular h-9 sm:h-8 w-full rounded-[8px] border border-[var(--accent-border)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)]"
+              >
+                <option value="">-- Chọn từ {discoveredModels.length} model đã quét --</option>
+                {discoveredModels.map((modelId) => (
+                  <option key={modelId} value={modelId}>
+                    {modelId}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {modelsDiscoveryMeta && (
+              <div
+                className={`inline-flex flex-wrap items-center gap-1.5 rounded-[4px] border px-2 py-0.5 text-[11px] ${
+                  modelsDiscoveryMeta.ok
+                    ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+                    : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+                }`}
+              >
+                {modelsDiscoveryMeta.ok ? (
+                  <span>
+                    Tìm thấy {discoveredModels.length} model ({modelsDiscoveryMeta.latencyMs} ms)
+                  </span>
+                ) : (
+                  <span>
+                    {modelsDiscoveryMeta.error || 'Quét model thất bại'} ({modelsDiscoveryMeta.latencyMs} ms)
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1192,7 +1350,159 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         testingRsshub={testingTarget === 'rsshub'}
         rsshubTestResult={testResults.rsshub}
         onTestRsshub={() => void handleTest('rsshub')}
+        youtubeApiKeySlot={
+          settings ? (
+            <SecretField
+              id="youtube-api-key"
+              label="YOUTUBE_API_KEY (YouTube Data API v3 — tùy chọn lấy comments/video)"
+              secret={settings.secrets.YOUTUBE_API_KEY}
+              draftValue={youtubeApiKeyDraft}
+              markedClear={clearYoutubeApiKey}
+              onChangeDraft={(v) => {
+                setYoutubeApiKeyDraft(v);
+                markDirty();
+              }}
+              onToggleClear={() => {
+                setClearYoutubeApiKey((c) => !c);
+                markDirty();
+              }}
+            />
+          ) : null
+        }
       />
+
+      {/* Group 6: Obsidian (AISSUbuntu · Local REST API) */}
+      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
+          <div className="flex items-center gap-2">
+            <BookOpen size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+              Obsidian (AISSUbuntu · Local REST API)
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSyncAllToObsidian}
+            disabled={syncingObsidian}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+          >
+            {syncingObsidian ? (
+              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+            ) : (
+              <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            )}
+            <span>{syncingObsidian ? 'Đang đồng bộ…' : 'Đồng bộ tất cả sang Obsidian'}</span>
+          </button>
+        </div>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={obsidianEnabled}
+            onChange={(e) => {
+              setObsidianEnabled(e.target.checked);
+              markDirty();
+            }}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+          <span>Bật xuất ghi chú sang Obsidian Vault (OBSIDIAN_ENABLED)</span>
+        </label>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="obsidian-api-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              OBSIDIAN_API_URL
+            </label>
+            <input
+              id="obsidian-api-url"
+              type="url"
+              value={obsidianApiUrl}
+              onChange={(e) => {
+                setObsidianApiUrl(e.target.value);
+                markDirty();
+              }}
+              placeholder="http://10.170.112.115:27123"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="obsidian-vault-folder" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              OBSIDIAN_VAULT_FOLDER
+            </label>
+            <input
+              id="obsidian-vault-folder"
+              type="text"
+              value={obsidianVaultFolder}
+              onChange={(e) => {
+                setObsidianVaultFolder(e.target.value);
+                markDirty();
+              }}
+              placeholder="RepoRadar"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
+          </div>
+        </div>
+
+        {settings && (
+          <SecretField
+            id="obsidian-api-key"
+            label="OBSIDIAN_API_KEY (Bearer token từ plugin Local REST API)"
+            secret={settings.secrets.OBSIDIAN_API_KEY}
+            draftValue={obsidianApiKeyDraft}
+            markedClear={clearObsidianApiKey}
+            onChangeDraft={(v) => {
+              setObsidianApiKeyDraft(v);
+              markDirty();
+            }}
+            onToggleClear={() => {
+              setClearObsidianApiKey((c) => !c);
+              markDirty();
+            }}
+          />
+        )}
+
+        <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={obsidianAutoSync}
+            onChange={(e) => {
+              setObsidianAutoSync(e.target.checked);
+              markDirty();
+            }}
+            className="h-4 w-4 accent-[var(--accent)]"
+          />
+          <span>Tự động đồng bộ tin &amp; repo mới sang Obsidian sau mỗi lượt quét (OBSIDIAN_AUTO_SYNC)</span>
+        </label>
+
+        <TestButtonWithResult
+          target="obsidian"
+          label="Test Obsidian"
+          busy={testingTarget === 'obsidian'}
+          result={testResults.obsidian}
+          onTest={handleTest}
+        />
+
+        {obsidianSyncResult && (
+          <div
+            role="status"
+            className={`rounded-[8px] border px-3 py-2 text-[12px] ${
+              obsidianSyncResult.ok && obsidianSyncResult.failed === 0
+                ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+                : obsidianSyncResult.ok
+                  ? 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
+                  : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+            }`}
+          >
+            {obsidianSyncResult.ok
+              ? `Đã xuất ${obsidianSyncResult.exportedNews} tin và ${obsidianSyncResult.exportedRepos} repo sang Obsidian${
+                  obsidianSyncResult.failed > 0 ? ` (${obsidianSyncResult.failed} lỗi${obsidianSyncResult.error ? `: ${obsidianSyncResult.error}` : ''})` : '.'
+                }`
+              : obsidianSyncResult.error || 'Đồng bộ Obsidian thất bại.'}
+          </div>
+        )}
+      </section>
 
       {/* Sticky Bottom Save / Cancel Bar */}
       <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border-t border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-3 shadow-lg">

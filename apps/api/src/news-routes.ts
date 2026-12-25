@@ -14,6 +14,22 @@ import {
   type NewsDeepAnalysis,
 } from '../../../worker/news/deep-dive.js';
 import {
+  buildNewsChatDocument,
+  DeepChatRequestSchema,
+  runDeepChatWithStrata,
+} from '../../../worker/news/chat.js';
+import {
+  discussCommentsWithStrata,
+  fetchTopCommentsForUrl,
+  NewsCommentSchema,
+  NewsCommentsDiscussionSchema,
+} from '../../../worker/news/comments.js';
+import {
+  buildNewsObsidianNote,
+  putObsidianVaultNote,
+} from '../../../worker/obsidian/export.js';
+import { buildCineticNewsBrief } from '../../../worker/video/cinetic-brief.js';
+import {
   enrichClusterDraftFromWeb,
   type NewsSyncPipelineOptions,
   type NewsSyncPipelineResult,
@@ -207,16 +223,46 @@ function parseDeepAnalysis(raw: unknown): NewsDeepAnalysis | null {
   }
 }
 
+function parseSafeJsonArray<T = string>(raw: unknown): T[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseCommentsDiscussion(raw: unknown) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const checked = NewsCommentsDiscussionSchema.safeParse(parsed);
+    return checked.success ? checked.data : null;
+  } catch {
+    return null;
+  }
+}
+
 function mapClusterRow(row: Row | undefined) {
   if (!row) return null;
   const deepEngine =
     row.deep_engine === 'strata' || row.deep_engine === 'fallback' ? row.deep_engine : null;
+  const rawComments = parseSafeJsonArray<unknown>(row.comments_json);
+  const comments = rawComments
+    .map((c) => NewsCommentSchema.safeParse(c))
+    .filter((r): r is { success: true; data: z.infer<typeof NewsCommentSchema> } => r.success)
+    .map((r) => r.data);
   return {
     id: String(row.id),
     region: (row.region === 'vn' ? 'vn' : 'intl') as NewsRegion,
+    is_interest: toBoolean(row.is_interest),
+    submitted_via: row.submitted_via ? String(row.submitted_via) : null,
     headline_vi: decodeXmlEntities(String(row.headline_vi ?? '')),
     summary_vi: decodeXmlEntities(String(row.summary_vi ?? '')),
     detail_vi: decodeXmlEntities(String(row.detail_vi ?? '')),
+    key_points: parseSafeJsonArray<string>(row.key_points_json).map((s) => String(s)),
+    opportunities: parseSafeJsonArray<string>(row.opportunities_json).map((s) => String(s)),
     takeaway_vi: decodeXmlEntities(String(row.takeaway_vi ?? '')),
     category: String(row.category ?? 'AI'),
     trust_level: (row.trust_level ?? 'multi_source') as NewsTrustLevel,
@@ -231,6 +277,9 @@ function mapClusterRow(row: Row | undefined) {
     deep_analysis: parseDeepAnalysis(row.deep_analysis_json),
     deep_analyzed_at: row.deep_analyzed_at ? String(row.deep_analyzed_at) : null,
     deep_engine: deepEngine,
+    comments,
+    comments_discussion: parseCommentsDiscussion(row.comments_discussion_json),
+    comments_fetched_at: row.comments_fetched_at ? String(row.comments_fetched_at) : null,
     status: (row.status ?? 'pending') as NewsClusterStatus,
     expires_at: String(row.expires_at ?? ''),
     created_at: String(row.created_at ?? ''),
@@ -328,6 +377,7 @@ export function createNewsRouter(
       const mediaParam = c.req.query('media') ?? 'all';
       const trustParam = c.req.query('trust') ?? 'all';
       const regionParam = c.req.query('region') ?? 'all';
+      const interestOnly = c.req.query('interest') === 'true';
       const sourceIdParam = (c.req.query('source_id') ?? '').trim();
       const sourceKindParam = (c.req.query('kind') ?? '').trim();
       const q = (c.req.query('q') ?? '').trim();
@@ -380,6 +430,9 @@ export function createNewsRouter(
       if (region) {
         where.push('COALESCE(region, \'intl\') = ?');
         params.push(region);
+      }
+      if (interestOnly) {
+        where.push('COALESCE(is_interest, 0) = 1');
       }
       if (status) {
         where.push('status = ?');
@@ -1847,6 +1900,260 @@ export function createNewsRouter(
         error: errorMessage(err),
       });
     }
+  });
+
+  router.patch('/clusters/:id/interest', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => null);
+    const parsed = z.object({ is_interest: z.boolean() }).safeParse(body);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'is_interest boolean is required' }, 400);
+    }
+    const now = new Date().toISOString();
+    const res = db
+      .prepare(
+        `UPDATE news_clusters
+         SET is_interest = ?,
+             submitted_via = CASE WHEN ? = 1 THEN COALESCE(submitted_via, 'user_bookmark') ELSE submitted_via END,
+             updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(parsed.data.is_interest ? 1 : 0, parsed.data.is_interest ? 1 : 0, now, id);
+    if (res.changes === 0) {
+      return c.json({ ok: false, error: 'Cluster not found' }, 404);
+    }
+    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    return c.json({ ok: true, id, is_interest: parsed.data.is_interest, item: mapClusterRow(row) });
+  });
+
+  router.post('/interest/backfill', (c) => {
+    const info = db
+      .prepare(
+        `UPDATE news_clusters
+         SET is_interest = 1,
+             submitted_via = COALESCE(submitted_via, 'telegram')
+         WHERE COALESCE(is_interest, 0) = 0
+           AND (
+             id IN (
+               SELECT DISTINCT cluster_id FROM news_items
+               WHERE is_manual = 1 AND cluster_id IS NOT NULL
+             )
+             OR source_links_json LIKE '%"src-manual-ingest"%'
+             OR source_links_json LIKE '%"kind":"manual"%'
+           )`,
+      )
+      .run();
+    return c.json({ ok: true, updated: info.changes });
+  });
+
+  router.post('/clusters/:id/comments/fetch', async (c) => {
+    const id = c.req.param('id');
+    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    if (!row) return c.json({ ok: false, error: 'Cluster not found' }, 404);
+
+    const links = parseSourceLinks(row.source_links_json) as Array<{ url?: string; kind?: string }>;
+    const candidateUrls = links
+      .filter((l) => l.kind === 'reddit' || l.kind === 'youtube' || /reddit\.com|redd\.it|youtube\.com|youtu\.be/i.test(String(l.url ?? '')))
+      .map((l) => String(l.url ?? ''))
+      .filter(Boolean);
+
+    if (candidateUrls.length === 0) {
+      return c.json({
+        ok: true,
+        platform: null,
+        comments: [],
+        comments_discussion: null,
+        note: 'Bài viết này không có liên kết Reddit hoặc YouTube.',
+      });
+    }
+
+    const effective = getEffectiveConfig(db, config);
+    let fetched = { platform: null as 'reddit' | 'youtube' | null, comments: [] as Array<z.infer<typeof NewsCommentSchema>>, note: undefined as string | undefined };
+    for (const targetUrl of candidateUrls) {
+      const res = await fetchTopCommentsForUrl(targetUrl, {
+        fetchImpl: deps.fetchImpl,
+        youtubeApiKey: effective.youtubeApiKey || undefined,
+        limit: 5,
+      });
+      if (res.platform) {
+        fetched = { platform: res.platform, comments: res.comments, note: res.note };
+        if (res.comments.length > 0) break;
+      }
+    }
+
+    let discussion = null;
+    if (fetched.comments.length > 0) {
+      discussion = await discussCommentsWithStrata(
+        {
+          headline: String(row.headline_vi ?? ''),
+          summary: String(row.summary_vi ?? ''),
+          comments: fetched.comments,
+        },
+        {
+          baseUrl: effective.strataBaseUrl,
+          model: effective.strataModel,
+          maxTokens: Math.min(effective.strataMaxTokens, 6144),
+          readTimeoutMs: effective.strataReadTimeoutMs,
+          fetchImpl: deps.fetchImpl,
+        },
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `UPDATE news_clusters
+       SET comments_json = ?,
+           comments_discussion_json = ?,
+           comments_fetched_at = ?,
+           updated_at = updated_at
+       WHERE id = ?`,
+    ).run(
+      JSON.stringify(fetched.comments),
+      discussion ? JSON.stringify(discussion) : null,
+      nowIso,
+      id,
+    );
+
+    return c.json({
+      ok: true,
+      platform: fetched.platform,
+      comments: fetched.comments,
+      comments_discussion: discussion,
+      comments_fetched_at: nowIso,
+      ...(fetched.note ? { note: fetched.note } : {}),
+    });
+  });
+
+  router.post('/clusters/:id/chat', async (c) => {
+    const id = c.req.param('id');
+    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    if (!row) return c.json({ ok: false, error: 'Cluster not found' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = DeepChatRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Invalid chat payload' }, 400);
+    }
+
+    const messages = [...parsed.data.messages];
+    if (parsed.data.question) {
+      messages.push({ role: 'user', content: parsed.data.question });
+    }
+    if (messages.length === 0) {
+      return c.json({ ok: false, error: 'Cần nhập câu hỏi để bắt đầu thảo luận.' }, 400);
+    }
+
+    const rawItems = db
+      .prepare('SELECT title, url, summary_raw, author FROM news_items WHERE cluster_id = ? LIMIT 5')
+      .all(id) as Array<{ title: string; url: string; summary_raw: string; author?: string | null }>;
+
+    const sourceLinks = parseSourceLinks(row.source_links_json) as Array<{
+      title: string;
+      url: string;
+      source_name?: string;
+    }>;
+    const rawComments = parseSafeJsonArray<unknown>(row.comments_json)
+      .map((item) => NewsCommentSchema.safeParse(item))
+      .filter((r): r is { success: true; data: z.infer<typeof NewsCommentSchema> } => r.success)
+      .map((r) => r.data);
+
+    const doc = buildNewsChatDocument({
+      id,
+      title: String(row.headline_vi ?? ''),
+      summary: String(row.summary_vi ?? ''),
+      detail: String(row.detail_vi ?? ''),
+      takeaway: String(row.takeaway_vi ?? ''),
+      sourceLinks,
+      rawItems,
+      deepAnalysis: parseDeepAnalysis(row.deep_analysis_json),
+      comments: rawComments,
+      commentsDiscussion: parseCommentsDiscussion(row.comments_discussion_json),
+    });
+
+    const effective = getEffectiveConfig(db, config);
+    const chatRes = await runDeepChatWithStrata(
+      {
+        document: doc,
+        documentLabel: String(row.headline_vi ?? id),
+        messages,
+      },
+      {
+        baseUrl: effective.strataBaseUrl,
+        model: effective.strataModel,
+        maxTokens: Math.min(effective.strataMaxTokens, 6144),
+        readTimeoutMs: effective.strataReadTimeoutMs,
+        fetchImpl: deps.fetchImpl,
+      },
+    );
+
+    return c.json(chatRes, chatRes.ok ? 200 : 502);
+  });
+
+  router.post('/clusters/:id/video-brief', (c) => {
+    const id = c.req.param('id');
+    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    if (!row) return c.json({ ok: false, error: 'Cluster not found' }, 404);
+    const brief = buildCineticNewsBrief({
+      id,
+      headline_vi: decodeXmlEntities(String(row.headline_vi ?? '')),
+      summary_vi: decodeXmlEntities(String(row.summary_vi ?? '')),
+      key_points: parseSafeJsonArray<string>(row.key_points_json).map((s) => String(s)),
+      opportunities: parseSafeJsonArray<string>(row.opportunities_json).map((s) => String(s)),
+      takeaway_vi: decodeXmlEntities(String(row.takeaway_vi ?? '')),
+      hero_image_url: row.hero_image_url ? String(row.hero_image_url) : null,
+      source_links: parseSourceLinks(row.source_links_json) as Array<{
+        title: string;
+        url: string;
+        source_name?: string;
+      }>,
+      comments_discussion: parseCommentsDiscussion(row.comments_discussion_json),
+    });
+    return c.json({ ok: true, brief });
+  });
+
+  router.post('/clusters/:id/obsidian', async (c) => {
+    const id = c.req.param('id');
+    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    if (!row) return c.json({ ok: false, error: 'Cluster not found' }, 404);
+    const effective = getEffectiveConfig(db, config);
+    const note = buildNewsObsidianNote(
+      {
+        id,
+        region: row.region === 'vn' ? 'vn' : 'intl',
+        is_interest: toBoolean(row.is_interest),
+        submitted_via: row.submitted_via ? String(row.submitted_via) : null,
+        headline_vi: decodeXmlEntities(String(row.headline_vi ?? '')),
+        summary_vi: decodeXmlEntities(String(row.summary_vi ?? '')),
+        detail_vi: decodeXmlEntities(String(row.detail_vi ?? '')),
+        key_points: parseSafeJsonArray<string>(row.key_points_json).map((s) => String(s)),
+        opportunities: parseSafeJsonArray<string>(row.opportunities_json).map((s) => String(s)),
+        takeaway_vi: decodeXmlEntities(String(row.takeaway_vi ?? '')),
+        category: String(row.category ?? 'AI'),
+        trust_level: String(row.trust_level ?? 'multi_source'),
+        importance_score: Number(row.importance_score ?? 0),
+        source_links: parseSourceLinks(row.source_links_json) as Array<{
+          title: string;
+          url: string;
+          source_name?: string;
+          kind?: string;
+        }>,
+        comments_discussion: parseCommentsDiscussion(row.comments_discussion_json),
+        created_at: row.created_at ? String(row.created_at) : undefined,
+        updated_at: row.updated_at ? String(row.updated_at) : undefined,
+      },
+      effective.obsidianVaultFolder ?? 'RepoRadar',
+    );
+    const res = await putObsidianVaultNote(
+      {
+        apiUrl: effective.obsidianApiUrl ?? '',
+        apiKey: effective.obsidianApiKey ?? '',
+        vaultFolder: effective.obsidianVaultFolder ?? 'RepoRadar',
+        fetchImpl: deps.fetchImpl,
+      },
+      note.path,
+      note.markdown,
+    );
+    return c.json({ ...res, entities: note.entities }, res.ok ? 200 : 502);
   });
 
   return router;

@@ -1,6 +1,9 @@
 import type {
   ActiveQueueSnapshot,
   AnalysisJob,
+  CineticVideoBrief,
+  DeepChatMessage,
+  DeepChatResponse,
   DigestResponse,
   DirectoryResponse,
   HealthResponse,
@@ -9,6 +12,8 @@ import type {
   NewsClusterStatus,
   NewsClustersResponse,
   NewsBulkTaskStatus,
+  NewsComment,
+  NewsCommentsDiscussion,
   NewsDeepAnalysis,
   NewsRegion,
   NewsSourceItem,
@@ -212,11 +217,102 @@ export function saveSettings(
 }
 
 export function testSettingsConnection(
-  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram' | 'rsshub',
+  target:
+    | 'goodailist'
+    | 'github'
+    | 'strata'
+    | 'bridge'
+    | 'webhook'
+    | 'telegram'
+    | 'rsshub'
+    | 'obsidian',
 ): Promise<TestConnectionResult> {
   return requestJson<TestConnectionResult>('/api/settings/test', {
     method: 'POST',
     body: JSON.stringify({ target }),
+  });
+}
+
+async function postJsonAllowingErrorPayload<T extends { ok: boolean }>(
+  url: string,
+  body: unknown,
+): Promise<T> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text().catch(() => '');
+  if (text) {
+    try {
+      const parsed = JSON.parse(text) as Partial<T>;
+      if (typeof parsed.ok === 'boolean') {
+        return parsed as T;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  }
+  throw new Error('Phản hồi máy chủ không hợp lệ.');
+}
+
+export function discoverStrataModels(baseUrl?: string): Promise<{
+  ok: boolean;
+  baseUrl: string;
+  models: string[];
+  latencyMs: number;
+  error?: string;
+}> {
+  return postJsonAllowingErrorPayload('/api/settings/strata-models', {
+    ...(baseUrl?.trim() ? { baseUrl: baseUrl.trim() } : {}),
+  });
+}
+
+export function syncAllToObsidian(limit = 30): Promise<{
+  ok: boolean;
+  exportedNews: number;
+  exportedRepos: number;
+  failed: number;
+  error?: string;
+}> {
+  return postJsonAllowingErrorPayload('/api/obsidian/sync', { limit });
+}
+
+export function exportNewsToObsidian(id: string): Promise<{
+  ok: boolean;
+  path: string;
+  entities?: string[];
+  error?: string;
+}> {
+  return postJsonAllowingErrorPayload(
+    `/api/news/clusters/${encodeURIComponent(id)}/obsidian`,
+    {},
+  );
+}
+
+export function exportRepoToObsidian(id: string): Promise<{
+  ok: boolean;
+  path: string;
+  entities?: string[];
+  error?: string;
+}> {
+  return postJsonAllowingErrorPayload(
+    `/api/repos/${encodeURIComponent(id)}/obsidian`,
+    {},
+  );
+}
+
+export function fetchNewsVideoBrief(id: string): Promise<{
+  ok: boolean;
+  brief: CineticVideoBrief;
+  error?: string;
+}> {
+  return requestJson(`/api/news/clusters/${encodeURIComponent(id)}/video-brief`, {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
 }
 
@@ -377,6 +473,7 @@ export function bulkUpdateNewsClusterStatus(
 export function fetchNewsClusters(params: {
   status?: NewsClusterStatus | 'all';
   region?: 'all' | NewsRegion;
+  interest?: boolean;
   media?: 'all' | 'article' | 'video';
   trust?: 'all' | 'official' | 'multi_source' | 'rumor';
   source_id?: string;
@@ -387,6 +484,7 @@ export function fetchNewsClusters(params: {
   const qs = new URLSearchParams();
   if (params.status) qs.set('status', params.status);
   if (params.region) qs.set('region', params.region);
+  if (params.interest) qs.set('interest', 'true');
   if (params.media) qs.set('media', params.media);
   if (params.trust) qs.set('trust', params.trust);
   if (params.source_id && params.source_id !== 'all') qs.set('source_id', params.source_id);
@@ -509,4 +607,86 @@ export function stopNewsBulkTask(): Promise<{ ok: boolean; wasRunning: boolean }
     method: 'POST',
     body: JSON.stringify({}),
   });
+}
+
+export function toggleNewsInterest(
+  id: string,
+  isInterest: boolean,
+): Promise<{ ok: boolean; id: string; is_interest: boolean; item: NewsClusterItem }> {
+  return requestJson(`/api/news/clusters/${encodeURIComponent(id)}/interest`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_interest: isInterest }),
+  });
+}
+
+export function backfillNewsInterests(): Promise<{ ok: boolean; updated: number }> {
+  return requestJson<{ ok: boolean; updated: number }>('/api/news/interest/backfill', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function fetchNewsComments(id: string): Promise<{
+  ok: boolean;
+  platform: 'reddit' | 'youtube' | null;
+  comments: NewsComment[];
+  comments_discussion: NewsCommentsDiscussion | null;
+  comments_fetched_at?: string | null;
+  note?: string;
+}> {
+  return requestJson(`/api/news/clusters/${encodeURIComponent(id)}/comments/fetch`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+async function postDeepChat(
+  url: string,
+  messages: DeepChatMessage[],
+  question?: string,
+): Promise<DeepChatResponse> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, ...(question ? { question } : {}) }),
+  });
+  const text = await res.text().catch(() => '');
+  let parsed: DeepChatResponse | null = null;
+  if (text) {
+    try {
+      const json = JSON.parse(text) as Partial<DeepChatResponse>;
+      if (typeof json.ok === 'boolean') {
+        parsed = {
+          ok: json.ok,
+          reply: typeof json.reply === 'string' ? json.reply : '',
+          model: typeof json.model === 'string' ? json.model : '',
+          error: typeof json.error === 'string' ? json.error : undefined,
+          latencyMs: typeof json.latencyMs === 'number' ? json.latencyMs : 0,
+        };
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+  if (parsed) return parsed;
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${text || res.statusText}`);
+  }
+  throw new Error('Phản hồi chat AI không hợp lệ.');
+}
+
+export function chatWithNewsCluster(
+  id: string,
+  messages: DeepChatMessage[],
+  question?: string,
+): Promise<DeepChatResponse> {
+  return postDeepChat(`/api/news/clusters/${encodeURIComponent(id)}/chat`, messages, question);
+}
+
+export function chatWithRepo(
+  id: string,
+  messages: DeepChatMessage[],
+  question?: string,
+): Promise<DeepChatResponse> {
+  return postDeepChat(`/api/repos/${encodeURIComponent(id)}/chat`, messages, question);
 }

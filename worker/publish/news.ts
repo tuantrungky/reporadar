@@ -21,9 +21,13 @@ export type PublicNewsDeepAnalysis = NewsDeepAnalysis;
 export const PublicNewsClusterSchema = z.object({
   id: z.string().min(1),
   region: z.enum(['intl', 'vn']).optional().default('intl'),
+  is_interest: z.boolean().optional(),
+  submitted_via: z.string().nullable().optional(),
   headline_vi: z.string().min(1),
   summary_vi: z.string().min(1),
   detail_vi: z.string().optional().default(''),
+  key_points: z.array(z.string()).optional(),
+  opportunities: z.array(z.string()).optional(),
   takeaway_vi: z.string(),
   category: z.string(),
   trust_level: z.enum(['official', 'multi_source', 'rumor']),
@@ -164,9 +168,13 @@ function formatEditionDate(now: Date, tz: string): string {
 interface NewsClusterRow {
   id: string;
   region?: string | null;
+  is_interest?: number | null;
+  submitted_via?: string | null;
   headline_vi: string | null;
   summary_vi: string | null;
   detail_vi: string | null;
+  key_points_json?: string | null;
+  opportunities_json?: string | null;
   takeaway_vi: string | null;
   category: string | null;
   trust_level: string | null;
@@ -313,7 +321,8 @@ export function buildPublicNewsSnapshot(
 
   const rows = db
     .prepare(
-      `SELECT id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
+      `SELECT id, region, is_interest, submitted_via, headline_vi, summary_vi, detail_vi,
+              key_points_json, opportunities_json, takeaway_vi, category, trust_level,
               importance_score, vn_gap_estimate, primary_media_type,
               hero_image_url, video_embed_url, source_links_json, deep_analysis_json,
               updated_at, expires_at
@@ -350,12 +359,30 @@ export function buildPublicNewsSnapshot(
     else articles += 1;
     if (trustLevel === 'official') officialCount += 1;
 
+    const parseStringList = (raw: string | null | undefined): string[] => {
+      if (!raw || !raw.trim()) return [];
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+          .map((item) => scrubPublicText(stripXmlIllegalChars(String(item ?? '')), extraSecrets).trim())
+          .filter(Boolean)
+          .slice(0, 8);
+      } catch {
+        return [];
+      }
+    };
+
     clusters.push({
       id,
       region: row.region === 'vn' ? 'vn' : 'intl',
+      is_interest: Boolean(row.is_interest),
+      submitted_via: row.submitted_via ? String(row.submitted_via) : null,
       headline_vi: headline.slice(0, 300),
       summary_vi: summary.slice(0, 1200),
       detail_vi: detail.slice(0, 12000),
+      key_points: parseStringList(row.key_points_json),
+      opportunities: parseStringList(row.opportunities_json),
       takeaway_vi: takeaway.slice(0, 600),
       category: category.slice(0, 80),
       trust_level: trustLevel,

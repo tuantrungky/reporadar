@@ -193,10 +193,14 @@ export interface NewsDeepAnalysis {
 export interface PublicNewsCluster {
   id: string;
   region?: 'intl' | 'vn';
+  is_interest?: boolean;
+  submitted_via?: string | null;
   headline_vi: string;
   summary_vi: string;
   detail_vi?: string;
   takeaway_vi: string;
+  key_points?: string[];
+  opportunities?: string[];
   category: string;
   trust_level: 'official' | 'multi_source' | 'rumor';
   importance_score: number;

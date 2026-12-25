@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import type { NewsClusterDraft } from './clustering.js';
 import { decodeXmlEntities } from './fetchers/rss.js';
+import {
+  extractBulletArray,
+  hasCjkChars,
+  isUnreadablePlaceholderContent,
+  stripCjkChars,
+  truncateAtSentenceBoundary,
+} from './text-utils.js';
 import type { NewsTrustLevel } from './types.js';
 
 /**
@@ -19,9 +26,13 @@ OUTPUT FORMAT (STRICT)
 
 JSON SCHEMA
 {
+  "dang": true,
+  "ly_do": "",
   "headline_vi": string,
   "summary_vi": string,
   "detail_vi": string,
+  "diem_chinh": string[],
+  "co_hoi_vi": string[],
   "takeaway_vi": string,
   "category": string,
   "trust_level": "official" | "multi_source" | "rumor",
@@ -30,15 +41,21 @@ JSON SCHEMA
 }
 
 FIELD RULES
-- headline_vi: natural, engaging Vietnamese headline, at most 120 characters. ALWAYS write in Vietnamese even when the source title is in English (keep product/model/library proper nouns intact). No clickbait, no emoji, no trailing ellipsis.
-- summary_vi: crisp Vietnamese lead (1-2 short sentences), at most 260 characters. Say straight away what happened and why readers should care.
+- Chỉ viết tiếng Việt, được giữ tên riêng và lệnh bằng chữ Latin. TUYỆT ĐỐI không chèn chữ Trung, Nhật, Hàn.
+- Nguồn không đọc được hoặc quá ít thông tin (ví dụ link Facebook/X trống, tiêu đề lỗi): trả {"dang": false, "ly_do": "lý do ngắn"}.
+- Mọi trường phải là câu trọn vẹn, nằm trong giới hạn độ dài.
+- Danh sách trả về dạng mảng (diem_chinh, co_hoi_vi), KHÔNG dùng ký tự "•" trong chuỗi.
+- headline_vi: natural, engaging Vietnamese headline, at most 120 characters (prefer <= 75 chars). ALWAYS write in Vietnamese even when the source title is in English (keep product/model/library proper nouns intact). No clickbait, no emoji, no trailing ellipsis.
+- summary_vi: crisp Vietnamese lead (1-2 short complete sentences), at most 260 characters. Say straight away what happened and why readers should care.
 - detail_vi: well-paced, easy-to-read Vietnamese article (target 300-850 words, max 1000 words), separated by blank lines (\\n\\n):
   - Open with a clear 2-3 sentence hook answering what happened, who announced it, and whether people can use it right now.
-  - Keep every paragraph short (2-4 sentences). Use concise bullet lines starting with "• " when listing key features, numbers, benchmarks, or pros/cons.
+  - Keep every paragraph short (2-4 sentences). Put bullet lists inside "diem_chinh" as clean array strings (do NOT paste "• " inline into a single paragraph).
   - ALWAYS cite sources naturally inside the text using the provided source_name (and author if given), e.g., "Theo OpenAI Blog...", "Simon Willison nhận xét...", "Trên Hacker News...". Attribute direct quotes or specific figures to the exact source that reported them.
   - Cover the concrete facts, examples, prices, dates, limitations, and caveats found in the provided article text — do NOT drop rich details into vague abstractions.
   - Explain unfamiliar jargon in plain words on first mention. No stiff academic tone, no empty filler ("Trong bối cảnh hiện nay...", "đột phá", "mạnh mẽ", "toàn diện", "cách mạng hóa").
-- takeaway_vi: one plain, practical Vietnamese sentence, at most 180 characters.
+- diem_chinh: 2-5 short, concrete bullet facts as an array of complete Vietnamese sentences (no leading "• ").
+- co_hoi_vi: 1-3 practical opportunities in Vietnamese as an array (e.g., automation ideas, tool/product opportunities, content/short-video angles, or early-mover advantages in Vietnam grounded in the article).
+- takeaway_vi: one plain, practical, COMPLETE Vietnamese sentence, at most 160 characters (never cut mid-sentence).
 - category: one of "Model", "Agent", "MCP", "Tooling", "Research", "Video", "AI".
 - trust_level: "official" when the claim comes from a first-party announcement; "multi_source" when at least two independent sources corroborate it; "rumor" when unconfirmed or single-source speculation.
 - importance_score: integer from 0 to 100 (NOT 0-10) reflecting practical impact:
@@ -59,7 +76,7 @@ const MAX_VN_HEADLINE_LEN = 160;
 const MAX_SUMMARY_LEN = 260;
 const MAX_VN_SUMMARY_WORDS = 100;
 const MAX_VN_SUMMARY_CHARS = 750;
-const MAX_TAKEAWAY_LEN = 180;
+const MAX_TAKEAWAY_LEN = 240;
 const MAX_DETAIL_WORDS = 1000;
 const MAX_SNIPPET_LEN = 3500;
 const MAX_TOTAL_SNIPPET_CHARS = 9000;
@@ -209,20 +226,28 @@ function normalizeBoolean(value: unknown): boolean {
 }
 
 const LenientNewsClusterSummarySchema = z.object({
-  headline_vi: z.string().min(1),
-  summary_vi: z.string().min(1),
+  dang: z.boolean().optional(),
+  ly_do: z.string().optional(),
+  headline_vi: z.string().optional().default(''),
+  summary_vi: z.string().optional().default(''),
   detail_vi: z.string().optional().default(''),
+  diem_chinh: z.array(z.string()).optional(),
+  co_hoi_vi: z.array(z.string()).optional(),
   takeaway_vi: z.string().optional().default(''),
-  category: z.string().min(1),
-  trust_level: z.string().min(1),
-  importance_score: z.union([z.number(), z.string()]),
-  safety_ok: z.unknown(),
+  category: z.string().optional().default('AI'),
+  trust_level: z.string().optional().default('multi_source'),
+  importance_score: z.union([z.number(), z.string()]).optional().default(50),
+  safety_ok: z.unknown().optional().default(true),
 });
 
 export const NewsClusterSummarySchema = z.object({
+  dang: z.boolean().optional(),
+  ly_do: z.string().optional(),
   headline_vi: z.string().min(1).max(MAX_VN_HEADLINE_LEN),
   summary_vi: z.string().min(1).max(MAX_VN_SUMMARY_CHARS),
   detail_vi: z.string().default(''),
+  diem_chinh: z.array(z.string()).optional(),
+  co_hoi_vi: z.array(z.string()).optional(),
   takeaway_vi: z.string().max(MAX_TAKEAWAY_LEN).default(''),
   category: z.enum(CATEGORIES),
   trust_level: z.enum(TRUST_LEVELS),
@@ -232,6 +257,21 @@ export const NewsClusterSummarySchema = z.object({
 
 export type NewsClusterSummary = z.infer<typeof NewsClusterSummarySchema>;
 
+function cleanCjkArray(items: string[] | undefined, max: number): string[] {
+  if (!Array.isArray(items)) return [];
+  const out: string[] = [];
+  for (const raw of items) {
+    const cleaned = stripCjkChars(String(raw ?? '').replace(/^[•\-*]\s+/, '').trim());
+    if (!cleaned) continue;
+    const parts = cleaned.includes(' • ') ? extractBulletArray(cleaned) : [cleaned];
+    for (const part of parts) {
+      if (part && !out.includes(part)) out.push(part);
+      if (out.length >= max) return out;
+    }
+  }
+  return out;
+}
+
 export function normalizeNewsClusterSummary(input: unknown): NewsClusterSummary {
   const lenient = LenientNewsClusterSummarySchema.parse(input);
   const rawScore =
@@ -239,17 +279,46 @@ export function normalizeNewsClusterSummary(input: unknown): NewsClusterSummary 
       ? lenient.importance_score
       : Number.parseInt(String(lenient.importance_score).replace(/[^\d-]/g, ''), 10);
 
-  const summaryVi = truncateAtWordBoundary(lenient.summary_vi, MAX_SUMMARY_LEN);
+  if (lenient.dang === false) {
+    const reason = stripCjkChars(lenient.ly_do || 'Nguồn không đủ nội dung để đăng.');
+    return NewsClusterSummarySchema.parse({
+      dang: false,
+      ly_do: reason,
+      headline_vi: truncateAtSentenceBoundary(stripCjkChars(lenient.headline_vi) || 'Bỏ qua nguồn thiếu nội dung', MAX_HEADLINE_LEN),
+      summary_vi: truncateAtSentenceBoundary(reason, MAX_SUMMARY_LEN),
+      detail_vi: reason,
+      diem_chinh: [],
+      co_hoi_vi: [],
+      takeaway_vi: '',
+      category: normalizeCategory(lenient.category),
+      trust_level: normalizeTrustLevel(lenient.trust_level),
+      importance_score: 0,
+      safety_ok: true,
+    });
+  }
+
+  if (!lenient.headline_vi.trim() || !lenient.summary_vi.trim()) {
+    throw new Error('Missing headline_vi or summary_vi in Strata response');
+  }
+
+  const summaryVi = truncateAtSentenceBoundary(stripCjkChars(lenient.summary_vi), MAX_SUMMARY_LEN);
   const detailVi = trimToWordLimitCleanly(
-    normalizeParagraphWhitespace(lenient.detail_vi) || summaryVi,
+    normalizeParagraphWhitespace(stripCjkChars(lenient.detail_vi)) || summaryVi,
     MAX_DETAIL_WORDS,
   );
+  const takeawayRaw = stripCjkChars(lenient.takeaway_vi);
+  const diemChinh = cleanCjkArray(lenient.diem_chinh, 6);
+  const coHoiVi = cleanCjkArray(lenient.co_hoi_vi, 4);
 
   const normalized = {
-    headline_vi: truncateAtWordBoundary(lenient.headline_vi, MAX_HEADLINE_LEN),
+    dang: true,
+    ly_do: '',
+    headline_vi: truncateAtSentenceBoundary(stripCjkChars(lenient.headline_vi), MAX_HEADLINE_LEN),
     summary_vi: summaryVi,
     detail_vi: detailVi,
-    takeaway_vi: truncateAtWordBoundary(lenient.takeaway_vi, MAX_TAKEAWAY_LEN),
+    diem_chinh: diemChinh,
+    co_hoi_vi: coHoiVi,
+    takeaway_vi: truncateAtSentenceBoundary(takeawayRaw, MAX_TAKEAWAY_LEN),
     category: normalizeCategory(lenient.category),
     trust_level: normalizeTrustLevel(lenient.trust_level),
     importance_score: clampScore(rawScore),
@@ -434,7 +503,7 @@ export interface SummarizeNewsClusterResult {
 }
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:8889/v1';
-const DEFAULT_MODEL = 'local-llm-model';
+const DEFAULT_MODEL = 'qwen4-strata';
 const DEFAULT_READ_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_TOKENS = 16_384;
 
@@ -475,60 +544,107 @@ export async function summarizeNewsClusterWithStrata(
 
   try {
     const isVn = cluster.region === 'vn';
-    const response = await fetchImpl(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        max_tokens: maxTokens,
-        messages: [
-          {
-            role: 'system',
-            content: isVn ? STATIC_VN_NEWS_SYSTEM_PROMPT : STATIC_NEWS_SYSTEM_PROMPT,
-          },
-          {
-            role: 'user',
-            content: isVn ? buildVnNewsUserPrompt(cluster) : buildNewsClusterUserPrompt(cluster),
-          },
-        ],
-      }),
-    });
-
-    if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      throw new Error(`HTTP ${response.status}: ${truncateAtWordBoundary(body, 200) || 'no body'}`);
-    }
-
-    const payload = (await response.json()) as {
-      choices?: Array<{
-        finish_reason?: string | null;
-        message?: { content?: string | null; reasoning_content?: string | null };
-      }>;
-      usage?: {
-        completion_tokens_details?: { reasoning_tokens?: number };
-      };
-    };
-    const choice = payload?.choices?.[0];
-    const finishReason = choice?.finish_reason ?? null;
-    const reasoningTokens = payload?.usage?.completion_tokens_details?.reasoning_tokens;
-    const raw = choice?.message?.content;
-
-    if (finishReason === 'length') {
-      throw new Error(
-        `Strata hit max_tokens (${maxTokens}) — reasoning_tokens=${reasoningTokens ?? '?'}, increase STRATA_MAX_TOKENS in Settings`,
+    const primaryItem = cluster.items[0];
+    if (!isVn && primaryItem) {
+      const check = isUnreadablePlaceholderContent(
+        primaryItem.title || cluster.primary_title,
+        primaryItem.summary_raw || '',
       );
+      if (check.unreadable) {
+        return {
+          summary: NewsClusterSummarySchema.parse({
+            dang: false,
+            ly_do: check.reason,
+            headline_vi: truncateAtSentenceBoundary(primaryItem.title || cluster.primary_title || 'Nguồn thiếu nội dung', MAX_HEADLINE_LEN),
+            summary_vi: truncateAtSentenceBoundary(check.reason, MAX_SUMMARY_LEN),
+            detail_vi: check.reason,
+            diem_chinh: [],
+            co_hoi_vi: [],
+            takeaway_vi: '',
+            category: cluster.primary_media_type === 'video' ? 'Video' : 'AI',
+            trust_level: normalizeTrustLevel(cluster.trust_level),
+            importance_score: 0,
+            safety_ok: true,
+          }),
+          usedFallback: false,
+        };
+      }
     }
 
-    if (typeof raw !== 'string' || raw.trim().length === 0) {
-      const hasReasoning = Boolean(choice?.message?.reasoning_content?.trim());
-      if (hasReasoning) {
+    const callOnce = async (extraCorrection?: string): Promise<string> => {
+      const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+        {
+          role: 'system',
+          content: isVn ? STATIC_VN_NEWS_SYSTEM_PROMPT : STATIC_NEWS_SYSTEM_PROMPT,
+        },
+        {
+          role: 'user',
+          content: isVn ? buildVnNewsUserPrompt(cluster) : buildNewsClusterUserPrompt(cluster),
+        },
+      ];
+      if (extraCorrection) {
+        messages.push({ role: 'user', content: extraCorrection });
+      }
+      const response = await fetchImpl(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: maxTokens,
+          messages,
+        }),
+      });
+
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        throw new Error(`HTTP ${response.status}: ${truncateAtWordBoundary(body, 200) || 'no body'}`);
+      }
+
+      const payload = (await response.json()) as {
+        choices?: Array<{
+          finish_reason?: string | null;
+          message?: { content?: string | null; reasoning_content?: string | null };
+        }>;
+        usage?: {
+          completion_tokens_details?: { reasoning_tokens?: number };
+        };
+      };
+      const choice = payload?.choices?.[0];
+      const finishReason = choice?.finish_reason ?? null;
+      const reasoningTokens = payload?.usage?.completion_tokens_details?.reasoning_tokens;
+      const raw = choice?.message?.content;
+
+      if (finishReason === 'length') {
         throw new Error(
-          `Strata returned empty content because reasoning_content consumed token budget (reasoning_tokens=${reasoningTokens ?? '?'}, max_tokens=${maxTokens})`,
+          `Strata hit max_tokens (${maxTokens}) — reasoning_tokens=${reasoningTokens ?? '?'}, increase STRATA_MAX_TOKENS in Settings`,
         );
       }
-      throw new Error('empty completion');
+
+      if (typeof raw !== 'string' || raw.trim().length === 0) {
+        const hasReasoning = Boolean(choice?.message?.reasoning_content?.trim());
+        if (hasReasoning) {
+          throw new Error(
+            `Strata returned empty content because reasoning_content consumed token budget (reasoning_tokens=${reasoningTokens ?? '?'}, max_tokens=${maxTokens})`,
+          );
+        }
+        throw new Error('empty completion');
+      }
+      return raw;
+    };
+
+    let raw = await callOnce();
+    if (!isVn && hasCjkChars(raw)) {
+      // One retry explicitly demanding Vietnamese-only JSON without CJK characters
+      try {
+        const retryRaw = await callOnce(
+          'CẢNH BÁO: Câu trả lời trước bị lẫn ký tự Trung/Nhật/Hàn. Hãy sinh lại ĐÚNG 1 JSON object hợp lệ chỉ bằng tiếng Việt (tên riêng/lệnh bằng chữ Latin), không chèn bất kỳ ký tự CJK nào.',
+        );
+        raw = retryRaw;
+      } catch {
+        // Keep original and strip stray CJK in normalizeNewsClusterSummary
+      }
     }
 
     const parsed: unknown = JSON.parse(extractJsonBlock(raw));
@@ -541,14 +657,18 @@ export async function summarizeNewsClusterWithStrata(
       const primary = cluster.items[0];
       const rawHeadline = (primary?.title || cluster.primary_title || 'Tin công nghệ Việt Nam').trim();
       const detail_vi = buildVnRawDetailText(cluster);
-      const shortSummary = truncateAtWordBoundary(
-        trimToWordLimitCleanly(vnParsed.summary_vi, MAX_VN_SUMMARY_WORDS),
+      const shortSummary = truncateAtSentenceBoundary(
+        trimToWordLimitCleanly(stripCjkChars(vnParsed.summary_vi), MAX_VN_SUMMARY_WORDS),
         MAX_VN_SUMMARY_CHARS,
       );
       const summary = NewsClusterSummarySchema.parse({
+        dang: true,
+        ly_do: '',
         headline_vi: truncateAtWordBoundary(rawHeadline, MAX_VN_HEADLINE_LEN),
         summary_vi: shortSummary || truncateAtWordBoundary(rawHeadline, MAX_VN_SUMMARY_CHARS),
         detail_vi,
+        diem_chinh: [],
+        co_hoi_vi: [],
         takeaway_vi: '',
         category: cluster.primary_media_type === 'video' ? 'Video' : 'AI',
         trust_level: normalizeTrustLevel(cluster.trust_level),

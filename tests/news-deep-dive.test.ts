@@ -344,7 +344,7 @@ describe('Chặng 5B — migration v6 (news deep analysis columns)', () => {
       .prepare('SELECT version, name FROM schema_migrations ORDER BY version ASC')
       .all() as Array<{ version: number; name: string }>;
 
-    expect(migrations.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(migrations.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(migrations.find((m) => m.version === 6)?.name).toBe('006_news_deep_analysis');
 
     const cols = db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>;
@@ -368,7 +368,7 @@ describe('Chặng 5B — migration v6 (news deep analysis columns)', () => {
         version: number;
       }>
     ).map((r) => r.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
     const cols = db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>;
     for (const column of ['deep_analysis_json', 'deep_analyzed_at', 'deep_engine']) {
@@ -400,7 +400,7 @@ describe('Chặng 5B — migration v6 (news deep analysis columns)', () => {
         version: number;
       }>
     ).map((r) => r.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
     db.close();
   });

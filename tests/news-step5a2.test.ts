@@ -407,7 +407,7 @@ describe('Chặng 5A.2 — News API bulk status, live status & migration v5', ()
     const migrations = db
       .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
       .all() as Array<{ version: number }>;
-    expect(migrations.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(migrations.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
     const cols = db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>;
     expect(cols.some((c) => c.name === 'detail_vi')).toBe(true);

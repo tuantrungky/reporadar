@@ -48,6 +48,12 @@ export interface AppConfig {
   telegramBroadcastEnabled?: boolean;
   telegramIngestEnabled?: boolean;
   telegramAllowedUserId?: string;
+  youtubeApiKey?: string;
+  obsidianEnabled?: boolean;
+  obsidianApiUrl?: string;
+  obsidianApiKey?: string;
+  obsidianVaultFolder?: string;
+  obsidianAutoSync?: boolean;
   newsEnabled?: boolean;
   newsCron?: string;
   newsMaxClustersPerRun?: number;
@@ -144,7 +150,7 @@ export function loadConfig(): AppConfig {
       .map((s) => s.trim())
       .filter(Boolean),
     strataBaseUrl: process.env.STRATA_BASE_URL || 'http://127.0.0.1:8889/v1',
-    strataModel: process.env.STRATA_MODEL || 'local-llm-model',
+    strataModel: process.env.STRATA_MODEL || 'qwen4-strata',
     strataMaxConcurrency: parseIntSafe(process.env.STRATA_MAX_CONCURRENCY, 1),
     strataMaxTokens: parseIntSafe(process.env.STRATA_MAX_TOKENS, 16384),
     strataConnectTimeoutMs: parseIntSafe(process.env.STRATA_CONNECT_TIMEOUT_MS, 3000),
@@ -163,6 +169,12 @@ export function loadConfig(): AppConfig {
     telegramBroadcastEnabled: parseBool(process.env.TELEGRAM_BROADCAST_ENABLED, false),
     telegramIngestEnabled: parseBool(process.env.TELEGRAM_INGEST_ENABLED, false),
     telegramAllowedUserId: process.env.TELEGRAM_ALLOWED_USER_ID || '',
+    youtubeApiKey: process.env.YOUTUBE_API_KEY || '',
+    obsidianEnabled: parseBool(process.env.OBSIDIAN_ENABLED, false),
+    obsidianApiUrl: (process.env.OBSIDIAN_API_URL || 'http://10.170.112.115:27123').trim().replace(/\/+$/, ''),
+    obsidianApiKey: process.env.OBSIDIAN_API_KEY || '',
+    obsidianVaultFolder: (process.env.OBSIDIAN_VAULT_FOLDER || 'RepoRadar').trim().replace(/^\/+|\/+$/g, '') || 'RepoRadar',
+    obsidianAutoSync: parseBool(process.env.OBSIDIAN_AUTO_SYNC, false),
     newsEnabled: parseBool(process.env.NEWS_ENABLED, true),
     newsCron: process.env.NEWS_CRON || '30 5 * * *; 1 15 * * *',
     newsMaxClustersPerRun: parseIntSafe(process.env.NEWS_MAX_CLUSTERS_PER_RUN, 8),

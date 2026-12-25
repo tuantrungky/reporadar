@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
   Check,
   ChevronRight,
   Copy,
@@ -15,6 +16,7 @@ import {
 import { trackSafe } from '../analytics';
 import {
   buildReportIssueUrl,
+  estimateReadingMinutes,
   noveltyLabelVi,
   translateArtifactType,
   useEditorialV2,
@@ -30,6 +32,8 @@ interface ArticleDrawerProps {
   editionDate?: string;
   isArchiveEdition?: boolean;
   isDeepLink?: boolean;
+  isSaved?: boolean;
+  onToggleSave?: (fullName: string) => void;
   onClose: () => void;
 }
 
@@ -135,11 +139,38 @@ function riskBorderTone(muc: 'cao' | 'vua' | 'thap'): {
   };
 }
 
+function renderPrefixedReason(
+  text: string,
+  fallbackPrefix: 'Nên thử nếu' | 'Bỏ qua nếu',
+  ensurePrefix: boolean,
+) {
+  const match = text.trim().match(/^(Nên thử nếu|Bỏ qua nếu)(?:\s*:\s*|\s+)(.+)$/is);
+  if (match) {
+    return (
+      <>
+        <strong className="font-semibold text-[var(--text-primary)]">{match[1]}:</strong>{' '}
+        <span>{match[2]}</span>
+      </>
+    );
+  }
+  if (ensurePrefix) {
+    return (
+      <>
+        <strong className="font-semibold text-[var(--text-primary)]">{fallbackPrefix}:</strong>{' '}
+        <span>{text}</span>
+      </>
+    );
+  }
+  return <span>{text}</span>;
+}
+
 export function ArticleDrawer({
   card,
   editionDate,
   isArchiveEdition = false,
   isDeepLink = false,
+  isSaved = false,
+  onToggleSave,
   onClose,
 }: ArticleDrawerProps) {
   const [isDesktopDefault] = useState(() =>
@@ -160,6 +191,21 @@ export function ArticleDrawer({
   const article = card.article;
   const meta = article?.raw_metadata_snapshot;
   const novelty = noveltyLabelVi(card);
+  const readingMinutes = estimateReadingMinutes(
+    [
+      editorial.headline,
+      editorial.summary,
+      editorial.verdictReason,
+      editorial.secondaryReason,
+      ...editorial.useCases,
+      editorial.techAnalysis,
+      article?.markdown_vi ?? '',
+    ].join(' '),
+  );
+  const primaryPrefix: 'Nên thử nếu' | 'Bỏ qua nếu' =
+    editorial.recommendation === 'skip' ? 'Bỏ qua nếu' : 'Nên thử nếu';
+  const secondaryPrefix: 'Nên thử nếu' | 'Bỏ qua nếu' =
+    editorial.recommendation === 'skip' ? 'Nên thử nếu' : 'Bỏ qua nếu';
   const recCls =
     editorial.recommendation === 'install'
       ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
@@ -195,6 +241,27 @@ export function ArticleDrawer({
           </button>
 
           <div className="flex items-center gap-2">
+            {onToggleSave && (
+              <button
+                type="button"
+                onClick={() => onToggleSave(card.full_name)}
+                aria-pressed={isSaved}
+                aria-label={isSaved ? 'Bỏ khỏi mục Quan tâm' : 'Lưu vào mục Quan tâm'}
+                title={isSaved ? 'Đã lưu vào Quan tâm' : 'Lưu vào Quan tâm'}
+                className={`radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium ${
+                  isSaved
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <Bookmark
+                  size={14}
+                  strokeWidth={1.5}
+                  className={isSaved ? 'fill-current text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'}
+                />
+                <span className="hidden sm:inline">{isSaved ? 'Đã lưu' : 'Quan tâm'}</span>
+              </button>
+            )}
             <ShareLinkButton
               owner={card.owner}
               name={card.name}
@@ -236,16 +303,19 @@ export function ArticleDrawer({
                 <Star size={12} strokeWidth={1.5} />
                 {card.stars.toLocaleString('en-US')} (+{card.stars_1d})
               </span>
+              <span className="num-tabular">~{readingMinutes} phút đọc</span>
             </div>
 
             <h2 className="type-lead break-words font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               {editorial.headline}
             </h2>
 
-            <p
-              className="radar-inline-prose type-body text-[var(--text-secondary)]"
-              dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
-            />
+            {editorial.summary && (
+              <p
+                className="radar-inline-prose type-body leading-[1.6] text-[var(--text-secondary)]"
+                dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
+              />
+            )}
 
             <div className="space-y-1.5 pt-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -263,12 +333,12 @@ export function ArticleDrawer({
 
               {editorial.verdictReason && (
                 <p className="type-small text-[var(--text-primary)]">
-                  {editorial.verdictReason}
+                  {renderPrefixedReason(editorial.verdictReason, primaryPrefix, editorial.isV2)}
                 </p>
               )}
               {editorial.secondaryReason && (
-                <p className="type-small text-[var(--text-muted)]">
-                  {editorial.secondaryReason}
+                <p className="type-small text-[var(--text-primary)]">
+                  {renderPrefixedReason(editorial.secondaryReason, secondaryPrefix, true)}
                 </p>
               )}
             </div>
@@ -327,19 +397,38 @@ export function ArticleDrawer({
                   return (
                     <details
                       key={`${risk.ten}-${idx}`}
-                      className={`rounded-[8px] border bg-[var(--bg-card)] px-3.5 py-2.5 ${tone.borderCls}`}
+                      className={`group rounded-[8px] border bg-[var(--bg-card)] px-3.5 py-2.5 ${tone.borderCls}`}
                     >
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-[13px]">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <TriangleAlert
-                            size={14}
-                            strokeWidth={1.5}
-                            className={`shrink-0 ${tone.iconCls}`}
-                          />
-                          <span className="font-medium text-[var(--text-primary)]">{risk.ten}:</span>
-                          <span className="truncate text-[var(--text-secondary)]">{risk.tom_tat}</span>
-                        </span>
-                        <span className="shrink-0 text-[11px] text-[var(--text-muted)]">{tone.label}</span>
+                      <summary className="flex cursor-pointer list-none flex-col gap-1 text-[13px]">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <TriangleAlert
+                              size={14}
+                              strokeWidth={1.5}
+                              className={`shrink-0 ${tone.iconCls}`}
+                            />
+                            <span className="font-semibold text-[var(--text-primary)]">{risk.ten}</span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                            <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-medium">
+                              {tone.label}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5">
+                              <span className="group-open:hidden">Mở</span>
+                              <span className="hidden group-open:inline">Thu gọn</span>
+                              <ChevronRight
+                                size={13}
+                                strokeWidth={1.5}
+                                className="transition-transform group-open:rotate-90"
+                              />
+                            </span>
+                          </span>
+                        </div>
+                        {risk.tom_tat && (
+                          <p className="pl-[22px] text-[13px] leading-[1.5] text-[var(--text-secondary)]">
+                            {risk.tom_tat}
+                          </p>
+                        )}
                       </summary>
 
                       <div className="mt-2.5 space-y-1.5 border-t border-[var(--border-hairline)] pt-2.5 text-[13px] leading-[1.6] text-[var(--text-secondary)]">
@@ -375,7 +464,7 @@ export function ArticleDrawer({
                       </span>
                       <CopyCmdButton text={inst.lenh} label="Sao chép" />
                     </div>
-                    <pre className="min-w-0 max-w-full overflow-x-auto rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 text-[12px] text-[var(--text-primary)]">
+                    <pre className="min-w-0 max-w-full whitespace-pre-wrap break-all rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 text-[12px] text-[var(--text-primary)] sm:overflow-x-auto sm:whitespace-pre sm:break-normal">
                       <code>{inst.lenh}</code>
                     </pre>
                     {inst.verified_in_source === false && (

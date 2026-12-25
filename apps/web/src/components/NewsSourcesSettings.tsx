@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -42,6 +42,7 @@ interface NewsSourcesSettingsProps {
   rsshubBaseUrl: string;
   testingRsshub?: boolean;
   rsshubTestResult?: TestConnectionResult;
+  youtubeApiKeySlot?: ReactNode;
   onChangeNewsEnabled: (val: boolean) => void;
   onChangeNewsCron: (val: string) => void;
   onChangeNewsMaxClusters: (val: number) => void;
@@ -81,6 +82,7 @@ export function NewsSourcesSettings({
   rsshubBaseUrl,
   testingRsshub = false,
   rsshubTestResult,
+  youtubeApiKeySlot,
   onChangeNewsEnabled,
   onChangeNewsCron,
   onChangeNewsMaxClusters,
@@ -522,6 +524,12 @@ export function NewsSourcesSettings({
             Khi để trống hoặc RSSHub tạm lỗi, hệ thống tự động fallback về nguồn trực tiếp.
           </p>
         </div>
+
+        {youtubeApiKeySlot && (
+          <div className="border-t border-[var(--border-hairline)] pt-3">
+            {youtubeApiKeySlot}
+          </div>
+        )}
       </div>
 
       {/* Dynamic Source Manager */}

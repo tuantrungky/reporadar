@@ -686,8 +686,8 @@ export async function runNewsSyncPipeline(
   const vnDrafts = buildVnClusterDrafts(clusterable.filter((i) => i.region === 'vn'));
 
   const existingClusterRows = db
-    .prepare(`SELECT id FROM news_clusters`)
-    .all() as Array<{ id: string }>;
+    .prepare(`SELECT id FROM news_clusters WHERE status != 'hidden' OR expires_at >= ?`)
+    .all(nowIso) as Array<{ id: string }>;
   const existingClusterIds = new Set(existingClusterRows.map((r) => r.id));
 
   const freshIntlDrafts = intlDrafts.filter((d) => !existingClusterIds.has(d.id));
@@ -712,8 +712,9 @@ export async function runNewsSyncPipeline(
       id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
       importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
       primary_media_type, hero_image_url, video_embed_url, source_links_json,
+      key_points_json, opportunities_json,
       status, expires_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       region = excluded.region,
       headline_vi = excluded.headline_vi,
@@ -729,6 +730,8 @@ export async function runNewsSyncPipeline(
       hero_image_url = COALESCE(excluded.hero_image_url, news_clusters.hero_image_url),
       video_embed_url = COALESCE(excluded.video_embed_url, news_clusters.video_embed_url),
       source_links_json = excluded.source_links_json,
+      key_points_json = COALESCE(excluded.key_points_json, news_clusters.key_points_json),
+      opportunities_json = COALESCE(excluded.opportunities_json, news_clusters.opportunities_json),
       status = excluded.status,
       expires_at = excluded.expires_at,
       updated_at = excluded.updated_at
@@ -746,6 +749,8 @@ export async function runNewsSyncPipeline(
       importance_score: summary.importance_score,
       trust_level: trustLevel,
       has_manual_item: draft.has_manual_item,
+      region: draft.region ?? 'intl',
+      dang: summary.dang,
     });
 
     db.transaction(() => {
@@ -766,6 +771,8 @@ export async function runNewsSyncPipeline(
         draft.hero_image_url,
         draft.video_embed_url,
         JSON.stringify(draft.source_links),
+        summary.diem_chinh?.length ? JSON.stringify(summary.diem_chinh) : null,
+        summary.co_hoi_vi?.length ? JSON.stringify(summary.co_hoi_vi) : null,
         status,
         expiresAtIso,
         nowIso,
@@ -840,15 +847,19 @@ export async function runNewsSyncPipeline(
       }
     }
 
+    // Preserve verified official/multi_source trust levels instead of letting LLM wrongly downgrade them to rumor
     const finalTrust: NewsTrustLevel =
-      draft.trust_level === 'rumor' || summary.trust_level === 'rumor'
-        ? 'rumor'
-        : draft.trust_level;
+      draft.trust_level === 'official' || draft.trust_level === 'multi_source'
+        ? draft.trust_level
+        : summary.trust_level === 'rumor'
+          ? 'rumor'
+          : draft.trust_level;
 
     persistCluster(draft, summary, finalTrust);
   }
 
   for (const draft of slopVideos) {
+    if (signal?.aborted) break;
     const summary = buildFallbackClusterSummary(draft);
     persistCluster(draft, summary, draft.trust_level);
   }

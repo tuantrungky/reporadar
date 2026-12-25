@@ -241,6 +241,56 @@ export function formatMorningTelegramHtml(
   return safeTruncateTelegramHtml(`${header}\n\n${bullets[0]}\n\n${footer}`, TELEGRAM_MESSAGE_LIMIT);
 }
 
+export interface NewsTelegramBullet {
+  id: string;
+  region: 'intl' | 'vn';
+  headline_vi: string;
+  summary_vi: string;
+  url?: string | null;
+  source_name?: string | null;
+  importance_score?: number;
+}
+
+export function formatNewsTelegramHtml(params: {
+  editionDate: string;
+  region: 'intl' | 'vn';
+  items: NewsTelegramBullet[];
+  publicBaseUrl?: string | null;
+}): string {
+  const base = normalizePublicBaseUrl(params.publicBaseUrl);
+  const regionTitle = params.region === 'vn' ? 'Tin Việt Nam' : 'Tin Quốc Tế';
+  const viewQuery = params.region === 'vn' ? 'vn' : 'news';
+  const header = `<b>${regionTitle} · ${escapeTelegramHtml(params.editionDate)} (${Math.min(5, params.items.length)} tin mới)</b>`;
+  const footer = base
+    ? `<a href="${escapeTelegramAttr(`${base}/?view=${viewQuery}`)}">Xem toàn bộ ${regionTitle}</a> · RepoRadar`
+    : 'RepoRadar · Tin mới không trùng lặp';
+
+  const bullets = params.items.slice(0, 5).map((item) => {
+    const title = escapeTelegramHtml((item.headline_vi || item.id).trim());
+    const summaryRaw = shortenBenefit(item.summary_vi || '', 130);
+    const summary = summaryRaw ? `\n  ${escapeTelegramHtml(summaryRaw)}` : '';
+    const sourceMeta = item.source_name ? ` · ${escapeTelegramHtml(item.source_name)}` : '';
+    const href = base
+      ? `${base}/tin/${encodeURIComponent(item.id)}`
+      : (item.url || '').trim();
+    const link = href ? ` — <a href="${escapeTelegramAttr(href)}">Đọc</a>` : '';
+    return `• <b>${title}</b>${sourceMeta}${summary}${link}`;
+  });
+
+  if (bullets.length === 0) {
+    return safeTruncateTelegramHtml(`${header}\n\nKhông có tin mới chưa gửi.\n\n${footer}`, TELEGRAM_MESSAGE_LIMIT);
+  }
+
+  for (let count = bullets.length; count >= 1; count -= 1) {
+    const candidate = `${header}\n\n${bullets.slice(0, count).join('\n\n')}\n\n${footer}`;
+    if (candidate.length <= TELEGRAM_MESSAGE_LIMIT) {
+      return candidate;
+    }
+  }
+
+  return safeTruncateTelegramHtml(`${header}\n\n${bullets[0]}\n\n${footer}`, TELEGRAM_MESSAGE_LIMIT);
+}
+
 export function formatTestTelegramHtml(publicBaseUrl?: string | null): string {
   const base = normalizePublicBaseUrl(publicBaseUrl);
   const siteLine = base

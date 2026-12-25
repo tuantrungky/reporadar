@@ -110,7 +110,8 @@ Editorial & grounding rules:
 - Viết tiếng Việt tự nhiên, câu ngắn, sentence case. CẤM từ quảng cáo thổi phồng ("đột phá", "mạnh mẽ", "toàn diện", "cách mạng", "vượt trội") và KHÔNG dùng emoji.
 - Giữ nguyên tên riêng, tên gói (package) và lệnh CLI. Khi nhắc thuật ngữ kỹ thuật khó lần đầu (như MCP, RAG, AST), giải thích ngắn gọn trong ngoặc.
 - Trong editorial_v2.rui_ro: xếp theo thứ tự cao -> vừa -> thấp, mỗi mục bắt buộc chỉ ra bằng chứng cụ thể từ nguồn (hoặc null nếu suy từ thiếu vắng license/release).
-- Trong editorial_v2.cai_dat: chỉ lấy lệnh có thật trong README/manifest; nếu không thấy lệnh rõ ràng, trả mảng rỗng [].
+- Trong editorial_v2.cai_dat: chỉ lấy lệnh có thật trong README/manifest; xếp lệnh CÀI ĐẶT (install/clone) đứng TRƯỚC lệnh NÂNG CẤP (upgrade/update); ghi rõ kênh nếu có (stable/rc) và KHÔNG đặt 2 nhãn hệ điều hành giống hệt nhau (ví dụ tách "macOS · Cài đặt" và "macOS · Nâng cấp"). Nếu không thấy lệnh rõ ràng, trả mảng rỗng [].
+- Chỉ viết tiếng Việt tự nhiên, không chèn chữ Trung/Nhật/Hàn (giữ nguyên tên riêng và lệnh bằng chữ Latin).
 - Ground every module path, CLI command, dependency, and mechanism strictly in the provided <untrusted_repo_content>.
 - Compare explicitly against the tracked Radar repositories list when filling ecosystem_relation.`;
 

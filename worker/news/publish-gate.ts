@@ -6,16 +6,23 @@ export interface PublishGateInput {
   importance_score: number;
   trust_level: NewsTrustLevel;
   has_manual_item: boolean;
+  region?: 'intl' | 'vn';
+  dang?: boolean;
 }
 
 const PUBLISH_IMPORTANCE_THRESHOLD = 60;
+const VN_PUBLISH_IMPORTANCE_THRESHOLD = 50;
 
 export function decideClusterStatus(input: PublishGateInput): NewsClusterStatus {
-  if (!input.safety_ok || input.is_ai_slop_media) {
+  if (!input.safety_ok || input.is_ai_slop_media || input.dang === false) {
     return 'hidden';
   }
 
   if (input.has_manual_item) {
+    return 'published';
+  }
+
+  if (input.region === 'vn' && input.importance_score >= VN_PUBLISH_IMPORTANCE_THRESHOLD) {
     return 'published';
   }
 

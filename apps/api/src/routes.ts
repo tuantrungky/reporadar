@@ -12,6 +12,16 @@ import {
 import { checkBridgeHealth } from '../../../worker/analyzers/bridge.js';
 import { StrataAnalyzer } from '../../../worker/analyzers/strata.js';
 import {
+  buildRepoChatDocument,
+  DeepChatRequestSchema,
+  runDeepChatWithStrata,
+} from '../../../worker/news/chat.js';
+import {
+  buildNewsObsidianNote,
+  buildRepoObsidianNote,
+  putObsidianVaultNote,
+} from '../../../worker/obsidian/export.js';
+import {
   buildPublicDigestSnapshot,
   publishSnapshotToVercel,
   renderDigestAsMarkdown,
@@ -41,6 +51,7 @@ import {
 } from './scheduler.js';
 import { startTelegramIngestBot } from './telegram-bot.js';
 import {
+  discoverStrataModels,
   formatCronScheduleTimes,
   getEffectiveConfig,
   getPublicSettings,
@@ -733,6 +744,285 @@ export function createApiRouter(
       startTelegramIngestBot(db, config);
     }
     return c.json(updated);
+  });
+
+  api.post('/repos/:id/chat', async (c) => {
+    const id = c.req.param('id');
+    const repo = db.prepare('SELECT * FROM repos WHERE id = ?').get(id) as
+      | RepoWithAnalysisRow
+      | undefined;
+    if (!repo) {
+      return c.json({ ok: false, error: 'Repository not found' }, 404);
+    }
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = DeepChatRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Invalid chat payload' }, 400);
+    }
+    const messages = [...parsed.data.messages];
+    if (parsed.data.question) {
+      messages.push({ role: 'user', content: parsed.data.question });
+    }
+    if (messages.length === 0) {
+      return c.json({ ok: false, error: 'Cần nhập câu hỏi để bắt đầu thảo luận.' }, 400);
+    }
+
+    const latestAnalysis = db
+      .prepare(
+        `SELECT markdown_vi, structured_json FROM repo_analyses WHERE repo_id = ? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(id) as { markdown_vi: string; structured_json: string } | undefined;
+
+    let structured: unknown = undefined;
+    if (latestAnalysis?.structured_json) {
+      try {
+        structured = JSON.parse(latestAnalysis.structured_json);
+      } catch {
+        structured = undefined;
+      }
+    }
+
+    const doc = buildRepoChatDocument({
+      fullName: repo.full_name,
+      description: repo.description,
+      githubUrl: repo.github_url,
+      artifactType: repo.artifact_type,
+      layer: repo.layer,
+      category: repo.category,
+      license: repo.license,
+      stars: repo.stars,
+      stars1d: repo.stars_1d,
+      latestReleaseTag: repo.latest_release_tag,
+      markdownVi: latestAnalysis?.markdown_vi ?? '',
+      structured,
+    });
+
+    const effective = getEffectiveConfig(db, config);
+    const chatRes = await runDeepChatWithStrata(
+      {
+        document: doc,
+        documentLabel: repo.full_name,
+        messages,
+      },
+      {
+        baseUrl: effective.strataBaseUrl,
+        model: effective.strataModel,
+        maxTokens: Math.min(effective.strataMaxTokens, 6144),
+        readTimeoutMs: effective.strataReadTimeoutMs,
+      },
+    );
+    return c.json(chatRes, chatRes.ok ? 200 : 502);
+  });
+
+  api.post('/settings/strata-models', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { baseUrl?: string } | null;
+    const effective = getEffectiveConfig(db, config);
+    const targetUrl = (body?.baseUrl ?? '').trim() || effective.strataBaseUrl;
+    const res = await discoverStrataModels(targetUrl, effective.strataConnectTimeoutMs);
+    return c.json(res, res.ok ? 200 : 502);
+  });
+
+  api.post('/repos/:id/obsidian', async (c) => {
+    const id = c.req.param('id');
+    const repo = db.prepare('SELECT * FROM repos WHERE id = ?').get(id) as
+      | RepoWithAnalysisRow
+      | undefined;
+    if (!repo) {
+      return c.json({ ok: false, error: 'Repository not found' }, 404);
+    }
+    const latest = db
+      .prepare(
+        `SELECT relevance_score, tldr, markdown_vi, compatibility_tags_json, created_at
+         FROM repo_analyses WHERE repo_id = ? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(id) as
+      | {
+          relevance_score: number | null;
+          tldr: string | null;
+          markdown_vi: string | null;
+          compatibility_tags_json: string | null;
+          created_at: string;
+        }
+      | undefined;
+
+    const effective = getEffectiveConfig(db, config);
+    const note = buildRepoObsidianNote(
+      {
+        full_name: repo.full_name,
+        owner: repo.owner,
+        name: repo.name,
+        github_url: repo.github_url,
+        description: repo.description,
+        artifact_type: repo.artifact_type,
+        layer: repo.layer,
+        category: repo.category,
+        license: repo.license,
+        stars: repo.stars,
+        stars_1d: repo.stars_1d,
+        latest_release_tag: repo.latest_release_tag,
+        fit_score: latest?.relevance_score ?? null,
+        tldr: latest?.tldr ?? null,
+        markdown_vi: latest?.markdown_vi ?? null,
+        compatibility_tags: safeJsonArray(latest?.compatibility_tags_json ?? null),
+        updated_at: latest?.created_at ?? repo.last_seen_at,
+      },
+      effective.obsidianVaultFolder ?? 'RepoRadar',
+    );
+
+    const res = await putObsidianVaultNote(
+      {
+        apiUrl: effective.obsidianApiUrl ?? '',
+        apiKey: effective.obsidianApiKey ?? '',
+        vaultFolder: effective.obsidianVaultFolder ?? 'RepoRadar',
+      },
+      note.path,
+      note.markdown,
+    );
+    return c.json({ ...res, entities: note.entities }, res.ok ? 200 : 502);
+  });
+
+  api.post('/obsidian/sync', async (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const apiUrl = effective.obsidianApiUrl ?? '';
+    const apiKey = effective.obsidianApiKey ?? '';
+    const folder = effective.obsidianVaultFolder ?? 'RepoRadar';
+    if (!apiUrl || !apiKey) {
+      return c.json(
+        { ok: false, error: 'Chưa cấu hình OBSIDIAN_API_URL hoặc OBSIDIAN_API_KEY.' },
+        400,
+      );
+    }
+
+    const body = (await c.req.json().catch(() => null)) as { limit?: number } | null;
+    const limit = Math.max(1, Math.min(100, Number(body?.limit ?? 30) || 30));
+
+    const newsRows = db
+      .prepare(
+        `SELECT * FROM news_clusters
+         WHERE (status = 'published' OR COALESCE(is_interest, 0) = 1)
+         ORDER BY updated_at DESC LIMIT ?`,
+      )
+      .all(limit) as Array<Record<string, unknown>>;
+
+    const repoRows = db
+      .prepare(
+        `SELECT r.*, ra.relevance_score, ra.tldr, ra.markdown_vi, ra.compatibility_tags_json, ra.created_at AS analyzed_at
+         FROM repos r
+         INNER JOIN repo_analyses ra ON ra.id = (
+           SELECT id FROM repo_analyses WHERE repo_id = r.id ORDER BY created_at DESC LIMIT 1
+         )
+         WHERE r.user_status != 'ignored'
+         ORDER BY ra.relevance_score DESC, r.stars_1d DESC
+         LIMIT ?`,
+      )
+      .all(Math.min(limit, 30)) as Array<
+      RepoWithAnalysisRow & {
+        markdown_vi: string | null;
+        analyzed_at: string | null;
+      }
+    >;
+
+    let exportedNews = 0;
+    let exportedRepos = 0;
+    let failed = 0;
+    let lastError = '';
+
+    const parseArr = (raw: unknown): string[] => {
+      if (typeof raw !== 'string' || !raw.trim()) return [];
+      try {
+        const p = JSON.parse(raw);
+        return Array.isArray(p) ? p.map(String) : [];
+      } catch {
+        return [];
+      }
+    };
+
+    for (const row of newsRows) {
+      let sourceLinks: Array<{ title: string; url: string; source_name?: string; kind?: string }> = [];
+      let commentsDiscussion = null;
+      try {
+        if (typeof row.source_links_json === 'string') {
+          sourceLinks = JSON.parse(row.source_links_json);
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        if (typeof row.comments_discussion_json === 'string' && row.comments_discussion_json.trim()) {
+          commentsDiscussion = JSON.parse(row.comments_discussion_json);
+        }
+      } catch {
+        // ignore
+      }
+      const note = buildNewsObsidianNote(
+        {
+          id: String(row.id),
+          region: row.region === 'vn' ? 'vn' : 'intl',
+          is_interest: Boolean(row.is_interest),
+          submitted_via: row.submitted_via ? String(row.submitted_via) : null,
+          headline_vi: String(row.headline_vi ?? ''),
+          summary_vi: String(row.summary_vi ?? ''),
+          detail_vi: String(row.detail_vi ?? ''),
+          key_points: parseArr(row.key_points_json),
+          opportunities: parseArr(row.opportunities_json),
+          takeaway_vi: String(row.takeaway_vi ?? ''),
+          category: String(row.category ?? 'AI'),
+          trust_level: String(row.trust_level ?? 'multi_source'),
+          importance_score: Number(row.importance_score ?? 0),
+          source_links: sourceLinks,
+          comments_discussion: commentsDiscussion,
+          created_at: row.created_at ? String(row.created_at) : undefined,
+          updated_at: row.updated_at ? String(row.updated_at) : undefined,
+        },
+        folder,
+      );
+      const r = await putObsidianVaultNote({ apiUrl, apiKey, vaultFolder: folder }, note.path, note.markdown);
+      if (r.ok) exportedNews += 1;
+      else {
+        failed += 1;
+        lastError = r.error ?? 'failed';
+      }
+    }
+
+    for (const repo of repoRows) {
+      const note = buildRepoObsidianNote(
+        {
+          full_name: repo.full_name,
+          owner: repo.owner,
+          name: repo.name,
+          github_url: repo.github_url,
+          description: repo.description,
+          artifact_type: repo.artifact_type,
+          layer: repo.layer,
+          category: repo.category,
+          license: repo.license,
+          stars: repo.stars,
+          stars_1d: repo.stars_1d,
+          latest_release_tag: repo.latest_release_tag,
+          fit_score: repo.relevance_score,
+          tldr: repo.tldr,
+          markdown_vi: repo.markdown_vi,
+          compatibility_tags: safeJsonArray(repo.compatibility_tags_json),
+          updated_at: repo.analyzed_at ?? repo.last_seen_at,
+        },
+        folder,
+      );
+      const r = await putObsidianVaultNote({ apiUrl, apiKey, vaultFolder: folder }, note.path, note.markdown);
+      if (r.ok) exportedRepos += 1;
+      else {
+        failed += 1;
+        lastError = r.error ?? 'failed';
+      }
+    }
+
+    return c.json({
+      ok: failed === 0,
+      exportedNews,
+      exportedRepos,
+      failed,
+      ...(lastError ? { error: lastError } : {}),
+    });
   });
 
   api.post('/settings/test', async (c) => {

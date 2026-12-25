@@ -6,6 +6,7 @@ import {
   type EditorialV2RiskLevel,
   type RepoAnalysisStructured,
 } from '../schemas.js';
+import { sortAndLabelInstallCommands } from '../news/text-utils.js';
 
 /**
  * verify.ts — deterministic, 0ms post-processing guard for `editorial_v2`.
@@ -266,7 +267,7 @@ export function verifyEditorialV2AgainstSource(
       }
       return { ...install, verified_in_source: verifiedInSource };
     });
-  verified.cai_dat = installs;
+  verified.cai_dat = sortAndLabelInstallCommands(installs);
 
   const hypeFields: Array<{ label: string; text: string }> = [
     { label: 'tieu_de', text: verified.tieu_de },

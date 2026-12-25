@@ -1,5 +1,6 @@
 import {
   Activity,
+  Bookmark,
   Columns2,
   Database,
   Loader2,
@@ -13,7 +14,7 @@ import { Keycap } from './Keycap';
 import { ReaderPreferences } from './ReaderPreferences';
 import { ThemePicker } from './ThemePicker';
 
-export type ViewMode = 'split' | 'digest' | 'news' | 'vn_news' | 'directory' | 'system' | 'settings';
+export type ViewMode = 'split' | 'digest' | 'news' | 'vn_news' | 'interests' | 'directory' | 'system' | 'settings';
 
 interface TopBarProps {
   viewMode: ViewMode;
@@ -101,6 +102,14 @@ export function TopBar({
             >
               <Newspaper size={16} strokeWidth={1.5} />
               <span>Việt Nam</span>
+            </button>
+            <button
+              type="button"
+              className={navBtn(viewMode === 'interests')}
+              onClick={() => onChangeView('interests')}
+            >
+              <Bookmark size={16} strokeWidth={1.5} />
+              <span>Quan tâm</span>
             </button>
             <button
               type="button"

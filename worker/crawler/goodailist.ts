@@ -6,6 +6,7 @@ import {
   crawlGitHubFallback,
   type SnapshotStarBaseline,
 } from './github-fallback.js';
+import { crawlGoodAIStackRepositories } from './goodaistack.js';
 import {
   CircuitBreakerError,
   parseGoodAIListApiJson,
@@ -279,7 +280,23 @@ export async function crawlGoodAIList(
       });
     } catch (err) {
       primaryError = err;
-      // Fall through to Playwright DOM crawl when JSON endpoint changes or fails
+      // goodailist.com/repos redirected to goodaistack.com/repositories (HTML/HTMX):
+      // try lightweight cheerio adapter before spinning up Playwright.
+      try {
+        const gs = await crawlGoodAIStackRepositories({
+          maxPages,
+          includeNewOnly,
+          minRepos,
+          fetchImpl,
+        });
+        return {
+          rows: gs.rows,
+          source: 'api_json',
+          pagesScanned: gs.pagesScanned,
+        };
+      } catch {
+        // Fall through to Playwright DOM crawl
+      }
     }
   }
 

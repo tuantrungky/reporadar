@@ -307,6 +307,10 @@ export interface PublicSettingsResponse {
     TELEGRAM_BROADCAST_ENABLED: boolean;
     TELEGRAM_INGEST_ENABLED: boolean;
     TELEGRAM_ALLOWED_USER_ID: string;
+    OBSIDIAN_ENABLED: boolean;
+    OBSIDIAN_API_URL: string;
+    OBSIDIAN_VAULT_FOLDER: string;
+    OBSIDIAN_AUTO_SYNC: boolean;
     NEWS_ENABLED: boolean;
     NEWS_CRON: string;
     NEWS_MAX_CLUSTERS_PER_RUN: number;
@@ -323,9 +327,41 @@ export interface PublicSettingsResponse {
     WEBHOOK_URL: SecretStatus;
     VERCEL_PUBLISH_TOKEN: SecretStatus;
     TELEGRAM_BOT_TOKEN: SecretStatus;
+    YOUTUBE_API_KEY: SecretStatus;
+    OBSIDIAN_API_KEY: SecretStatus;
     AUTH_PASS: SecretStatus;
   };
   sources: Record<string, 'db' | 'env'>;
+}
+
+export interface CineticScene {
+  id: string;
+  label: string;
+  startSec: number;
+  endSec: number;
+  narrationVi: string;
+  onScreenTextVi: string;
+  visualHint: string;
+}
+
+export interface CineticVideoBrief {
+  schemaVersion?: number;
+  language?: 'vi';
+  aspectRatio?: string;
+  resolution?: string;
+  fps?: number;
+  engine: string;
+  recommendedTts: string;
+  sourceId?: string;
+  sourceUrl?: string | null;
+  sourceName?: string | null;
+  titleVi: string;
+  hookVi?: string;
+  totalDurationSec: number;
+  heroImageUrl?: string | null;
+  scenes: CineticScene[];
+  srtVi: string;
+  cineticPromptVi: string;
 }
 
 export interface TestConnectionResult {
@@ -585,12 +621,48 @@ export interface NewsDeepAnalysis {
   analyzed_at: string;
 }
 
+export interface NewsComment {
+  id: string;
+  author: string;
+  score: number;
+  body: string;
+  url: string;
+  created_at: string;
+  platform: 'reddit' | 'youtube';
+}
+
+export interface NewsCommentsDiscussion {
+  tom_tat_y_kien: string;
+  dong_thuan: string[];
+  phan_bien: string[];
+  meo_thuc_te: string[];
+  engine: 'strata' | 'fallback';
+  generated_at: string;
+}
+
+export interface DeepChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface DeepChatResponse {
+  ok: boolean;
+  reply: string;
+  model: string;
+  error?: string;
+  latencyMs: number;
+}
+
 export interface NewsClusterItem {
   id: string;
   region?: NewsRegion;
+  is_interest?: boolean;
+  submitted_via?: string | null;
   headline_vi: string;
   summary_vi: string;
   detail_vi?: string;
+  key_points?: string[];
+  opportunities?: string[];
   takeaway_vi: string;
   category: string;
   trust_level: NewsTrustLevel;
@@ -605,6 +677,9 @@ export interface NewsClusterItem {
   deep_analysis?: NewsDeepAnalysis | null;
   deep_analyzed_at?: string | null;
   deep_engine?: 'strata' | 'fallback' | null;
+  comments?: NewsComment[];
+  comments_discussion?: NewsCommentsDiscussion | null;
+  comments_fetched_at?: string | null;
   status: NewsClusterStatus;
   expires_at: string;
   created_at: string;

@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import type { ClusterableNewsItem, NewsClusterDraft } from './clustering.js';
 import { canonicalizeNewsUrl, decodeXmlEntities } from './fetchers/rss.js';
 import { decideClusterStatus } from './publish-gate.js';
+import { isUnreadablePlaceholderContent } from './text-utils.js';
 import {
   assertPublicHttpUrl,
   safeFetchText,
@@ -23,6 +24,7 @@ export interface ManualIngestInput {
   pastedText?: string;
   titleHint?: string;
   submittedBy?: string;
+  submittedVia?: 'telegram' | 'web_manual';
 }
 
 export interface ManualIngestDeps {
@@ -437,18 +439,51 @@ export async function ingestManualNewsLink(
     ],
   };
 
+  const summaryCheck = isUnreadablePlaceholderContent(title, summaryRaw);
+  const isSocialEmpty =
+    (platform === 'facebook' || platform === 'x') && !pastedText && !titleHint;
+
   const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
-  const sumRes = await summarizer(clusterDraft, deps.summarizeOptions);
+  const sumRes = isSocialEmpty
+    ? {
+        summary: {
+          dang: false,
+          ly_do:
+            warning ||
+            'Liên kết mạng xã hội không có nội dung trích dẫn để tóm tắt.',
+          headline_vi: title,
+          summary_vi:
+            warning ||
+            'Liên kết mạng xã hội không có nội dung trích dẫn để tóm tắt.',
+          detail_vi:
+            warning ||
+            'Liên kết mạng xã hội không có nội dung trích dẫn để tóm tắt.',
+          diem_chinh: [],
+          co_hoi_vi: [],
+          takeaway_vi: '',
+          category: 'AI' as const,
+          trust_level: 'rumor' as const,
+          importance_score: 0,
+          safety_ok: true,
+        },
+        usedFallback: false,
+      }
+    : await summarizer(clusterDraft, deps.summarizeOptions);
   const summary = sumRes.summary;
 
-  // Auto-approve owner-submitted manual links unless safety check fails
-  const finalStatus = decideClusterStatus({
-    safety_ok: summary.safety_ok,
-    is_ai_slop_media: false,
-    importance_score: summary.importance_score,
-    trust_level: 'rumor',
-    has_manual_item: true,
-  });
+  // Never publish unreadable placeholder links (e.g. empty Facebook/X links)
+  const finalStatus =
+    isSocialEmpty || summaryCheck.unreadable || summary.dang === false
+      ? 'hidden'
+      : decideClusterStatus({
+          safety_ok: summary.safety_ok,
+          is_ai_slop_media: false,
+          importance_score: summary.importance_score,
+          trust_level: 'rumor',
+          has_manual_item: true,
+          dang: summary.dang,
+        });
+  const submittedVia = input.submittedVia ?? 'web_manual';
 
   db.transaction(() => {
     db.prepare(`
@@ -487,8 +522,9 @@ export async function ingestManualNewsLink(
         id, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
         importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
         primary_media_type, hero_image_url, video_embed_url, source_links_json,
-        status, expires_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'rumor', ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+        status, is_interest, submitted_via, key_points_json, opportunities_json,
+        expires_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'rumor', ?, ?, ?, 0, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         headline_vi = excluded.headline_vi,
         summary_vi = excluded.summary_vi,
@@ -502,6 +538,10 @@ export async function ingestManualNewsLink(
         video_embed_url = COALESCE(excluded.video_embed_url, news_clusters.video_embed_url),
         source_links_json = excluded.source_links_json,
         status = excluded.status,
+        is_interest = 1,
+        submitted_via = COALESCE(excluded.submitted_via, news_clusters.submitted_via),
+        key_points_json = COALESCE(excluded.key_points_json, news_clusters.key_points_json),
+        opportunities_json = COALESCE(excluded.opportunities_json, news_clusters.opportunities_json),
         expires_at = excluded.expires_at,
         updated_at = excluded.updated_at
     `).run(
@@ -519,6 +559,9 @@ export async function ingestManualNewsLink(
       embedUrl,
       JSON.stringify(clusterDraft.source_links),
       finalStatus,
+      submittedVia,
+      summary.diem_chinh?.length ? JSON.stringify(summary.diem_chinh) : null,
+      summary.co_hoi_vi?.length ? JSON.stringify(summary.co_hoi_vi) : null,
       expiresAtIso,
       nowIso,
       nowIso,

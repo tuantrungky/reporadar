@@ -8,6 +8,7 @@ interface RepoThumbnailProps {
   aspectClass?: string;
   sizeClass?: string;
   priority?: boolean;
+  hideIfUnavailable?: boolean;
 }
 
 function getInitials(fullName: string): string {
@@ -25,18 +26,25 @@ export function RepoThumbnail({
   aspectClass = 'aspect-[16/9]',
   sizeClass = 'h-12 w-12',
   priority = false,
+  hideIfUnavailable = false,
 }: RepoThumbnailProps) {
-  const [src, setSrc] = useState(primaryUrl || fallbackAvatarUrl);
+  const hideCompactFallback = variant === 'compact' && hideIfUnavailable;
+  const initialSrc = hideCompactFallback ? primaryUrl : primaryUrl || fallbackAvatarUrl;
+  const [src, setSrc] = useState(initialSrc);
   const [fellBackToAvatar, setFellBackToAvatar] = useState(false);
   const [failedAll, setFailedAll] = useState(false);
 
   useEffect(() => {
-    setSrc(primaryUrl || fallbackAvatarUrl);
+    setSrc(hideCompactFallback ? primaryUrl : primaryUrl || fallbackAvatarUrl);
     setFellBackToAvatar(false);
     setFailedAll(false);
-  }, [primaryUrl, fallbackAvatarUrl]);
+  }, [primaryUrl, fallbackAvatarUrl, hideCompactFallback]);
 
   const handleError = () => {
+    if (hideCompactFallback) {
+      setFailedAll(true);
+      return;
+    }
     if (src !== fallbackAvatarUrl && fallbackAvatarUrl) {
       setSrc(fallbackAvatarUrl);
       setFellBackToAvatar(true);
@@ -76,6 +84,9 @@ export function RepoThumbnail({
   }
 
   if (failedAll || !src) {
+    if (hideCompactFallback) {
+      return null;
+    }
     return (
       <div
         aria-hidden="true"
@@ -93,7 +104,7 @@ export function RepoThumbnail({
       loading={priority ? 'eager' : 'lazy'}
       fetchPriority={priority ? 'high' : 'auto'}
       onError={handleError}
-      className={`shrink-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] object-cover ${sizeClass}`}
+      className={`shrink-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] object-contain ${sizeClass}`}
     />
   );
 }

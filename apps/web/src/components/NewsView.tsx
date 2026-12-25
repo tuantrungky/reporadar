@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   BookOpenCheck,
   Check,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   Inbox,
   Link2,
   Loader2,
+  MessageSquare,
   Play,
   RefreshCw,
   Rss,
@@ -22,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  backfillNewsInterests,
   backfillNewsMetadata,
   bulkUpdateNewsClusterStatus,
   fetchNewsBulkTaskStatus,
@@ -35,6 +38,7 @@ import {
   startNewsBulkTask,
   stopNewsBulkTask,
   stopNewsSync,
+  toggleNewsInterest,
   triggerNewsDeepDive,
   triggerNewsSync,
   updateNewsClusterStatus,
@@ -43,6 +47,8 @@ import type {
   NewsBulkTaskStatus,
   NewsClusterItem,
   NewsClusterStatus,
+  NewsComment,
+  NewsCommentsDiscussion,
   NewsRegion,
   NewsSourceItem,
   NewsSourceKind,
@@ -50,6 +56,7 @@ import type {
   NewsTrustLevel,
   RawNewsItem,
 } from '../types';
+import { detectCommentsPlatform, resolveTrustBadgeMeta } from '../utils/newsMeta';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
 import {
   PaginationBar,
@@ -78,25 +85,6 @@ function formatUpdatedAtVi(iso: string): string {
   } catch {
     return iso.slice(0, 16).replace('T', ' ');
   }
-}
-
-function trustBadge(trust: NewsTrustLevel): { label: string; cls: string } {
-  if (trust === 'official') {
-    return {
-      label: 'Chính thức',
-      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
-    };
-  }
-  if (trust === 'multi_source') {
-    return {
-      label: 'Nhiều nguồn',
-      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]',
-    };
-  }
-  return {
-    label: 'Tin đồn',
-    cls: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]',
-  };
 }
 
 function isSafeYoutubeNocookieEmbed(url: string | null): url is string {
@@ -185,20 +173,30 @@ function YoutubeLiteFacade({
   );
 }
 
-export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
-  const [statusTab, setStatusTab] = useState<StatusTabKey>('published');
+export function NewsView({
+  region = 'intl',
+  interestOnly = false,
+}: {
+  region?: NewsRegion;
+  interestOnly?: boolean;
+}) {
+  const [statusTab, setStatusTab] = useState<StatusTabKey>(interestOnly ? 'all' : 'published');
   const [mediaFilter, setMediaFilter] = useState<MediaFilterKey>('all');
   const [trustFilter, setTrustFilter] = useState<TrustFilterKey>('all');
   const [kindFilter, setKindFilter] = useState<'all' | NewsSourceKind>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [allSources, setAllSources] = useState<NewsSourceItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<SortKey>(region === 'vn' ? 'recent' : 'vn_gap');
+  const [sortBy, setSortBy] = useState<SortKey>(
+    interestOnly || region === 'vn' ? 'recent' : 'vn_gap',
+  );
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
   const [showRawModal, setShowRawModal] = useState(false);
   const [onlyNeedsRefresh, setOnlyNeedsRefresh] = useState(false);
   const [backfilling, setBackfilling] = useState(false);
+  const [backfillingInterests, setBackfillingInterests] = useState(false);
+  const [interestBusyId, setInterestBusyId] = useState<string | null>(null);
   const [resummarizeBusyId, setResummarizeBusyId] = useState<string | null>(null);
   const [bulkTaskStatus, setBulkTaskStatus] = useState<NewsBulkTaskStatus | null>(null);
   const [stoppingBulkTask, setStoppingBulkTask] = useState(false);
@@ -228,6 +226,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
   // Bulk selection + Detail drawer + Bulk deep-dive
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [drawerClusterId, setDrawerClusterId] = useState<string | null>(null);
+  const [drawerInitialScroll, setDrawerInitialScroll] = useState<'comments' | 'chat' | null>(null);
   const [deepDiveBusyId, setDeepDiveBusyId] = useState<string | null>(null);
   const [deepDiveError, setDeepDiveError] = useState<string | null>(null);
   const [deepDiveConfirm, setDeepDiveConfirm] = useState<{
@@ -254,8 +253,8 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
   }, []);
 
   const regionSources = useMemo(
-    () => allSources.filter((s) => s.region === region),
-    [allSources, region],
+    () => (interestOnly ? allSources : allSources.filter((s) => s.region === region)),
+    [allSources, interestOnly, region],
   );
 
   const loadClusters = useCallback(async () => {
@@ -263,7 +262,8 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     try {
       const res = await fetchNewsClusters({
         status: statusTab,
-        region,
+        region: interestOnly ? 'all' : region,
+        interest: interestOnly,
         media: mediaFilter,
         trust: trustFilter,
         kind: kindFilter,
@@ -290,7 +290,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     } finally {
       setLoading(false);
     }
-  }, [statusTab, region, mediaFilter, trustFilter, kindFilter, sourceFilter, searchQuery, sortBy]);
+  }, [statusTab, region, interestOnly, mediaFilter, trustFilter, kindFilter, sourceFilter, searchQuery, sortBy]);
 
   useEffect(() => {
     void loadClusters();
@@ -671,6 +671,73 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
     }
   };
 
+  const handleBackfillInterests = async () => {
+    setBackfillingInterests(true);
+    setFeedback(null);
+    try {
+      const res = await backfillNewsInterests();
+      setFeedback({
+        kind: 'ok',
+        text: `Đã lọc lại tin Telegram cũ: gắn nhãn Quan tâm cho ${res.updated} cụm tin.`,
+      });
+      await loadClusters();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không lọc lại được tin Telegram cũ.',
+      });
+    } finally {
+      setBackfillingInterests(false);
+    }
+  };
+
+  const handleToggleInterest = async (id: string, nextValue: boolean) => {
+    setInterestBusyId(id);
+    setFeedback(null);
+    try {
+      const res = await toggleNewsInterest(id, nextValue);
+      setItems((prev) => {
+        if (interestOnly && !res.is_interest) {
+          return prev.filter((item) => item.id !== id);
+        }
+        return prev.map((item) => (item.id === id ? { ...item, ...res.item, is_interest: res.is_interest } : item));
+      });
+      if (interestOnly && !res.is_interest && drawerClusterId === id) {
+        setDrawerClusterId(null);
+      }
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không cập nhật được trạng thái Quan tâm.',
+      });
+    } finally {
+      setInterestBusyId(null);
+    }
+  };
+
+  const handleCommentsFetched = useCallback(
+    (payload: {
+      clusterId: string;
+      comments: NewsComment[];
+      comments_discussion: NewsCommentsDiscussion | null;
+      comments_fetched_at: string | null;
+    }) => {
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === payload.clusterId
+            ? {
+                ...item,
+                comments: payload.comments,
+                comments_discussion: payload.comments_discussion,
+                comments_fetched_at: payload.comments_fetched_at,
+              }
+            : item,
+        ),
+      );
+    },
+    [],
+  );
+
   const handleStopSingleResummarize = () => {
     singleResummarizeAbortRef.current?.abort();
   };
@@ -897,19 +964,45 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
       <header className="flex flex-col gap-3 border-b border-[var(--border-hairline)] pb-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Rss size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            {interestOnly ? (
+              <Bookmark size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            ) : (
+              <Rss size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            )}
             <h1 className="type-h1 font-semibold text-[var(--text-primary)]">
-              {region === 'vn' ? 'Tin tức Việt Nam' : 'Tin tức Quốc tế'}
+              {interestOnly
+                ? 'Quan tâm (Telegram & đã lưu)'
+                : region === 'vn'
+                  ? 'Tin tức Việt Nam'
+                  : 'Tin tức Quốc tế'}
             </h1>
           </div>
           <p className="type-small mt-1 text-[var(--text-secondary)]">
-            {region === 'vn'
-              ? 'Tin công nghệ Việt Nam từ RSS/Web để đọc thư giãn; AI chỉ tóm tắt ngắn dưới 100 chữ.'
-              : 'Tổng hợp đa nguồn quốc tế, lọc nhiễu và duyệt trước khi xuất bản.'}
+            {interestOnly
+              ? 'Tổng hợp các bài viết gửi từ Telegram hoặc bạn đã đánh dấu Quan tâm để đọc sâu & hỏi đáp AI.'
+              : region === 'vn'
+                ? 'Tin công nghệ Việt Nam từ RSS/Web để đọc thư giãn; AI chỉ tóm tắt ngắn dưới 100 chữ.'
+                : 'Tổng hợp đa nguồn quốc tế, lọc nhiễu và duyệt trước khi xuất bản.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {interestOnly && (
+            <button
+              type="button"
+              disabled={backfillingInterests}
+              onClick={() => void handleBackfillInterests()}
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90 disabled:opacity-60"
+            >
+              {backfillingInterests ? (
+                <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+              ) : (
+                <RefreshCw size={14} strokeWidth={1.5} />
+              )}
+              <span>Lọc lại tin Telegram cũ</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={backfilling}
@@ -1487,7 +1580,8 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
 
           <div className="divide-y divide-[var(--border-hairline)]">
             {pagedItems.map((item, idx) => {
-              const badge = trustBadge(item.trust_level);
+              const badge = resolveTrustBadgeMeta(item);
+              const commentsPlatform = detectCommentsPlatform(item.source_links);
               const hasVideo =
                 item.primary_media_type === 'video' && isSafeYoutubeNocookieEmbed(item.video_embed_url);
               const isBusy = busyId === item.id;
@@ -1499,6 +1593,7 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                   key={item.id}
                   onClick={() => {
                     setDeepDiveError(null);
+                    setDrawerInitialScroll(null);
                     setDrawerClusterId(item.id);
                   }}
                   className="radar-transition-surface group cursor-pointer space-y-2.5 py-4 first:pt-2 hover:bg-[var(--bg-surface)]/50"
@@ -1621,6 +1716,45 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            disabled={interestBusyId === item.id}
+                            aria-pressed={Boolean(item.is_interest)}
+                            onClick={() => void handleToggleInterest(item.id, !item.is_interest)}
+                            className={`radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border px-2.5 text-[12px] font-medium disabled:opacity-50 ${
+                              item.is_interest
+                                ? 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <Bookmark
+                              size={13}
+                              strokeWidth={1.5}
+                              className={item.is_interest ? 'fill-current' : ''}
+                            />
+                            <span>{item.is_interest ? 'Đã lưu' : 'Quan tâm'}</span>
+                          </button>
+
+                          {commentsPlatform && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeepDiveError(null);
+                                setDrawerInitialScroll('comments');
+                                setDrawerClusterId(item.id);
+                              }}
+                              className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+                            >
+                              <MessageSquare size={13} strokeWidth={1.5} />
+                              <span>
+                                Comment
+                                {item.comments && item.comments.length > 0
+                                  ? ` (${item.comments.length})`
+                                  : ''}
+                              </span>
+                            </button>
+                          )}
+
                           {item.status !== 'published' && (
                             <button
                               type="button"
@@ -1747,14 +1881,20 @@ export function NewsView({ region = 'intl' }: { region?: NewsRegion }) {
       <NewsDetailDrawer
         cluster={drawerCluster}
         busy={Boolean(drawerCluster && busyId === drawerCluster.id)}
+        interestBusy={Boolean(drawerCluster && interestBusyId === drawerCluster.id)}
         deepDiving={Boolean(drawerCluster && deepDiveBusyId === drawerCluster.id)}
         resummarizing={Boolean(drawerCluster && resummarizeBusyId === drawerCluster.id)}
         deepDiveError={deepDiveError}
+        initialScrollTarget={drawerInitialScroll}
+        onClearInitialScroll={() => setDrawerInitialScroll(null)}
         onClose={() => {
           setDeepDiveError(null);
+          setDrawerInitialScroll(null);
           setDrawerClusterId(null);
         }}
         onModerate={(id, status) => void handleModerate(id, status)}
+        onToggleInterest={(id, nextValue) => void handleToggleInterest(id, nextValue)}
+        onCommentsFetched={handleCommentsFetched}
         onDeepDive={(id) => void handleDeepDive(id)}
         onStopDeepDive={handleStopSingleDeepDive}
         onResummarize={(id) => void handleResummarizeOne(id)}

@@ -400,6 +400,43 @@ RepoRadar/
 - [ ] Chèn tối đa 1 đến 2 tin nổi bật vào "Sáng nay 5 phút", giữ nguyên điểm kết thúc "đủ rồi".
 - [ ] Cân nhắc trình duyệt ẩn dạng container riêng, chỉ khi có nguồn quan trọng không lấy được bằng cách nhẹ.
 
+### Chặng 6 (Đề xuất kiến trúc): Auto-Render Video Ngắn Đa Ngôn Ngữ & Bộ Não Obsidian
+> Mục tiêu: Chuyển hóa dữ liệu **đã duyệt + đã lọc cơ hội (`opportunities`)** từ RepoRadar thành 2 tài sản dài hạn: (1) video Short/Reel đa ngôn ngữ, đa subtitle đăng YouTube Shorts & TikTok; (2) mạng lưới tri thức ("nơ-ron" liên kết) trong Obsidian chạy trên `AISSUbuntu (10.170.112.115)`.
+
+#### 6A. Pipeline Auto-Render Short/Reel Đa Ngôn Ngữ (YouTube Shorts / TikTok)
+- **Tách container render khỏi `reporadar` (bắt buộc):** Giữ container `reporadar` nhẹ (`Dockerfile.lite`, không FFmpeg/Chromium nặng). Dựng service phụ **`radar-video-worker`** chạy trên `AISSUbuntu (10.170.112.115)` (tận dụng cùng máy với Strata GPU/CPU và OpenMotion/Remotion nếu cần).
+- **Nguồn đầu vào chuẩn hóa (Export JSON):**
+  - Lấy từ các bài Quốc Tế / Repo đã duyệt có `importance_score >= 70` (hoặc được đánh dấu `is_interest = 1`).
+  - Dùng sẵn các trường có cấu trúc đã thêm ở v9: `headline_vi`, `summary_vi`, `key_points[]`, **`opportunities[]`**, `takeaway_vi`, `hero_image_url`, `source_links[]` và kết quả `comments_discussion` (nếu là Reddit/YouTube).
+- **Cấu trúc kịch bản 45–60 giây (JSON Script Pack):**
+  - `0–3s` **Hook** (1 câu gây tò mò từ `headline_vi` / nghịch lý thực tế)
+  - `3–15s` **Chuyện gì vừa xảy ra?** (2–3 ý ngắn từ `key_points`)
+  - `15–35s` **Cơ hội thực chiến (`opportunities`)** — góc áp dụng / kiếm tiền / tự động hóa / lợi thế sớm tại VN
+  - `35–50s` **Góc phản biện / lưu ý** (từ `comments_discussion` hoặc `rui_ro`)
+  - `50–60s` **CTA + nguồn trích dẫn** (tên nguồn + link RepoRadar)
+- **Đa ngôn ngữ & đa subtitle (chốt giai đoạn 1: Tiếng Việt + phụ đề Tiếng Việt trước):**
+  - Dùng **`Leonxlnx/cinetic`** (Remotion + FFmpeg, code-first TypeScript) chạy trên `AISSUbuntu (10.170.112.115)`, kết hợp **`edge-tts`** (`vi-VN-NamMinhNeural` / `vi-VN-HoaiMyNeural`, tùy chọn **`VieNeu-TTS`** local) và **`faster-whisper`** / **`whisper.cpp`** khi cần timestamp cấp độ từ.
+  - RepoRadar xuất sẵn **Cinetic Video Brief + JSON Script Pack + file `.srt` tiếng Việt** qua `POST /api/news/clusters/:id/video-brief` (`worker/video/cinetic-brief.ts`). Sau khi ổn định bản Việt mới mở rộng song ngữ `en` / `ja` / `es`.
+- **Kiểm soát chất lượng & bản quyền trước khi đăng:**
+  - Chặn ký tự CJK lọt vào bản `vi`/`en` (`hasCjkChars`), kiểm tra độ dài hook/subtitle, luôn ghi rõ nguồn gốc + nhãn *"Tổng hợp bởi AI"*.
+  - Xuất ở trạng thái **`draft` / hàng đợi duyệt** (gửi video preview qua Telegram cho chủ sở hữu bấm Duyệt trước khi đẩy lên YouTube/TikTok).
+
+#### 6B. Bộ Não Ghi Nhớ Obsidian ("Nơ-ron" tri thức) trên `AISSUbuntu (10.170.112.115)`
+- **Lưu trữ chuẩn hóa Markdown + YAML Frontmatter + Wikilinks `[[...]]`:**
+  - Mỗi bài báo/repo đã duyệt xuất thành 1 file `.md` trong vault Obsidian:
+    - `01_Repos/owner__repo.md`
+    - `02_News_Intl/YYYY-MM-DD__slug.md`
+    - `03_News_VN/YYYY-MM-DD__slug.md`
+    - `04_Interests/YYYY-MM-DD__slug.md` (các tin Telegram / đánh dấu **Quan tâm**)
+    - `05_Entities/` (tự động tạo note thực thể như `[[MCP]]`, `[[OpenAI]]`, `[[Qwen]]`, `[[Cloudflare]]`, `[[Strata]]` để tạo đồ thị nơ-ron Graph View!).
+- **Tối ưu cho AI & tra cứu tương lai (Dataview + Smart Connections + Strata):**
+  - Frontmatter gồm `id`, `type`, `region`, `source`, `trust_level`, `importance_score`, `is_interest`, `tags`, `opportunities`, `created`, `url`.
+  - Liên kết chéo tự động giữa Repo ↔ Tin Quốc Tế ↔ Tin Việt Nam ↔ Comment cộng đồng → tra cứu bằng **Graph View**, **Dataview** và tìm kiếm ngữ nghĩa (**Smart Connections** / Qdrant).
+- **3 phương án kết nối RepoRadar NAS → Obsidian `AISSUbuntu (10.170.112.115)`:**
+  1. **Khuyên dùng (đơn giản & real-time):** Cài plugin **Obsidian Local REST API** trên `AISSUbuntu` (chỉ mở trong LAN `10.170.112.x` + API Key) → RepoRadar gọi `PUT /vault/<path>.md` ngay khi bài được duyệt.
+  2. **Đáng tin cậy cho headless/Docker:** Dùng **Syncthing** (hoặc **SSH/SFTP** mount folder vault) — RepoRadar ghi file `.md` vào thư mục `/data/obsidian-out/`, Syncthing tự đồng bộ sang vault trên `AISSUbuntu` và điện thoại.
+  3. **Quản lý lịch sử & backup:** **Git repo riêng** cho Obsidian Vault — worker commit/push `.md` định kỳ, `obsidian-git` tự pull trên `AISSUbuntu`.
+
 ### Checklist sẵn sàng chạy thực tế (Linux server / Synology NAS)
 - [x] Đã deploy Stack `reporadar` trên Portainer Synology NAS (`http://<NAS_IP>:8095`, `Dockerfile.lite`, `Running / healthy`, `TZ=Asia/Ho_Chi_Minh`, `cron=30 5 * * *; 1 12 * * *; 1 15 * * *`).
 - [ ] Nhập `GITHUB_TOKEN` (Fine-grained PAT public read-only) & `VERCEL_PUBLISH_TOKEN` trong `Cài đặt` trên NAS, bật `VERCEL_AUTO_PUBLISH=true`.

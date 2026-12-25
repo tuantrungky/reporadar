@@ -29,10 +29,14 @@ import { ThemePicker } from './components/ThemePicker';
 import {
   formatCompactDateVi,
   loadReadRepoIds,
+  loadSavedNewsIds,
+  loadSavedRepoIds,
   noveltyLabelVi,
   persistReadRepoId,
   pickMorningFiveStories,
   resolveEditorialV2,
+  toggleSavedNewsId,
+  toggleSavedRepoId,
   translateArtifactType,
 } from './editorial';
 import { renderSafeInlineMarkdown } from './sanitize';
@@ -44,7 +48,7 @@ import type {
   PublicDigestSnapshot,
 } from './types';
 
-type RootView = 'repo' | 'news' | 'vn';
+type RootView = 'repo' | 'news' | 'vn' | 'interests';
 type FeedTab = 'morning' | 'watchlist' | 'top10' | 'featured';
 type SortKey = 'editorial' | 'newest' | 'fit' | 'rank' | 'stars' | 'stars_1d' | 'stars_7d';
 
@@ -110,11 +114,14 @@ export function App() {
   const initialRepoOpenedRef = useRef(false);
 
   const [readRepoIds, setReadRepoIds] = useState<Set<string>>(loadReadRepoIds);
+  const [savedRepoIds, setSavedRepoIds] = useState<Set<string>>(loadSavedRepoIds);
+  const [savedNewsIds, setSavedNewsIds] = useState<Set<string>>(loadSavedNewsIds);
   const [rootView, setRootView] = useState<RootView>(() => {
     try {
       const v = new URLSearchParams(window.location.search).get('view');
       if (v === 'vn') return 'vn';
       if (v === 'news') return 'news';
+      if (v === 'interests') return 'interests';
       return 'repo';
     } catch {
       return 'repo';
@@ -151,6 +158,14 @@ export function App() {
     setReadRepoIds((prev) => persistReadRepoId(prev, fullName));
   }, []);
 
+  const handleToggleSaveRepo = useCallback((fullName: string) => {
+    setSavedRepoIds((prev) => toggleSavedRepoId(prev, fullName));
+  }, []);
+
+  const handleToggleSaveNews = useCallback((id: string) => {
+    setSavedNewsIds((prev) => toggleSavedNewsId(prev, id));
+  }, []);
+
   const handleOpenCard = useCallback(
     (card: PublicDigestRepoCard) => {
       setOpenedViaDeepLink(false);
@@ -181,10 +196,12 @@ export function App() {
   useEffect(() => {
     try {
       const url = new URL(window.location.href);
-      if (rootView === 'news' || rootView === 'vn') {
+      if (rootView === 'news' || rootView === 'vn' || rootView === 'interests') {
         url.searchParams.set('view', rootView);
         url.searchParams.delete('filter');
-        url.searchParams.delete('repo');
+        if (rootView !== 'interests') {
+          url.searchParams.delete('repo');
+        }
         // Note: `tin` query param is owned exclusively by useDrawerBackTrap.
       } else {
         url.searchParams.delete('view');
@@ -337,6 +354,23 @@ export function App() {
     return [...list].sort(sortCards(sKey, sOrd));
   }, [matchesFilters, snapshot, sortBy, sortOrder]);
 
+  const savedRepos = useMemo(() => {
+    if (!snapshot || savedRepoIds.size === 0) return [];
+    const map = new Map<string, PublicDigestRepoCard>();
+    for (const c of [
+      ...snapshot.watchlist_items,
+      ...snapshot.top10_goodailist,
+      ...snapshot.featured_analyzed,
+    ]) {
+      if (!savedRepoIds.has(c.full_name)) continue;
+      const k = c.full_name.toLowerCase();
+      if (!map.has(k) || (!map.get(k)?.article && c.article)) {
+        map.set(k, c);
+      }
+    }
+    return Array.from(map.values());
+  }, [savedRepoIds, snapshot]);
+
   useEffect(() => {
     setPage(1);
   }, [activeTab, artifactType, rootView, searchQuery, selectedDate, sortBy, sortOrder, pageSize]);
@@ -443,7 +477,7 @@ export function App() {
       >
         <div className="flex items-start justify-between gap-3.5">
           <div className="min-w-0 flex-1 space-y-1.5">
-            {/* Meta hierarchy: owner · Loại · Mới hôm nay (+ optional contextual rank) */}
+            {/* Meta hierarchy: Loại · Mới hôm nay (+ optional contextual rank) */}
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
               {!isRead && (
                 <span
@@ -451,8 +485,6 @@ export function App() {
                   className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
                 />
               )}
-              <span className="font-medium text-[var(--text-secondary)]">{card.owner}</span>
-              <span>·</span>
               <span>{translateArtifactType(card.artifact_type)}</span>
               <span>·</span>
               <span className={novelty.isFresh ? 'text-[var(--sem-positive)]' : ''}>
@@ -466,7 +498,7 @@ export function App() {
               )}
             </div>
 
-            {/* 2-line wrapping title */}
+            {/* 3-line wrapping title */}
             <button
               type="button"
               onClick={(e) => {
@@ -477,7 +509,7 @@ export function App() {
                 isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
               }`}
             >
-              <h3 className="type-title line-clamp-2 font-semibold text-inherit">
+              <h3 className="type-title line-clamp-3 font-semibold text-inherit">
                 {editorial.headline}
               </h3>
             </button>
@@ -493,28 +525,30 @@ export function App() {
             />
 
             {/* Metrics, Fit score popover, collapsed risk chip, compact GitHub icon */}
-            <div className="flex flex-wrap items-center gap-2 pt-1 text-[12px] text-[var(--text-muted)]">
-              <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                <Star size={12} strokeWidth={1.5} />
-                {card.stars.toLocaleString('en-US')}
-              </span>
-              <span className="num-tabular text-[var(--sem-positive)]">+{card.stars_1d}</span>
+            <div className="flex items-center justify-between gap-2 pt-1 text-[12px] text-[var(--text-muted)]">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                  <Star size={12} strokeWidth={1.5} />
+                  {card.stars.toLocaleString('en-US')}
+                </span>
+                <span className="num-tabular text-[var(--sem-positive)]">+{card.stars_1d}</span>
 
-              {renderScoreButton(card, options.scopeKey)}
+                {renderScoreButton(card, options.scopeKey)}
 
-              {card.risk_flags.length > 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenCard(card);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)] hover:opacity-90"
-                >
-                  <TriangleAlert size={11} strokeWidth={1.5} />
-                  <span>{card.risk_flags.length} lưu ý</span>
-                </button>
-              )}
+                {card.risk_flags.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenCard(card);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)] hover:opacity-90"
+                  >
+                    <TriangleAlert size={11} strokeWidth={1.5} />
+                    <span>{card.risk_flags.length} lưu ý</span>
+                  </button>
+                )}
+              </div>
 
               <a
                 href={card.github_url}
@@ -526,14 +560,14 @@ export function App() {
                 }}
                 aria-label={`Mở ${card.full_name} trên GitHub`}
                 title="Mở trên GitHub"
-                className="ml-auto inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className="inline-flex h-9 w-9 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <ExternalLink size={13} strokeWidth={1.5} />
               </a>
             </div>
           </div>
 
-          {options.showRightThumb && (
+          {options.showRightThumb && Boolean(card.preview_image_url) && (
             <div className="shrink-0 pt-1">
               <RepoThumbnail
                 variant="compact"
@@ -542,6 +576,7 @@ export function App() {
                 fallbackAvatarUrl={card.owner_avatar_url}
                 fullName={card.full_name}
                 priority={options.priorityThumb}
+                hideIfUnavailable
               />
             </div>
           )}
@@ -578,8 +613,6 @@ export function App() {
                 className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
               />
             )}
-            <span className="font-medium text-[var(--text-secondary)]">{card.owner}</span>
-            <span>·</span>
             <span>{translateArtifactType(card.artifact_type)}</span>
             <span>·</span>
             <span className={novelty.isFresh ? 'text-[var(--sem-positive)]' : ''}>{novelty.label}</span>
@@ -601,7 +634,7 @@ export function App() {
               isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
             }`}
           >
-            <h3 className="type-lead line-clamp-2 font-semibold text-inherit">
+            <h3 className="type-lead line-clamp-3 font-semibold text-inherit">
               {editorial.headline}
             </h3>
           </button>
@@ -615,28 +648,30 @@ export function App() {
             dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
           />
 
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-[12px] text-[var(--text-muted)]">
-            <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
-              <Star size={12} strokeWidth={1.5} />
-              {card.stars.toLocaleString('en-US')}
-            </span>
-            <span className="num-tabular text-[var(--sem-positive)]">+{card.stars_1d}</span>
+          <div className="flex items-center justify-between gap-2 pt-1 text-[12px] text-[var(--text-muted)]">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                <Star size={12} strokeWidth={1.5} />
+                {card.stars.toLocaleString('en-US')}
+              </span>
+              <span className="num-tabular text-[var(--sem-positive)]">+{card.stars_1d}</span>
 
-            {renderScoreButton(card, 'lead')}
+              {renderScoreButton(card, 'lead')}
 
-            {card.risk_flags.length > 0 && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleOpenCard(card);
-                }}
-                className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]"
-              >
-                <TriangleAlert size={11} strokeWidth={1.5} />
-                <span>{card.risk_flags.length} lưu ý</span>
-              </button>
-            )}
+              {card.risk_flags.length > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleOpenCard(card);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]"
+                >
+                  <TriangleAlert size={11} strokeWidth={1.5} />
+                  <span>{card.risk_flags.length} lưu ý</span>
+                </button>
+              )}
+            </div>
 
             <a
               href={card.github_url}
@@ -648,7 +683,7 @@ export function App() {
               }}
               aria-label={`Mở ${card.full_name} trên GitHub`}
               title="Mở trên GitHub"
-              className="ml-auto inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className="inline-flex h-9 w-9 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
               <ExternalLink size={13} strokeWidth={1.5} />
             </a>
@@ -724,6 +759,19 @@ export function App() {
               >
                 Việt Nam
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={rootView === 'interests'}
+                onClick={() => setRootView('interests')}
+                className={`radar-transition-surface whitespace-nowrap rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                  rootView === 'interests'
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Quan tâm
+              </button>
             </div>
           </div>
 
@@ -741,7 +789,7 @@ export function App() {
               <option value="latest">Số mới nhất</option>
               {editions.map((ed) => (
                 <option key={ed.date} value={ed.date}>
-                  Số báo {formatCompactDateVi(ed.date)}
+                  {formatCompactDateVi(ed.date)}
                 </option>
               ))}
             </select>
@@ -752,18 +800,18 @@ export function App() {
           </div>
         </div>
 
-        {/* Mobile-only full-width Repo / Quốc tế / Việt Nam switcher (zero overlap even at 320px) */}
+        {/* Mobile-only full-width Repo / Quốc tế / Việt Nam / Quan tâm switcher */}
         <div
           role="tablist"
           aria-label="Chuyển đổi mục Báo sáng"
-          className="mx-auto grid max-w-[960px] grid-cols-3 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
+          className="mx-auto grid max-w-[960px] grid-cols-4 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
         >
           <button
             type="button"
             role="tab"
             aria-selected={rootView === 'repo'}
             onClick={() => setRootView('repo')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border text-[13px] font-medium ${
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border px-1 text-[12px] font-medium ${
               rootView === 'repo'
                 ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
@@ -776,7 +824,7 @@ export function App() {
             role="tab"
             aria-selected={rootView === 'news'}
             onClick={() => setRootView('news')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border text-[13px] font-medium ${
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border px-1 text-[12px] font-medium ${
               rootView === 'news'
                 ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
@@ -789,13 +837,26 @@ export function App() {
             role="tab"
             aria-selected={rootView === 'vn'}
             onClick={() => setRootView('vn')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border text-[13px] font-medium ${
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border px-1 text-[12px] font-medium ${
               rootView === 'vn'
                 ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
             }`}
           >
             Việt Nam
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rootView === 'interests'}
+            onClick={() => setRootView('interests')}
+            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border px-1 text-[12px] font-medium ${
+              rootView === 'interests'
+                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+            }`}
+          >
+            Quan tâm
           </button>
         </div>
 
@@ -969,10 +1030,50 @@ export function App() {
       </header>
 
       <main className="safe-bottom mx-auto max-w-[960px] space-y-8 px-3 py-5 sm:px-4">
-        {rootView === 'news' || rootView === 'vn' ? (
+        {rootView === 'interests' ? (
+          <div className="space-y-8">
+            <section aria-label="Repo đã lưu" className="space-y-3">
+              <div className="flex items-center justify-between border-b border-[var(--border-strong)] pb-2">
+                <h1 className="type-h1 font-semibold text-[var(--text-primary)]">Repo đã lưu</h1>
+                <span className="type-meta num-tabular text-[var(--text-muted)]">
+                  {savedRepos.length} mục
+                </span>
+              </div>
+              {savedRepos.length === 0 ? (
+                <p className="type-small py-3 text-[var(--text-muted)]">
+                  Chưa có repo nào được lưu trong số báo này. Mở bài phân tích và nhấn biểu tượng đánh dấu để lưu.
+                </p>
+              ) : (
+                <div>
+                  {savedRepos.map((c, idx) =>
+                    renderStoryRow(c, {
+                      scopeKey: 'interests-repo',
+                      showRankContext: true,
+                      showRightThumb: true,
+                      priorityThumb: idx === 0,
+                    }),
+                  )}
+                </div>
+              )}
+            </section>
+
+            <NewsTab
+              key="news-tab-interests"
+              interestOnly
+              savedNewsIds={savedNewsIds}
+              onToggleSaveNews={handleToggleSaveNews}
+              selectedDate={selectedDate}
+              initialFocusId={focusNewsId}
+              onSelectFocusId={(id) => setFocusNewsId(id)}
+              onClearFocusId={() => setFocusNewsId(null)}
+            />
+          </div>
+        ) : rootView === 'news' || rootView === 'vn' ? (
           <NewsTab
             key={`news-tab-${rootView}`}
             region={rootView === 'vn' ? 'vn' : 'intl'}
+            savedNewsIds={savedNewsIds}
+            onToggleSaveNews={handleToggleSaveNews}
             selectedDate={selectedDate}
             initialFocusId={focusNewsId}
             onSelectFocusId={(id) => setFocusNewsId(id)}
@@ -1226,6 +1327,8 @@ export function App() {
         editionDate={snapshot?.edition_date}
         isArchiveEdition={selectedDate !== 'latest'}
         isDeepLink={openedViaDeepLink}
+        isSaved={drawerCard ? savedRepoIds.has(drawerCard.full_name) : false}
+        onToggleSave={handleToggleSaveRepo}
         onClose={handleCloseDrawer}
       />
       <Analytics />

@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
   Check,
   ExternalLink,
   Flag,
@@ -8,17 +9,24 @@ import {
   Share2,
 } from 'lucide-react';
 import { trackSafe } from '../analytics';
+import {
+  estimateReadingMinutes,
+  parseDetailBlocks,
+  resolveTrustBadgeMeta,
+  trustBadgeToneClass,
+} from '../editorial';
 import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
 import type { NewsDeepAnalysis, PublicNewsCluster } from '../types';
 import { BackToTopButton } from './BackToTopButton';
-
-const NEWS_EXTRA_PARAMS = { view: 'news' };
 
 interface NewsDetailDrawerProps {
   cluster: PublicNewsCluster | null;
   editionDate?: string;
   isArchiveEdition?: boolean;
   isDeepLink?: boolean;
+  viewParam?: 'news' | 'vn' | 'interests';
+  isSaved?: boolean;
+  onToggleSave?: (id: string) => void;
   onClose: () => void;
 }
 
@@ -37,25 +45,6 @@ function formatUpdatedTimeVi(iso: string): string {
   } catch {
     return iso.slice(0, 16).replace('T', ' ');
   }
-}
-
-function trustBadge(trust: PublicNewsCluster['trust_level']): { label: string; cls: string } {
-  if (trust === 'official') {
-    return {
-      label: 'Chính thức',
-      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
-    };
-  }
-  if (trust === 'multi_source') {
-    return {
-      label: 'Nhiều nguồn',
-      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]',
-    };
-  }
-  return {
-    label: 'Tin đồn',
-    cls: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]',
-  };
 }
 
 function isSafeHttpsUrl(url: string | null): url is string {
@@ -419,30 +408,44 @@ export function NewsDetailDrawer({
   editionDate,
   isArchiveEdition = false,
   isDeepLink = false,
+  viewParam = 'news',
+  isSaved = false,
+  onToggleSave,
   onClose,
 }: NewsDetailDrawerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const extraParams = useMemo(() => ({ view: viewParam }), [viewParam]);
   const { requestClose, panelStyle, swipeHandlers } = useDrawerBackTrap({
     drawerKey: cluster ? `tin:${cluster.id}` : null,
     isDeepLink,
     urlParam: 'tin',
     urlValue: cluster?.id ?? null,
-    extraParams: NEWS_EXTRA_PARAMS,
+    extraParams,
     onClose,
   });
 
   if (!cluster) return null;
 
   const isVn = cluster.region === 'vn';
-  const badge = trustBadge(cluster.trust_level);
+  const badge = resolveTrustBadgeMeta(cluster.trust_level, cluster.source_links);
+  const badgeCls = trustBadgeToneClass(badge.variant);
   const hasVideo =
     cluster.primary_media_type === 'video' &&
     isSafeYoutubeNocookieEmbed(cluster.video_embed_url);
-  const detailText = isVn ? (cluster.detail_vi ?? '').trim() : (cluster.detail_vi ?? '').trim() || cluster.summary_vi;
-  const paragraphs = detailText
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const detailText = (cluster.detail_vi ?? '').trim();
+  const detailBlocks = parseDetailBlocks(detailText);
+  const keyPoints = (cluster.key_points ?? []).map((item) => item.trim()).filter(Boolean);
+  const opportunities = (cluster.opportunities ?? []).map((item) => item.trim()).filter(Boolean);
+  const readingMinutes = estimateReadingMinutes(
+    [
+      cluster.headline_vi,
+      cluster.summary_vi,
+      detailText,
+      cluster.takeaway_vi,
+      ...keyPoints,
+      ...opportunities,
+    ].join(' '),
+  );
 
   return (
     <div
@@ -472,6 +475,27 @@ export function NewsDetailDrawer({
           </button>
 
           <div className="flex items-center gap-2">
+            {onToggleSave && (
+              <button
+                type="button"
+                onClick={() => onToggleSave(cluster.id)}
+                aria-pressed={isSaved}
+                aria-label={isSaved ? 'Bỏ khỏi mục Quan tâm' : 'Lưu vào mục Quan tâm'}
+                title={isSaved ? 'Đã lưu vào Quan tâm' : 'Lưu vào Quan tâm'}
+                className={`radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium ${
+                  isSaved
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                <Bookmark
+                  size={14}
+                  strokeWidth={1.5}
+                  className={isSaved ? 'fill-current text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'}
+                />
+                <span className="hidden sm:inline">{isSaved ? 'Đã lưu' : 'Quan tâm'}</span>
+              </button>
+            )}
             <ShareNewsLinkButton
               id={cluster.id}
               editionDate={editionDate}
@@ -500,7 +524,7 @@ export function NewsDetailDrawer({
               {!isVn && (
                 <>
                   <span
-                    className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
+                    className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badgeCls}`}
                   >
                     {badge.label}
                   </span>
@@ -525,11 +549,18 @@ export function NewsDetailDrawer({
               <span className="num-tabular">
                 Cập nhật lúc {formatUpdatedTimeVi(cluster.updated_at)}
               </span>
+              <span className="num-tabular">~{readingMinutes} phút đọc</span>
             </div>
 
             <h2 className="type-lead break-words font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               {cluster.headline_vi}
             </h2>
+
+            {!isVn && cluster.summary_vi && (
+              <p className="type-body leading-[1.6] text-[var(--text-secondary)]">
+                {cluster.summary_vi}
+              </p>
+            )}
 
             {isVn && cluster.summary_vi && (
               <aside
@@ -576,27 +607,71 @@ export function NewsDetailDrawer({
             </section>
           )}
 
-          <section
-            aria-label={isVn ? 'Nội dung gốc từ RSS/Web' : 'Nội dung tóm tắt chi tiết'}
-            className="type-body min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 text-[var(--text-primary)]"
-          >
-            {isVn && (
-              <h3 className="type-small font-semibold text-[var(--text-secondary)]">
-                Nội dung từ nguồn RSS/Web
-              </h3>
-            )}
-            {paragraphs.length > 0 ? (
-              paragraphs.map((paragraph, idx) => (
-                <p key={idx} className="break-words text-[var(--text-primary)]">
-                  {paragraph}
+          {keyPoints.length > 0 && (
+            <section
+              aria-label="Điểm chính"
+              className="space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-3.5"
+            >
+              <h3 className="type-small font-semibold text-[var(--text-primary)]">Điểm chính</h3>
+              <ul className="type-small list-disc space-y-1.5 pl-5 text-[var(--text-secondary)]">
+                {keyPoints.map((point, idx) => (
+                  <li key={idx} className="break-words">
+                    {point}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {!isVn && opportunities.length > 0 && (
+            <section
+              aria-label="Cơ hội ứng dụng"
+              className="space-y-2 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-4 py-3.5"
+            >
+              <h3 className="type-small font-semibold text-[var(--accent-text)]">Cơ hội ứng dụng</h3>
+              <ul className="type-small list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
+                {opportunities.map((item, idx) => (
+                  <li key={idx} className="break-words">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {(detailBlocks.length > 0 || isVn) && (
+            <section
+              aria-label={isVn ? 'Nội dung gốc từ RSS/Web' : 'Nội dung tóm tắt chi tiết'}
+              className="type-body min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 text-[var(--text-primary)]"
+            >
+              {isVn && (
+                <h3 className="type-small font-semibold text-[var(--text-secondary)]">
+                  Nội dung từ nguồn RSS/Web
+                </h3>
+              )}
+              {detailBlocks.length > 0 ? (
+                detailBlocks.map((block, idx) =>
+                  block.type === 'list' ? (
+                    <ul key={idx} className="list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
+                      {block.items.map((item, itemIdx) => (
+                        <li key={itemIdx} className="break-words">
+                          {item}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p key={idx} className="break-words text-[var(--text-primary)]">
+                      {block.text}
+                    </p>
+                  ),
+                )
+              ) : (
+                <p className="type-small text-[var(--text-muted)]">
+                  Bản tin RSS gốc không kèm nội dung dài. Mở liên kết nguồn bên dưới để đọc đầy đủ.
                 </p>
-              ))
-            ) : (
-              <p className="type-small text-[var(--text-muted)]">
-                Bản tin RSS gốc không kèm nội dung dài. Mở liên kết nguồn bên dưới để đọc đầy đủ.
-              </p>
-            )}
-          </section>
+              )}
+            </section>
+          )}
 
           {cluster.source_links.length > 0 && (
             <section aria-label="Nguồn tham khảo" className="space-y-2 border-b border-[var(--border-hairline)] pb-5">

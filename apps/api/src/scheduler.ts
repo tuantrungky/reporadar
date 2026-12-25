@@ -27,6 +27,7 @@ import {
   formatCronScheduleTimes,
   getEffectiveConfig,
   maybeSendTelegramBroadcast,
+  maybeSendTelegramNewsBroadcast,
   parseCronExpressions,
   toSyncPipelineConfig,
 } from './settings.js';
@@ -558,16 +559,24 @@ async function runPrioritySyncRun(
             effective.telegramBotToken ?? '',
           ],
         });
-        const pubRes = await publishSnapshotToVercel(
-          snapshot,
-          effective.vercelPublishUrl,
-          effective.vercelPublishToken,
-        );
-        notes.push(pubRes.ok ? `vercel=ok(${pubRes.edition_date})` : `vercel=err(${pubRes.error ?? 'failed'})`);
-        if (pubRes.ok) {
-          const tgRes = await maybeSendTelegramBroadcast(db, effective, snapshot);
-          if (tgRes.attempted) {
-            notes.push(tgRes.ok ? 'tg=ok' : `tg=err(${tgRes.error ?? 'failed'})`);
+        const totalDigestItems =
+          snapshot.watchlist_items.length +
+          snapshot.top10_goodailist.length +
+          snapshot.featured_analyzed.length;
+        if (totalDigestItems === 0) {
+          notes.push('vercel=skipped(empty_snapshot)');
+        } else {
+          const pubRes = await publishSnapshotToVercel(
+            snapshot,
+            effective.vercelPublishUrl,
+            effective.vercelPublishToken,
+          );
+          notes.push(pubRes.ok ? `vercel=ok(${pubRes.edition_date})` : `vercel=err(${pubRes.error ?? 'failed'})`);
+          if (pubRes.ok) {
+            const tgRes = await maybeSendTelegramBroadcast(db, effective, snapshot);
+            if (tgRes.attempted) {
+              notes.push(tgRes.ok ? 'tg=ok' : `tg=err(${tgRes.error ?? 'failed'})`);
+            }
           }
         }
       } catch (pubErr) {
@@ -761,31 +770,63 @@ export async function executeNewsSyncRun(
             effective.telegramBotToken ?? '',
           ],
         });
-        const pubRes = await publishNewsSnapshotToVercel(
-          snapshot,
-          effective.vercelPublishUrl,
-          effective.vercelPublishToken,
-        );
-        result.notes.push(
-          pubRes.ok
-            ? `news_vercel=ok(${pubRes.count})`
-            : `news_vercel=err(${pubRes.error ?? 'failed'})`,
-        );
-        newsSyncStatus = {
-          ...newsSyncStatus,
-          recentLogs: [
-            ...newsSyncStatus.recentLogs,
+        if (snapshot.clusters.length === 0) {
+          result.notes.push('news_vercel=skipped(empty_snapshot)');
+          newsSyncStatus = {
+            ...newsSyncStatus,
+            recentLogs: [
+              ...newsSyncStatus.recentLogs,
+              'Bỏ qua xuất bản Vercel vì không có cụm tin đã duyệt (giữ nguyên số báo cũ).',
+            ].slice(-12),
+          };
+        } else {
+          const pubRes = await publishNewsSnapshotToVercel(
+            snapshot,
+            effective.vercelPublishUrl,
+            effective.vercelPublishToken,
+          );
+          result.notes.push(
             pubRes.ok
-              ? `Đã xuất bản ${pubRes.count} cụm tin lên Vercel`
-              : `Lỗi xuất bản Vercel: ${pubRes.error ?? 'failed'}`,
-          ].slice(-12),
-        };
+              ? `news_vercel=ok(${pubRes.count})`
+              : `news_vercel=err(${pubRes.error ?? 'failed'})`,
+          );
+          newsSyncStatus = {
+            ...newsSyncStatus,
+            recentLogs: [
+              ...newsSyncStatus.recentLogs,
+              pubRes.ok
+                ? `Đã xuất bản ${pubRes.count} cụm tin lên Vercel`
+                : `Lỗi xuất bản Vercel: ${pubRes.error ?? 'failed'}`,
+            ].slice(-12),
+          };
+        }
       } catch (pubErr) {
         const msg = pubErr instanceof Error ? pubErr.message : 'failed';
         result.notes.push(`news_vercel=err(${msg})`);
         newsSyncStatus = {
           ...newsSyncStatus,
           recentLogs: [...newsSyncStatus.recentLogs, `Lỗi xuất bản Vercel: ${msg}`].slice(-12),
+        };
+      }
+    }
+
+    // Send up to 5 unseen Quốc Tế + 5 unseen Việt Nam news bulletins to Telegram each cronjob run
+    if (!runSignal.aborted) {
+      const tgNews = await maybeSendTelegramNewsBroadcast(db, effective, { limitPerRegion: 5 });
+      if (tgNews.attempted) {
+        result.notes.push(
+          tgNews.ok
+            ? `tg_news=ok(intl=${tgNews.intlSent},vn=${tgNews.vnSent})`
+            : `tg_news=err(${tgNews.error ?? 'failed'})`,
+        );
+        newsSyncStatus = {
+          ...newsSyncStatus,
+          recentLogs: [
+            ...newsSyncStatus.recentLogs,
+            tgNews.ok
+              ? `Đã gửi Telegram ${tgNews.intlSent} tin Quốc Tế + ${tgNews.vnSent} tin Việt Nam mới`
+              : `Lỗi gửi tin Telegram: ${tgNews.error ?? 'failed'}`,
+          ].slice(-12),
         };
       }
     }

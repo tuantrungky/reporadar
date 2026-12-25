@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
@@ -13,11 +14,14 @@ import {
   Star,
   Terminal,
   TriangleAlert,
+  X,
 } from 'lucide-react';
+import { chatWithRepo, exportRepoToObsidian } from '../api';
 import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { AnalysisJob, RepoAnalysis, RepoDetailResponse, UserStatus } from '../types';
 import { formatDateTime } from '../utils/format';
 import { Keycap } from './Keycap';
+import { NasDeepChatPanel } from './NasDeepChatPanel';
 import { StarsSparkline } from './StarsSparkline';
 
 interface RepoDetailProps {
@@ -96,12 +100,20 @@ export function RepoDetail({
   const [selectedAnalysisId, setSelectedAnalysisId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [showSkipCommands, setShowSkipCommands] = useState(false);
+  const [exportingObsidian, setExportingObsidian] = useState(false);
+  const [obsidianResult, setObsidianResult] = useState<{
+    ok: boolean;
+    path?: string;
+    error?: string;
+  } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setSelectedAnalysisId(detail?.analyses[0]?.id ?? null);
     setHistoryOpen(false);
     setShowSkipCommands(false);
+    setExportingObsidian(false);
+    setObsidianResult(null);
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
@@ -158,6 +170,27 @@ export function RepoDetail({
   const winCmd = structured?.setup_and_structure.windows_antigravity_cmd ?? null;
   const linuxCmd = structured?.setup_and_structure.linux_cli_cmd ?? null;
   const cmdCount = (winCmd ? 1 : 0) + (linuxCmd ? 1 : 0);
+
+  const handleExportObsidian = async () => {
+    if (exportingObsidian) return;
+    setExportingObsidian(true);
+    setObsidianResult(null);
+    try {
+      const res = await exportRepoToObsidian(repo.id);
+      if (res.ok) {
+        setObsidianResult({ ok: true, path: res.path });
+      } else {
+        setObsidianResult({ ok: false, error: res.error || 'Xuất Obsidian thất bại.' });
+      }
+    } catch (err) {
+      setObsidianResult({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Xuất Obsidian thất bại.',
+      });
+    } finally {
+      setExportingObsidian(false);
+    }
+  };
 
   return (
     <div className="flex h-full w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-[var(--bg-surface)]">
@@ -599,6 +632,15 @@ export function RepoDetail({
             )}
           </article>
 
+          {/* NotebookLM-style Strata Q&A */}
+          <NasDeepChatPanel
+            id="repo-deep-chat-panel"
+            documentTitle={repo.full_name}
+            documentKindLabel="Repository"
+            resetKey={repo.id}
+            onSend={(messages, question) => chatWithRepo(repo.id, messages, question)}
+          />
+
           {/* Analysis History Accordion */}
           {analyses.length > 0 && (
             <section className="border-t border-[var(--border-hairline)] pt-4">
@@ -665,6 +707,32 @@ export function RepoDetail({
         </div>
       </div>
 
+      {/* Inline Obsidian Export Feedback */}
+      {obsidianResult && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-2 border-t px-4 py-1.5 text-[12px] ${
+            obsidianResult.ok
+              ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+              : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+          }`}
+        >
+          <span className="min-w-0 break-all">
+            {obsidianResult.ok
+              ? `Đã lưu vào Obsidian: ${obsidianResult.path}`
+              : obsidianResult.error}
+          </span>
+          <button
+            type="button"
+            aria-label="Đóng thông báo Obsidian"
+            onClick={() => setObsidianResult(null)}
+            className="shrink-0 opacity-75 hover:opacity-100"
+          >
+            <X size={14} strokeWidth={1.5} />
+          </button>
+        </div>
+      )}
+
       {/* Compact Sticky Single-Row Action Bar (~48px tall on desktop) */}
       <footer className="sticky bottom-0 z-10 flex min-h-[48px] flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-2 xl:flex-nowrap">
         <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
@@ -722,6 +790,20 @@ export function RepoDetail({
           )}
 
           {linuxCmd && <CopyButton text={linuxCmd} label="Linux CLI" />}
+
+          <button
+            type="button"
+            onClick={handleExportObsidian}
+            disabled={exportingObsidian}
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+          >
+            {exportingObsidian ? (
+              <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
+            ) : (
+              <BookOpen size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            )}
+            <span>Obsidian</span>
+          </button>
 
           <button
             type="button"

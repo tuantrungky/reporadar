@@ -1,32 +1,62 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
+  BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
+  Copy,
+  Download,
   ExternalLink,
   EyeOff,
+  Film,
   Loader2,
   Play,
   RefreshCw,
+  Sparkles,
   Square,
+  X,
 } from 'lucide-react';
+import { chatWithNewsCluster, exportNewsToObsidian, fetchNewsVideoBrief } from '../api';
 import type {
+  CineticVideoBrief,
   NewsClusterItem,
   NewsClusterStatus,
+  NewsComment,
+  NewsCommentsDiscussion,
   NewsDeepAnalysis,
-  NewsTrustLevel,
 } from '../types';
+import {
+  detectCommentsPlatform,
+  estimateReadingMinutes,
+  parseDetailBlocks,
+  resolveTrustBadgeMeta,
+} from '../utils/newsMeta';
 import { BackToTopButton } from './BackToTopButton';
+import { NasDeepChatPanel } from './NasDeepChatPanel';
+import { NewsCommentsPanel } from './NewsCommentsPanel';
 
 interface NewsDetailDrawerProps {
   cluster: NewsClusterItem | null;
   busy?: boolean;
+  interestBusy?: boolean;
   deepDiving?: boolean;
   deepDiveError?: string | null;
   resummarizing?: boolean;
+  initialScrollTarget?: 'comments' | 'chat' | null;
+  onClearInitialScroll?: () => void;
   onClose: () => void;
   onModerate: (id: string, nextStatus: NewsClusterStatus) => void;
+  onToggleInterest?: (id: string, nextValue: boolean) => void;
+  onCommentsFetched?: (payload: {
+    clusterId: string;
+    comments: NewsComment[];
+    comments_discussion: NewsCommentsDiscussion | null;
+    comments_fetched_at: string | null;
+  }) => void;
   onDeepDive: (id: string) => void;
   onStopDeepDive?: () => void;
   onResummarize?: (id: string) => void;
@@ -48,25 +78,6 @@ function formatUpdatedAtVi(iso: string): string {
   } catch {
     return iso.slice(0, 16).replace('T', ' ');
   }
-}
-
-function trustBadge(trust: NewsTrustLevel): { label: string; cls: string } {
-  if (trust === 'official') {
-    return {
-      label: 'Chính thức',
-      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
-    };
-  }
-  if (trust === 'multi_source') {
-    return {
-      label: 'Nhiều nguồn',
-      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]',
-    };
-  }
-  return {
-    label: 'Tin đồn',
-    cls: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]',
-  };
 }
 
 function isSafeHttpsUrl(url: string | null): url is string {
@@ -369,11 +380,16 @@ function DrawerYoutubeFacade({
 export function NewsDetailDrawer({
   cluster,
   busy = false,
+  interestBusy = false,
   deepDiving = false,
   deepDiveError = null,
   resummarizing = false,
+  initialScrollTarget = null,
+  onClearInitialScroll,
   onClose,
   onModerate,
+  onToggleInterest,
+  onCommentsFetched,
   onDeepDive,
   onStopDeepDive,
   onResummarize,
@@ -382,6 +398,31 @@ export function NewsDetailDrawer({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const commentsSectionRef = useRef<HTMLDivElement | null>(null);
+  const chatSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const [exportingObsidian, setExportingObsidian] = useState(false);
+  const [obsidianResult, setObsidianResult] = useState<{
+    ok: boolean;
+    path?: string;
+    error?: string;
+  } | null>(null);
+
+  const [loadingVideoBrief, setLoadingVideoBrief] = useState(false);
+  const [videoBrief, setVideoBrief] = useState<CineticVideoBrief | null>(null);
+  const [videoBriefOpen, setVideoBriefOpen] = useState(false);
+  const [videoBriefError, setVideoBriefError] = useState<string | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+  useEffect(() => {
+    setExportingObsidian(false);
+    setObsidianResult(null);
+    setLoadingVideoBrief(false);
+    setVideoBrief(null);
+    setVideoBriefOpen(false);
+    setVideoBriefError(null);
+    setCopiedPrompt(false);
+  }, [cluster?.id]);
 
   // Body scroll-lock preserving exact scroll position on mobile/desktop
   useEffect(() => {
@@ -438,7 +479,106 @@ export function NewsDetailDrawer({
     };
   }, [cluster]);
 
+  useEffect(() => {
+    if (!cluster || !initialScrollTarget) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const targetEl =
+      initialScrollTarget === 'comments' ? commentsSectionRef.current : chatSectionRef.current;
+    if (targetEl) {
+      window.requestAnimationFrame(() => {
+        targetEl.scrollIntoView({
+          behavior: prefersReduced ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      });
+    }
+    onClearInitialScroll?.();
+  }, [cluster, initialScrollTarget, onClearInitialScroll]);
+
   if (!cluster) return null;
+
+  const scrollToChat = () => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    chatSectionRef.current?.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  };
+
+  const handleExportObsidian = async () => {
+    if (exportingObsidian) return;
+    setExportingObsidian(true);
+    setObsidianResult(null);
+    try {
+      const res = await exportNewsToObsidian(cluster.id);
+      if (res.ok) {
+        setObsidianResult({ ok: true, path: res.path });
+      } else {
+        setObsidianResult({ ok: false, error: res.error || 'Xuất Obsidian thất bại.' });
+      }
+    } catch (err) {
+      setObsidianResult({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Xuất Obsidian thất bại.',
+      });
+    } finally {
+      setExportingObsidian(false);
+    }
+  };
+
+  const handleVideoBrief = async () => {
+    if (loadingVideoBrief) return;
+    if (videoBrief) {
+      setVideoBriefOpen((prev) => !prev);
+      return;
+    }
+    setLoadingVideoBrief(true);
+    setVideoBriefError(null);
+    try {
+      const res = await fetchNewsVideoBrief(cluster.id);
+      if (res.ok && res.brief) {
+        setVideoBrief(res.brief);
+        setVideoBriefOpen(true);
+      } else {
+        setVideoBriefError(res.error || 'Không tạo được kịch bản video.');
+      }
+    } catch (err) {
+      setVideoBriefError(
+        err instanceof Error ? err.message : 'Không tạo được kịch bản video.',
+      );
+    } finally {
+      setLoadingVideoBrief(false);
+    }
+  };
+
+  const handleCopyCineticPrompt = async () => {
+    if (!videoBrief?.cineticPromptVi) return;
+    try {
+      await navigator.clipboard.writeText(videoBrief.cineticPromptVi);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 1600);
+    } catch {
+      setCopiedPrompt(false);
+    }
+  };
+
+  const handleDownloadSrt = () => {
+    if (!videoBrief?.srtVi) return;
+    const blob = new Blob([videoBrief.srtVi], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeId = cluster.id.replace(/[^a-zA-Z0-9_-]+/g, '-');
+    a.href = url;
+    a.download = `cinetic-${safeId}.srt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const requestClose = () => {
     const state = window.history.state as { radarNewsDrawer?: string } | null;
@@ -450,15 +590,16 @@ export function NewsDetailDrawer({
   };
 
   const isVn = cluster.region === 'vn';
-  const badge = trustBadge(cluster.trust_level);
+  const badge = resolveTrustBadgeMeta(cluster);
+  const readingMinutes = estimateReadingMinutes(cluster);
+  const commentsPlatform = detectCommentsPlatform(cluster.source_links);
+  const keyPoints = cluster.key_points ?? [];
+  const opportunities = cluster.opportunities ?? [];
   const hasVideo =
     cluster.primary_media_type === 'video' &&
     isSafeYoutubeNocookieEmbed(cluster.video_embed_url);
-  const detailText = isVn ? (cluster.detail_vi ?? '').trim() : (cluster.detail_vi ?? '').trim() || cluster.summary_vi;
-  const paragraphs = detailText
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const detailText = (cluster.detail_vi ?? '').trim();
+  const detailBlocks = parseDetailBlocks(detailText);
 
   return (
     <div
@@ -484,6 +625,71 @@ export function NewsDetailDrawer({
           </button>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={scrollToChat}
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
+            >
+              <Sparkles size={14} strokeWidth={1.5} />
+              <span>Hỏi đáp AI</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={exportingObsidian}
+              onClick={handleExportObsidian}
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            >
+              {exportingObsidian ? (
+                <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
+              ) : (
+                <BookOpen size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              )}
+              <span>Obsidian</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={loadingVideoBrief}
+              onClick={handleVideoBrief}
+              aria-expanded={videoBrief ? videoBriefOpen : undefined}
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            >
+              {loadingVideoBrief ? (
+                <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
+              ) : (
+                <Film size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              )}
+              <span>Video Cinetic (VI)</span>
+              {videoBrief &&
+                (videoBriefOpen ? (
+                  <ChevronUp size={13} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                ) : (
+                  <ChevronDown size={13} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                ))}
+            </button>
+
+            {onToggleInterest && (
+              <button
+                type="button"
+                disabled={interestBusy}
+                aria-pressed={Boolean(cluster.is_interest)}
+                onClick={() => onToggleInterest(cluster.id, !cluster.is_interest)}
+                className={`radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium disabled:opacity-50 ${
+                  cluster.is_interest
+                    ? 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Bookmark
+                  size={14}
+                  strokeWidth={1.5}
+                  className={cluster.is_interest ? 'fill-current' : ''}
+                />
+                <span>{cluster.is_interest ? 'Đã quan tâm' : 'Quan tâm'}</span>
+              </button>
+            )}
+
             {onResummarize && (
               resummarizing && onStopResummarize ? (
                 <button
@@ -579,6 +785,148 @@ export function NewsDetailDrawer({
           ref={scrollContainerRef}
           className="drawer-scroll min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
         >
+          {obsidianResult && (
+            <div
+              role="status"
+              className={`flex items-start justify-between gap-2 rounded-[8px] border px-3.5 py-2.5 text-[12px] ${
+                obsidianResult.ok
+                  ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+                  : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+              }`}
+            >
+              <span className="min-w-0 break-all">
+                {obsidianResult.ok
+                  ? `Đã lưu vào Obsidian: ${obsidianResult.path}`
+                  : obsidianResult.error}
+              </span>
+              <button
+                type="button"
+                aria-label="Đóng thông báo Obsidian"
+                onClick={() => setObsidianResult(null)}
+                className="shrink-0 opacity-75 hover:opacity-100"
+              >
+                <X size={14} strokeWidth={1.5} />
+              </button>
+            </div>
+          )}
+
+          {videoBriefError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-2 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3.5 py-2.5 text-[12px] text-[var(--sem-danger)]"
+            >
+              <span>{videoBriefError}</span>
+              <button
+                type="button"
+                aria-label="Đóng lỗi Video Cinetic"
+                onClick={() => setVideoBriefError(null)}
+                className="shrink-0 opacity-75 hover:opacity-100"
+              >
+                <X size={14} strokeWidth={1.5} />
+              </button>
+            </div>
+          )}
+
+          {videoBrief && videoBriefOpen && (
+            <section
+              aria-label="Kịch bản Video Cinetic (VI)"
+              className="space-y-3 rounded-[10px] border border-[var(--accent-border)] bg-[var(--bg-card)] p-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Film size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                    <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                      {videoBrief.titleVi}
+                    </h3>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                    <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-medium text-[var(--text-primary)]">
+                      {videoBrief.totalDurationSec}s
+                    </span>
+                    <span className="rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[var(--accent-text)]">
+                      {videoBrief.engine}
+                    </span>
+                    <span>TTS: {videoBrief.recommendedTts}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleDownloadSrt}
+                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-2.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]"
+                  >
+                    <Download size={13} strokeWidth={1.5} />
+                    <span>Tải file .srt</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVideoBriefOpen(false)}
+                    aria-label="Thu gọn bảng Video Cinetic"
+                    className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <ChevronUp size={14} strokeWidth={1.5} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-[12px] font-semibold text-[var(--text-primary)]">
+                  Timeline phân cảnh ({videoBrief.scenes.length})
+                </div>
+                <ol className="space-y-2">
+                  {videoBrief.scenes.map((scene) => (
+                    <li
+                      key={scene.id}
+                      className="space-y-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 text-[12px]"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="num-tabular rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
+                          [{scene.startSec}s–{scene.endSec}s]
+                        </span>
+                        <span className="font-semibold text-[var(--text-primary)]">{scene.label}</span>
+                        {scene.onScreenTextVi && (
+                          <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                            Text: {scene.onScreenTextVi}
+                          </span>
+                        )}
+                      </div>
+                      <p className="leading-[1.5] text-[var(--text-primary)]">{scene.narrationVi}</p>
+                      {scene.visualHint && (
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          Visual: {scene.visualHint}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                    Prompt Cinetic (VI)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyCineticPrompt}
+                    className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    {copiedPrompt ? (
+                      <Check size={12} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
+                    ) : (
+                      <Copy size={12} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
+                    )}
+                    <span>{copiedPrompt ? 'Đã copy' : 'Copy prompt'}</span>
+                  </button>
+                </div>
+                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 text-[12px] leading-[1.5] text-[var(--text-primary)]">
+                  <code>{videoBrief.cineticPromptVi}</code>
+                </pre>
+              </div>
+            </section>
+          )}
           <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
               {!isVn && (
@@ -607,12 +955,21 @@ export function NewsDetailDrawer({
               {isVn && cluster.source_links[0]?.author && (
                 <span className="text-[var(--text-secondary)]">{cluster.source_links[0].author}</span>
               )}
+              <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                ~{readingMinutes} phút đọc
+              </span>
               <span className="num-tabular">Cập nhật lúc {formatUpdatedAtVi(cluster.updated_at)}</span>
             </div>
 
             <h2 className="type-lead break-words font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               {cluster.headline_vi}
             </h2>
+
+            {!isVn && cluster.summary_vi && (
+              <p className="type-body break-words text-[var(--text-secondary)]">
+                {cluster.summary_vi}
+              </p>
+            )}
 
             {isVn && cluster.summary_vi && (
               <aside
@@ -633,6 +990,36 @@ export function NewsDetailDrawer({
               <div className="type-small rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[var(--text-primary)]">
                 <span className="font-semibold text-[var(--accent-text)]">Điểm cần biết: </span>
                 <span>{cluster.takeaway_vi}</span>
+              </div>
+            )}
+
+            {keyPoints.length > 0 && (
+              <div className="space-y-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-3">
+                <h3 className="type-small font-semibold text-[var(--text-primary)]">
+                  Điểm chính
+                </h3>
+                <ul className="list-disc space-y-1 pl-5 text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+                  {keyPoints.map((point, idx) => (
+                    <li key={idx} className="break-words">
+                      {point}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {opportunities.length > 0 && (
+              <div className="space-y-1.5 rounded-[8px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-3.5 py-3">
+                <h3 className="type-small font-semibold text-[var(--sem-positive)]">
+                  Cơ hội ứng dụng
+                </h3>
+                <ul className="list-disc space-y-1 pl-5 text-[13px] leading-[1.55] text-[var(--text-primary)]">
+                  {opportunities.map((opp, idx) => (
+                    <li key={idx} className="break-words">
+                      {opp}
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </section>
@@ -668,18 +1055,47 @@ export function NewsDetailDrawer({
                 Nội dung từ nguồn RSS/Web
               </h3>
             )}
-            {paragraphs.length > 0 ? (
-              paragraphs.map((paragraph, idx) => (
-                <p key={idx} className="break-words text-[var(--text-primary)]">
-                  {paragraph}
-                </p>
-              ))
+            {detailBlocks.length > 0 ? (
+              detailBlocks.map((block, idx) =>
+                block.type === 'list' ? (
+                  <ul
+                    key={idx}
+                    className="list-disc space-y-1.5 pl-5 text-[var(--text-primary)]"
+                  >
+                    {block.items.map((item, itemIdx) => (
+                      <li key={itemIdx} className="break-words">
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p key={idx} className="break-words text-[var(--text-primary)]">
+                    {block.text}
+                  </p>
+                ),
+              )
             ) : (
               <p className="type-small text-[var(--text-muted)]">
-                Bản tin RSS gốc không kèm nội dung dài. Mở liên kết nguồn bên dưới để đọc đầy đủ.
+                {isVn
+                  ? 'Bản tin RSS gốc không kèm nội dung dài. Mở liên kết nguồn bên dưới để đọc đầy đủ.'
+                  : 'Chưa có nội dung chi tiết mở rộng; xem tóm tắt ở trên hoặc mở liên kết nguồn bên dưới.'}
               </p>
             )}
           </section>
+
+          {commentsPlatform && (
+            <div ref={commentsSectionRef}>
+              <NewsCommentsPanel
+                id="news-comments-panel"
+                clusterId={cluster.id}
+                comments={cluster.comments}
+                discussion={cluster.comments_discussion}
+                fetchedAt={cluster.comments_fetched_at}
+                platformHint={commentsPlatform}
+                onFetched={onCommentsFetched}
+              />
+            </div>
+          )}
 
           {cluster.source_links.length > 0 && (
             <section aria-label="Nguồn tham khảo" className="space-y-2 border-b border-[var(--border-hairline)] pb-5">
@@ -728,6 +1144,16 @@ export function NewsDetailDrawer({
           )}
 
           {!isVn && cluster.deep_analysis && <NewsDeepAnalysisSection da={cluster.deep_analysis} />}
+
+          <div ref={chatSectionRef}>
+            <NasDeepChatPanel
+              id="news-deep-chat-panel"
+              documentTitle={cluster.headline_vi}
+              documentKindLabel="Bài viết"
+              resetKey={cluster.id}
+              onSend={(messages, question) => chatWithNewsCluster(cluster.id, messages, question)}
+            />
+          </div>
 
           <footer className="flex flex-wrap items-center justify-between gap-2 pb-4 text-[12px] text-[var(--text-muted)]">
             <span>

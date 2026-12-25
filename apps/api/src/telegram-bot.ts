@@ -172,6 +172,7 @@ export async function processTelegramUpdate(
         url,
         pastedText: remainingText || undefined,
         submittedBy: String(fromId),
+        submittedVia: 'telegram',
       },
       {
         summarizeOptions: {

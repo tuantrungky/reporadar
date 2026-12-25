@@ -488,7 +488,7 @@ describe('maybeSendTelegramBroadcast', () => {
     expect(calls.length).toBe(1);
   });
 
-  it('sends again when edition_date advances to the next day', async () => {
+  it('sends again when edition_date advances to the next day with new unseen repos', async () => {
     const db = openDatabase(':memory:');
     const config = makeConfig({
       telegramBotToken: 'tok',
@@ -503,7 +503,7 @@ describe('maybeSendTelegramBroadcast', () => {
     const next = await maybeSendTelegramBroadcast(
       db,
       config,
-      makeSnapshot('2026-01-02', { watchlist: [makeCard()] }),
+      makeSnapshot('2026-01-02', { watchlist: [makeCard({ full_name: 'owner/repo-2', name: 'repo-2' })] }),
       { fetchImpl },
     );
     expect(next.attempted).toBe(true);

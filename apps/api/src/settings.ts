@@ -6,10 +6,13 @@ import type { PublicDigestSnapshot } from '../../../worker/publish/schema.js';
 import {
   derivePublicBaseUrl,
   formatMorningTelegramHtml,
+  formatNewsTelegramHtml,
   formatTestTelegramHtml,
   scrubBotToken,
   sendTelegramBroadcast,
+  type NewsTelegramBullet,
 } from '../../../worker/telegram-broadcast.js';
+import { testObsidianRestApi } from '../../../worker/obsidian/export.js';
 import { DEFAULT_READER_PROFILE, normalizeTimezone, type AppConfig, type BridgeMode } from './config.js';
 
 export function toSyncPipelineConfig(config: AppConfig): SyncPipelineConfig {
@@ -88,6 +91,10 @@ export interface PublicSettingsResponse {
     TELEGRAM_BROADCAST_ENABLED: boolean;
     TELEGRAM_INGEST_ENABLED: boolean;
     TELEGRAM_ALLOWED_USER_ID: string;
+    OBSIDIAN_ENABLED: boolean;
+    OBSIDIAN_API_URL: string;
+    OBSIDIAN_VAULT_FOLDER: string;
+    OBSIDIAN_AUTO_SYNC: boolean;
     NEWS_ENABLED: boolean;
     NEWS_CRON: string;
     NEWS_MAX_CLUSTERS_PER_RUN: number;
@@ -104,6 +111,8 @@ export interface PublicSettingsResponse {
     WEBHOOK_URL: SecretStatus;
     VERCEL_PUBLISH_TOKEN: SecretStatus;
     TELEGRAM_BOT_TOKEN: SecretStatus;
+    YOUTUBE_API_KEY: SecretStatus;
+    OBSIDIAN_API_KEY: SecretStatus;
     AUTH_PASS: SecretStatus;
   };
   sources: Record<string, 'db' | 'env'>;
@@ -218,12 +227,18 @@ export const UpdateSettingsSchema = z.object({
   WEBHOOK_URL: SecretPatchSchema,
   VERCEL_PUBLISH_TOKEN: SecretPatchSchema,
   TELEGRAM_BOT_TOKEN: SecretPatchSchema,
+  YOUTUBE_API_KEY: SecretPatchSchema,
+  OBSIDIAN_ENABLED: z.boolean().optional(),
+  OBSIDIAN_API_URL: z.union([z.string().url(), z.literal('')]).optional(),
+  OBSIDIAN_VAULT_FOLDER: z.string().trim().max(120).optional(),
+  OBSIDIAN_AUTO_SYNC: z.boolean().optional(),
+  OBSIDIAN_API_KEY: SecretPatchSchema,
 });
 
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
 
 export const TestConnectionSchema = z.object({
-  target: z.enum(['goodailist', 'github', 'strata', 'bridge', 'webhook', 'telegram', 'rsshub']),
+  target: z.enum(['goodailist', 'github', 'strata', 'bridge', 'webhook', 'telegram', 'rsshub', 'obsidian']),
 });
 
 export function maskSecretValue(raw: string | undefined | null): { isSet: boolean; masked: string | null } {
@@ -257,6 +272,8 @@ function scrubSecretsFromText(text: string, config: AppConfig): string {
     config.authPass,
     config.vercelPublishToken,
     config.telegramBotToken ?? '',
+    config.youtubeApiKey ?? '',
+    config.obsidianApiKey ?? '',
   ];
   for (const s of secrets) {
     if (s && s.length >= 4) {
@@ -340,6 +357,17 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
       'TELEGRAM_ALLOWED_USER_ID',
       base.telegramAllowedUserId ?? '',
     ),
+    youtubeApiKey: getStr('YOUTUBE_API_KEY', base.youtubeApiKey ?? ''),
+    obsidianEnabled: getBool('OBSIDIAN_ENABLED', Boolean(base.obsidianEnabled)),
+    obsidianApiUrl: getStr('OBSIDIAN_API_URL', base.obsidianApiUrl ?? 'http://10.170.112.115:27123')
+      .trim()
+      .replace(/\/+$/, ''),
+    obsidianApiKey: getStr('OBSIDIAN_API_KEY', base.obsidianApiKey ?? ''),
+    obsidianVaultFolder:
+      getStr('OBSIDIAN_VAULT_FOLDER', base.obsidianVaultFolder ?? 'RepoRadar')
+        .trim()
+        .replace(/^\/+|\/+$/g, '') || 'RepoRadar',
+    obsidianAutoSync: getBool('OBSIDIAN_AUTO_SYNC', Boolean(base.obsidianAutoSync)),
     newsEnabled: getBool('NEWS_ENABLED', base.newsEnabled ?? true),
     newsCron: getStr('NEWS_CRON', base.newsCron ?? '30 5 * * *; 1 15 * * *'),
     newsMaxClustersPerRun: getInt('NEWS_MAX_CLUSTERS_PER_RUN', base.newsMaxClustersPerRun ?? 8),
@@ -392,6 +420,10 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       TELEGRAM_BROADCAST_ENABLED: Boolean(effective.telegramBroadcastEnabled),
       TELEGRAM_INGEST_ENABLED: Boolean(effective.telegramIngestEnabled),
       TELEGRAM_ALLOWED_USER_ID: effective.telegramAllowedUserId ?? '',
+      OBSIDIAN_ENABLED: Boolean(effective.obsidianEnabled),
+      OBSIDIAN_API_URL: effective.obsidianApiUrl ?? 'http://10.170.112.115:27123',
+      OBSIDIAN_VAULT_FOLDER: effective.obsidianVaultFolder ?? 'RepoRadar',
+      OBSIDIAN_AUTO_SYNC: Boolean(effective.obsidianAutoSync),
       NEWS_ENABLED: effective.newsEnabled ?? true,
       NEWS_CRON: effective.newsCron ?? '30 5 * * *; 1 15 * * *',
       NEWS_MAX_CLUSTERS_PER_RUN: effective.newsMaxClustersPerRun ?? 8,
@@ -408,6 +440,8 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       WEBHOOK_URL: secretInfo('WEBHOOK_URL', effective.webhookUrl),
       VERCEL_PUBLISH_TOKEN: secretInfo('VERCEL_PUBLISH_TOKEN', effective.vercelPublishToken),
       TELEGRAM_BOT_TOKEN: secretInfo('TELEGRAM_BOT_TOKEN', effective.telegramBotToken ?? ''),
+      YOUTUBE_API_KEY: secretInfo('YOUTUBE_API_KEY', effective.youtubeApiKey ?? ''),
+      OBSIDIAN_API_KEY: secretInfo('OBSIDIAN_API_KEY', effective.obsidianApiKey ?? ''),
       AUTH_PASS: secretInfo('AUTH_PASS', effective.authPass),
     },
     sources: {
@@ -436,6 +470,10 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       TELEGRAM_BROADCAST_ENABLED: src('TELEGRAM_BROADCAST_ENABLED'),
       TELEGRAM_INGEST_ENABLED: src('TELEGRAM_INGEST_ENABLED'),
       TELEGRAM_ALLOWED_USER_ID: src('TELEGRAM_ALLOWED_USER_ID'),
+      OBSIDIAN_ENABLED: src('OBSIDIAN_ENABLED'),
+      OBSIDIAN_API_URL: src('OBSIDIAN_API_URL'),
+      OBSIDIAN_VAULT_FOLDER: src('OBSIDIAN_VAULT_FOLDER'),
+      OBSIDIAN_AUTO_SYNC: src('OBSIDIAN_AUTO_SYNC'),
       NEWS_ENABLED: src('NEWS_ENABLED'),
       NEWS_CRON: src('NEWS_CRON'),
       NEWS_MAX_CLUSTERS_PER_RUN: src('NEWS_MAX_CLUSTERS_PER_RUN'),
@@ -488,6 +526,10 @@ export function updateSettings(
       ['TELEGRAM_BROADCAST_ENABLED', input.TELEGRAM_BROADCAST_ENABLED],
       ['TELEGRAM_INGEST_ENABLED', input.TELEGRAM_INGEST_ENABLED],
       ['TELEGRAM_ALLOWED_USER_ID', input.TELEGRAM_ALLOWED_USER_ID?.trim()],
+      ['OBSIDIAN_ENABLED', input.OBSIDIAN_ENABLED],
+      ['OBSIDIAN_API_URL', input.OBSIDIAN_API_URL?.trim().replace(/\/+$/, '')],
+      ['OBSIDIAN_VAULT_FOLDER', input.OBSIDIAN_VAULT_FOLDER?.trim().replace(/^\/+|\/+$/g, '')],
+      ['OBSIDIAN_AUTO_SYNC', input.OBSIDIAN_AUTO_SYNC],
       ['NEWS_ENABLED', input.NEWS_ENABLED],
       ['NEWS_CRON', input.NEWS_CRON?.trim()],
       ['NEWS_MAX_CLUSTERS_PER_RUN', input.NEWS_MAX_CLUSTERS_PER_RUN],
@@ -513,6 +555,8 @@ export function updateSettings(
       ['WEBHOOK_URL', input.WEBHOOK_URL],
       ['VERCEL_PUBLISH_TOKEN', input.VERCEL_PUBLISH_TOKEN],
       ['TELEGRAM_BOT_TOKEN', input.TELEGRAM_BOT_TOKEN],
+      ['YOUTUBE_API_KEY', input.YOUTUBE_API_KEY],
+      ['OBSIDIAN_API_KEY', input.OBSIDIAN_API_KEY],
     ];
 
     for (const [k, patch] of secretEntries) {
@@ -529,10 +573,58 @@ export function updateSettings(
   return getPublicSettings(db, base);
 }
 
+export async function discoverStrataModels(
+  baseUrl: string,
+  timeoutMs = 5000,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{
+  ok: boolean;
+  baseUrl: string;
+  models: string[];
+  latencyMs: number;
+  error?: string;
+}> {
+  const clean = (baseUrl ?? '').trim().replace(/\/+$/, '');
+  const start = Date.now();
+  if (!clean) {
+    return { ok: false, baseUrl: clean, models: [], latencyMs: 0, error: 'Chưa nhập STRATA_BASE_URL.' };
+  }
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, baseUrl: clean, models: [], latencyMs: 0, error: 'URL phải dùng http:// hoặc https://.' };
+    }
+    const res = await fetchImpl(`${clean}/models`, {
+      signal: AbortSignal.timeout(Math.max(1000, Math.min(15000, timeoutMs))),
+    });
+    const latencyMs = Date.now() - start;
+    if (!res.ok) {
+      return { ok: false, baseUrl: clean, models: [], latencyMs, error: `HTTP ${res.status}` };
+    }
+    const json = (await res.json()) as { data?: Array<{ id?: string }> };
+    const models = Array.from(
+      new Set(
+        (json.data ?? [])
+          .map((m) => String(m?.id ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    return { ok: true, baseUrl: clean, models, latencyMs };
+  } catch (err) {
+    return {
+      ok: false,
+      baseUrl: clean,
+      models: [],
+      latencyMs: Date.now() - start,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export async function testSettingConnection(
   db: Database.Database,
   base: AppConfig,
-  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram' | 'rsshub',
+  target: 'goodailist' | 'github' | 'strata' | 'bridge' | 'webhook' | 'telegram' | 'rsshub' | 'obsidian',
   fetchImpl: typeof fetch = fetch,
 ): Promise<{
   ok: boolean;
@@ -546,30 +638,51 @@ export async function testSettingConnection(
 
   try {
     if (target === 'goodailist') {
-      const res = await fetchImpl(
-        'https://goodailist.com/api/repos?taxonomy=display&page=1&limit=5',
-        {
-          headers: { Accept: 'application/json', 'User-Agent': 'GoodAIList-Daily-Radar/1.0' },
-          signal: AbortSignal.timeout(4500),
-        },
-      );
+      try {
+        const res = await fetchImpl(
+          'https://goodailist.com/api/repos?taxonomy=display&page=1&limit=5',
+          {
+            headers: { Accept: 'application/json', 'User-Agent': 'GoodAIList-Daily-Radar/1.0' },
+            signal: AbortSignal.timeout(4500),
+          },
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { total?: number };
+          return {
+            ok: true,
+            target,
+            latencyMs: Date.now() - start,
+            message: 'Kết nối thành công',
+            detail: `Tổng ${Number(json.total ?? 0).toLocaleString('en-US')} repo trên GoodAIList`,
+          };
+        }
+      } catch {
+        // Fall back to GoodAIStack HTML/HTMX probe
+      }
+      const gsRes = await fetchImpl('https://goodaistack.com/repositories', {
+        headers: { Accept: 'text/html', 'User-Agent': 'GoodAIList-Daily-Radar/2.0' },
+        signal: AbortSignal.timeout(6000),
+      });
       const latencyMs = Date.now() - start;
-      if (!res.ok) {
+      if (!gsRes.ok) {
         return {
           ok: false,
           target,
           latencyMs,
-          message: `HTTP ${res.status}`,
-          detail: 'Không tải được GoodAIList JSON API.',
+          message: `HTTP ${gsRes.status}`,
+          detail: 'Không tải được cả GoodAIList API lẫn GoodAIStack HTML/HTMX.',
         };
       }
-      const json = (await res.json()) as { total?: number };
+      const html = await gsRes.text();
+      const hasTable = html.includes('repository-list');
       return {
-        ok: true,
+        ok: hasTable,
         target,
         latencyMs,
-        message: 'Kết nối thành công',
-        detail: `Tổng ${Number(json.total ?? 0).toLocaleString('en-US')} repo trên GoodAIList`,
+        message: hasTable ? 'Kết nối GoodAIStack thành công' : 'Trang đổi cấu trúc',
+        detail: hasTable
+          ? 'Đang dùng adapter HTML/HTMX https://goodaistack.com/repositories'
+          : 'Không thấy bảng repository-list trên goodaistack.com/repositories.',
       };
     }
 
@@ -750,6 +863,16 @@ export async function testSettingConnection(
       };
     }
 
+    if (target === 'obsidian') {
+      const check = await testObsidianRestApi({
+        apiUrl: effective.obsidianApiUrl ?? '',
+        apiKey: effective.obsidianApiKey ?? '',
+        vaultFolder: effective.obsidianVaultFolder ?? 'RepoRadar',
+        fetchImpl,
+      });
+      return { ...check, target };
+    }
+
     return { ok: false, target, latencyMs: 0, message: 'Unknown target', detail: '' };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : 'Connection failed';
@@ -793,8 +916,31 @@ export async function maybeSendTelegramBroadcast(
       }
     }
 
+    // Never re-send previously sent repos (unless options.force is set)
+    const sentRows = db
+      .prepare(`SELECT item_key FROM telegram_sent_items WHERE kind = 'repo'`)
+      .all() as Array<{ item_key: string }>;
+    const sentSet = new Set(sentRows.map((r) => r.item_key));
+    const filterUnseen = (items: PublicDigestSnapshot['watchlist_items']) =>
+      options.force ? items : items.filter((c) => !sentSet.has(`repo:${c.full_name.trim().toLowerCase()}`));
+
+    const filteredSnapshot: PublicDigestSnapshot = {
+      ...snapshot,
+      watchlist_items: filterUnseen(snapshot.watchlist_items),
+      top10_goodailist: filterUnseen(snapshot.top10_goodailist),
+      featured_analyzed: filterUnseen(snapshot.featured_analyzed),
+    };
+    const allFiltered = [
+      ...filteredSnapshot.watchlist_items,
+      ...filteredSnapshot.top10_goodailist,
+      ...filteredSnapshot.featured_analyzed,
+    ];
+    if (!options.force && allFiltered.length === 0) {
+      return { attempted: false, ok: true, skippedReason: 'no_new_items' };
+    }
+
     const publicBaseUrl = derivePublicBaseUrl(effective.vercelPublishUrl);
-    const html = formatMorningTelegramHtml(snapshot, publicBaseUrl);
+    const html = formatMorningTelegramHtml(filteredSnapshot, publicBaseUrl);
     const res = await sendTelegramBroadcast({
       botToken,
       channelId,
@@ -803,14 +949,24 @@ export async function maybeSendTelegramBroadcast(
     });
 
     if (res.ok) {
-      db.prepare(`
-        INSERT INTO app_settings (key, value, is_secret, updated_at)
-        VALUES ('TELEGRAM_LAST_BROADCAST_DATE', ?, 0, ?)
-        ON CONFLICT(key) DO UPDATE SET
-          value = excluded.value,
-          is_secret = 0,
-          updated_at = excluded.updated_at
-      `).run(editionDate, new Date().toISOString());
+      const nowIso = new Date().toISOString();
+      const recordSent = db.prepare(`
+        INSERT OR IGNORE INTO telegram_sent_items (item_key, kind, title, edition_date, sent_at)
+        VALUES (?, 'repo', ?, ?, ?)
+      `);
+      db.transaction(() => {
+        for (const card of allFiltered) {
+          recordSent.run(`repo:${card.full_name.trim().toLowerCase()}`, card.full_name, editionDate, nowIso);
+        }
+        db.prepare(`
+          INSERT INTO app_settings (key, value, is_secret, updated_at)
+          VALUES ('TELEGRAM_LAST_BROADCAST_DATE', ?, 0, ?)
+          ON CONFLICT(key) DO UPDATE SET
+            value = excluded.value,
+            is_secret = 0,
+            updated_at = excluded.updated_at
+        `).run(editionDate, nowIso);
+      })();
     }
 
     return {
@@ -828,4 +984,144 @@ export async function maybeSendTelegramBroadcast(
       error: scrubSecretsFromText(rawMsg, effective),
     };
   }
+}
+
+export async function maybeSendTelegramNewsBroadcast(
+  db: Database.Database,
+  effective: AppConfig,
+  options: { limitPerRegion?: number; fetchImpl?: typeof fetch; now?: Date } = {},
+): Promise<{
+  attempted: boolean;
+  ok: boolean;
+  intlSent: number;
+  vnSent: number;
+  error?: string;
+  skippedReason?: string;
+}> {
+  const botToken = (effective.telegramBotToken ?? '').trim();
+  const channelId = (effective.telegramChannelId ?? '').trim();
+  if (!effective.telegramBroadcastEnabled || !botToken || !channelId) {
+    return { attempted: false, ok: true, intlSent: 0, vnSent: 0, skippedReason: 'disabled_or_unconfigured' };
+  }
+
+  const limit = Math.max(1, Math.min(10, options.limitPerRegion ?? 5));
+  const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
+  const editionDate = (() => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: effective.tz || 'Asia/Ho_Chi_Minh',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(now);
+      return `${parts.find((p) => p.type === 'year')?.value}-${parts.find((p) => p.type === 'month')?.value}-${parts.find((p) => p.type === 'day')?.value}`;
+    } catch {
+      return nowIso.slice(0, 10);
+    }
+  })();
+
+  const loadUnseen = (region: 'intl' | 'vn'): NewsTelegramBullet[] => {
+    const rows = db
+      .prepare(`
+        SELECT id, region, headline_vi, summary_vi, source_links_json, importance_score
+        FROM news_clusters
+        WHERE COALESCE(region, 'intl') = ?
+          AND COALESCE(is_interest, 0) = 0
+          AND status = 'published'
+          AND safety_ok = 1
+          AND is_ai_slop_media = 0
+          AND expires_at >= ?
+          AND NOT EXISTS (
+            SELECT 1 FROM telegram_sent_items t WHERE t.item_key = 'news:' || news_clusters.id
+          )
+        ORDER BY importance_score DESC, updated_at DESC
+        LIMIT ?
+      `)
+      .all(region, nowIso, limit) as Array<{
+      id: string;
+      region: string;
+      headline_vi: string;
+      summary_vi: string;
+      source_links_json: string;
+      importance_score: number;
+    }>;
+
+    return rows.map((row) => {
+      let url: string | null = null;
+      let sourceName: string | null = null;
+      try {
+        const links = JSON.parse(row.source_links_json || '[]') as Array<{ url?: string; source_name?: string }>;
+        url = links[0]?.url ?? null;
+        sourceName = links[0]?.source_name ?? null;
+      } catch {
+        // ignore
+      }
+      return {
+        id: row.id,
+        region: row.region === 'vn' ? 'vn' : 'intl',
+        headline_vi: row.headline_vi,
+        summary_vi: row.summary_vi,
+        url,
+        source_name: sourceName,
+        importance_score: row.importance_score,
+      };
+    });
+  };
+
+  const publicBaseUrl = derivePublicBaseUrl(effective.vercelPublishUrl);
+  const intlItems = loadUnseen('intl');
+  const vnItems = loadUnseen('vn');
+
+  if (intlItems.length === 0 && vnItems.length === 0) {
+    return { attempted: false, ok: true, intlSent: 0, vnSent: 0, skippedReason: 'no_new_news' };
+  }
+
+  const recordSent = db.prepare(`
+    INSERT OR IGNORE INTO telegram_sent_items (item_key, kind, title, edition_date, sent_at)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
+  let intlSent = 0;
+  let vnSent = 0;
+  const errors: string[] = [];
+
+  for (const batch of [
+    { region: 'intl' as const, items: intlItems },
+    { region: 'vn' as const, items: vnItems },
+  ]) {
+    if (batch.items.length === 0) continue;
+    const html = formatNewsTelegramHtml({
+      editionDate,
+      region: batch.region,
+      items: batch.items,
+      publicBaseUrl,
+    });
+    const res = await sendTelegramBroadcast({
+      botToken,
+      channelId,
+      html,
+      fetchImpl: options.fetchImpl,
+    });
+    if (res.ok) {
+      const kind = batch.region === 'vn' ? 'news_vn' : 'news_intl';
+      db.transaction(() => {
+        for (const item of batch.items) {
+          recordSent.run(`news:${item.id}`, kind, item.headline_vi, editionDate, nowIso);
+        }
+      })();
+      if (batch.region === 'vn') vnSent = batch.items.length;
+      else intlSent = batch.items.length;
+    } else {
+      errors.push(`${batch.region}: ${scrubSecretsFromText(res.error ?? 'failed', effective)}`);
+    }
+  }
+
+  return {
+    attempted: true,
+    ok: errors.length === 0,
+    intlSent,
+    vnSent,
+    ...(errors.length > 0 ? { error: errors.join('; ') } : {}),
+  };
 }

@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
-  ExternalLink,
-  Flag,
   Play,
   Rss,
   Search,
-  Share2,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { trackSafe } from '../analytics';
-import { formatCompactDateVi } from '../editorial';
+import {
+  formatCompactDateVi,
+  loadSavedNewsIds,
+  resolveTrustBadgeMeta,
+  toggleSavedNewsId,
+  trustBadgeToneClass,
+} from '../editorial';
 import type {
   NewsEditionResponse,
   PublicNewsCluster,
@@ -26,6 +29,9 @@ import {
 
 interface NewsTabProps {
   region?: 'intl' | 'vn';
+  interestOnly?: boolean;
+  savedNewsIds?: Set<string>;
+  onToggleSaveNews?: (id: string) => void;
   selectedDate: string;
   initialFocusId: string | null;
   onSelectFocusId?: (id: string) => void;
@@ -50,83 +56,8 @@ function formatUpdatedTimeVi(iso: string): string {
   }
 }
 
-function trustBadge(trust: PublicNewsCluster['trust_level']): { label: string; cls: string } {
-  if (trust === 'official') {
-    return {
-      label: 'Chính thức',
-      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
-    };
-  }
-  if (trust === 'multi_source') {
-    return {
-      label: 'Nhiều nguồn',
-      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]',
-    };
-  }
-  return {
-    label: 'Tin đồn',
-    cls: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]',
-  };
-}
-
 function isSafeYoutubeEmbed(url: string | null): url is string {
   return typeof url === 'string' && /^https:\/\/www\.youtube-nocookie\.com\/embed\/[A-Za-z0-9_-]{6,20}/.test(url);
-}
-
-function buildNewsReportIssueUrl(cluster: PublicNewsCluster, editionDate?: string): string {
-  const title = `[Báo sai Tin tức] ${cluster.headline_vi}${editionDate ? ` (${editionDate})` : ''}`;
-  const body = [
-    `ID cụm tin: ${cluster.id}`,
-    cluster.source_links[0]?.url ? `Nguồn: ${cluster.source_links[0].url}` : '',
-    editionDate ? `Số báo: ${editionDate}` : '',
-    '',
-    'Nội dung sai lệch hoặc cần chỉnh sửa:',
-    '- ',
-  ]
-    .filter(Boolean)
-    .join('\n');
-  const qs = new URLSearchParams({ title, body });
-  return `https://github.com/tuantrungky/reporadar/issues/new?${qs.toString()}`;
-}
-
-function ShareNewsButton({
-  id,
-  editionDate,
-  isArchive,
-}: {
-  id: string;
-  editionDate?: string;
-  isArchive: boolean;
-}) {
-  const [copied, setCopied] = useState(false);
-
-  const handleShare = async () => {
-    const base = `${window.location.origin}/tin/${encodeURIComponent(id)}`;
-    const shareUrl = isArchive && editionDate ? `${base}?date=${encodeURIComponent(editionDate)}` : base;
-    trackSafe('share_news', { id });
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setCopied(false);
-    }
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={() => void handleShare()}
-      className="radar-transition-surface inline-flex h-9 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 sm:px-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-    >
-      {copied ? (
-        <Check size={12} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
-      ) : (
-        <Share2 size={12} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-      )}
-      <span>{copied ? 'Đã chép' : 'Chia sẻ'}</span>
-    </button>
-  );
 }
 
 function YoutubeLitePlayer({
@@ -194,6 +125,9 @@ function YoutubeLitePlayer({
 
 export function NewsTab({
   region = 'intl',
+  interestOnly = false,
+  savedNewsIds: controlledSavedNewsIds,
+  onToggleSaveNews,
   selectedDate,
   initialFocusId,
   onSelectFocusId,
@@ -203,6 +137,20 @@ export function NewsTab({
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [localSavedNewsIds, setLocalSavedNewsIds] = useState<Set<string>>(loadSavedNewsIds);
+  const activeSavedNewsIds = controlledSavedNewsIds ?? localSavedNewsIds;
+  const handleToggleSaveNews = useCallback(
+    (id: string) => {
+      if (onToggleSaveNews) {
+        onToggleSaveNews(id);
+      } else {
+        setLocalSavedNewsIds((prev) => toggleSavedNewsId(prev, id));
+      }
+    },
+    [onToggleSaveNews],
+  );
+
+  const [filterOpen, setFilterOpen] = useState(false);
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [kindFilter, setKindFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
@@ -212,6 +160,26 @@ export function NewsTab({
   const [drawerCluster, setDrawerCluster] = useState<PublicNewsCluster | null>(null);
   const [openedViaDeepLink, setOpenedViaDeepLink] = useState(false);
   const deepLinkOpenedRef = useRef(false);
+  const filterWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (filterWrapRef.current && target && !filterWrapRef.current.contains(target)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filterOpen]);
 
   const loadNews = useCallback(async (dateParam: string) => {
     setLoading(true);
@@ -285,8 +253,13 @@ export function NewsTab({
 
   const regionClusters = useMemo(() => {
     if (!snapshot) return [];
+    if (interestOnly) {
+      return snapshot.clusters.filter(
+        (c) => Boolean(c.is_interest) || activeSavedNewsIds.has(c.id),
+      );
+    }
     return snapshot.clusters.filter((c) => (c.region ?? 'intl') === region);
-  }, [region, snapshot]);
+  }, [activeSavedNewsIds, interestOnly, region, snapshot]);
 
   const sourceOptions = useMemo(() => {
     const map = new Map<string, { id: string; label: string; kind: string }>();
@@ -343,6 +316,14 @@ export function NewsTab({
     return orderedClusters.slice(start, start + pageSize);
   }, [orderedClusters, page, pageSize]);
 
+  const hasActiveFilter = Boolean(
+    searchQuery.trim() || kindFilter !== 'all' || sourceFilter !== 'all',
+  );
+  const activeFilterCount =
+    (searchQuery.trim() ? 1 : 0) +
+    (kindFilter !== 'all' ? 1 : 0) +
+    (sourceFilter !== 'all' ? 1 : 0);
+
   if (loading) {
     return (
       <div className="space-y-4 py-4">
@@ -381,12 +362,18 @@ export function NewsTab({
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h1 className="type-h1 font-semibold text-[var(--text-primary)]">
-              {region === 'vn' ? 'Tin tức Việt Nam' : 'Tin tức Quốc tế'}
+              {interestOnly
+                ? 'Tin tức Quan tâm'
+                : region === 'vn'
+                  ? 'Tin tức Việt Nam'
+                  : 'Tin tức Quốc tế'}
             </h1>
             <p className="type-small mt-0.5 text-[var(--text-secondary)]">
-              {region === 'vn'
-                ? `Tin công nghệ Việt Nam · ${formatCompactDateVi(snapshot.edition_date)}`
-                : `Tổng hợp tin công nghệ quốc tế · ${formatCompactDateVi(snapshot.edition_date)}`}
+              {interestOnly
+                ? `Tin nổi bật theo chủ đề quan tâm & đã lưu · ${formatCompactDateVi(snapshot.edition_date)}`
+                : region === 'vn'
+                  ? `Tin công nghệ Việt Nam · ${formatCompactDateVi(snapshot.edition_date)}`
+                  : `Tổng hợp tin công nghệ quốc tế · ${formatCompactDateVi(snapshot.edition_date)}`}
             </p>
           </div>
           <a
@@ -400,8 +387,8 @@ export function NewsTab({
           </a>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="scrollbar-none flex items-center gap-1.5 overflow-x-auto">
+        <div className="flex items-center justify-between gap-2">
+          <div className="scrollbar-none flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto">
             {(
               [
                 { key: 'all', label: 'Tất cả', count: regionClusters.length },
@@ -436,62 +423,117 @@ export function NewsTab({
             })}
           </div>
 
-          <div className={`grid gap-2 sm:flex sm:w-auto sm:items-center ${region !== 'vn' && sourceOptions.length > 0 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            {region !== 'vn' && (
-              <select
-                aria-label="Lọc loại nguồn"
-                value={kindFilter}
-                onChange={(e) => setKindFilter(e.target.value)}
-                className="h-10 sm:h-8 w-full min-w-0 sm:w-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
-              >
-                <option value="all">Mọi loại nguồn</option>
-                <option value="rss">Web RSS</option>
-                <option value="youtube">YouTube</option>
-                <option value="reddit">Reddit</option>
-                <option value="hn">Hacker News</option>
-              </select>
-            )}
+          <div ref={filterWrapRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setFilterOpen((o) => !o)}
+              aria-expanded={filterOpen}
+              aria-label="Mở bộ lọc tin tức"
+              className={`radar-transition-surface inline-flex h-9 sm:h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                hasActiveFilter || filterOpen
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <SlidersHorizontal size={14} strokeWidth={1.5} />
+              <span>Lọc</span>
+              {activeFilterCount > 0 && (
+                <span className="num-tabular text-[11px]">({activeFilterCount})</span>
+              )}
+            </button>
 
-            {sourceOptions.length > 0 && (
-              <select
-                aria-label="Lọc nguồn cụ thể"
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-                className="h-10 sm:h-8 w-full min-w-0 sm:w-auto sm:max-w-[190px] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+            {filterOpen && (
+              <div
+                role="region"
+                aria-label="Tìm kiếm và lọc tin tức"
+                className="absolute right-0 top-full z-40 mt-2 w-[min(320px,calc(100vw-2rem))] sm:w-[340px] space-y-3 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-3.5 shadow-lg"
               >
-                <option value="all">Tất cả nguồn</option>
-                {sourceOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    Tìm kiếm &amp; Lọc
+                  </span>
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setKindFilter('all');
+                        setSourceFilter('all');
+                      }}
+                      className="text-[12px] font-medium text-[var(--accent-text)] hover:underline"
+                    >
+                      Đặt lại
+                    </button>
+                  )}
+                </div>
 
-          <div className="relative h-10 sm:h-8 w-full sm:min-w-[200px] sm:flex-1">
-            <Search
-              size={14}
-              strokeWidth={1.5}
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm tin tức AI..."
-              aria-label="Tìm kiếm tin tức AI"
-              className="h-full w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-8 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Xóa từ khóa"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
-              >
-                <X size={14} strokeWidth={1.5} />
-              </button>
+                <div className="relative">
+                  <Search
+                    size={14}
+                    strokeWidth={1.5}
+                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Tìm tin tức AI..."
+                    aria-label="Tìm kiếm tin tức AI"
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-8 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Xóa từ khóa"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                    >
+                      <X size={14} strokeWidth={1.5} />
+                    </button>
+                  )}
+                </div>
+
+                {(region !== 'vn' || interestOnly) && (
+                  <div className="space-y-1">
+                    <label htmlFor="news-filter-kind" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      Loại nguồn
+                    </label>
+                    <select
+                      id="news-filter-kind"
+                      value={kindFilter}
+                      onChange={(e) => setKindFilter(e.target.value)}
+                      className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                    >
+                      <option value="all">Mọi loại nguồn</option>
+                      <option value="rss">Web RSS</option>
+                      <option value="youtube">YouTube</option>
+                      <option value="reddit">Reddit</option>
+                      <option value="hn">Hacker News</option>
+                    </select>
+                  </div>
+                )}
+
+                {sourceOptions.length > 0 && (
+                  <div className="space-y-1">
+                    <label htmlFor="news-filter-source" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      Nguồn cụ thể
+                    </label>
+                    <select
+                      id="news-filter-source"
+                      value={sourceFilter}
+                      onChange={(e) => setSourceFilter(e.target.value)}
+                      className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                    >
+                      <option value="all">Tất cả nguồn</option>
+                      {sourceOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -513,13 +555,17 @@ export function NewsTab({
       {/* Clusters List */}
       {filteredClusters.length === 0 ? (
         <div className="py-8 text-[13px] text-[var(--text-muted)]">
-          Không có bản tin nào khớp bộ lọc hiện tại.
+          {interestOnly && regionClusters.length === 0
+            ? 'Chưa có tin Quan tâm nào trong số báo này. Bạn có thể mở bất kỳ bài viết nào và nhấn biểu tượng đánh dấu để lưu.'
+            : 'Không có bản tin nào khớp bộ lọc hiện tại.'}
         </div>
       ) : (
         <div className="space-y-4">
           <div className="divide-y divide-[var(--border-hairline)]">
             {pagedClusters.map((cluster, idx) => {
-              const badge = trustBadge(cluster.trust_level);
+              const badge = resolveTrustBadgeMeta(cluster.trust_level, cluster.source_links);
+              const badgeCls = trustBadgeToneClass(badge.variant);
+              const isClusterVn = cluster.region === 'vn';
               const hasVideo =
                 cluster.primary_media_type === 'video' && isSafeYoutubeEmbed(cluster.video_embed_url);
               const isFirst = idx === 0;
@@ -528,36 +574,23 @@ export function NewsTab({
                 <article
                   key={cluster.id}
                   onClick={() => handleOpenCluster(cluster)}
-                  className="radar-transition-surface group cursor-pointer space-y-2.5 py-4 first:pt-1 hover:bg-[var(--bg-surface)]/50"
+                  className="radar-transition-surface group cursor-pointer space-y-2 py-4 first:pt-1 hover:bg-[var(--bg-surface)]/50"
                 >
                   <div className="type-meta flex flex-wrap items-center gap-1.5 text-[var(--text-muted)]">
-                    {region !== 'vn' && (
-                      <>
-                        <span
-                          className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
-                        >
-                          {badge.label}
-                        </span>
-                        <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                          {cluster.category}
-                        </span>
-                      </>
+                    {!isClusterVn && (
+                      <span
+                        className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badgeCls}`}
+                      >
+                        {badge.label}
+                      </span>
                     )}
                     {cluster.source_links[0]?.source_name && (
                       <span className="font-medium text-[var(--text-secondary)]">
                         {cluster.source_links[0].source_name}
                       </span>
                     )}
-                    {cluster.source_links[0]?.author && (
-                      <span>Tác giả: {cluster.source_links[0].author}</span>
-                    )}
-                    {cluster.vn_gap_estimate !== null && region !== 'vn' && (
-                      <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                        Chưa nóng ở VN (ước lượng {cluster.vn_gap_estimate})
-                      </span>
-                    )}
                     <span className="num-tabular">
-                      Cập nhật lúc {formatUpdatedTimeVi(cluster.updated_at)}
+                      {formatUpdatedTimeVi(cluster.updated_at)}
                     </span>
                   </div>
 
@@ -565,78 +598,35 @@ export function NewsTab({
                     {cluster.headline_vi}
                   </h2>
 
-                  <p className="type-body text-[var(--text-secondary)]">
+                  <p className="type-body line-clamp-2 text-[var(--text-secondary)]">
                     {cluster.summary_vi}
                   </p>
 
-                  {region !== 'vn' && cluster.takeaway_vi && (
-                    <p className="type-small text-[var(--text-primary)]">
-                      <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
-                      {cluster.takeaway_vi}
-                    </p>
+                  {hasVideo && cluster.video_embed_url && (
+                    <div className="max-w-xl pt-1">
+                      <YoutubeLitePlayer
+                        embedUrl={cluster.video_embed_url}
+                        thumbUrl={cluster.hero_image_url}
+                        title={cluster.headline_vi}
+                        priority={isFirst}
+                      />
+                    </div>
                   )}
 
-                {hasVideo && cluster.video_embed_url && (
-                  <div className="max-w-xl pt-1">
-                    <YoutubeLitePlayer
-                      embedUrl={cluster.video_embed_url}
-                      thumbUrl={cluster.hero_image_url}
-                      title={cluster.headline_vi}
-                      priority={isFirst}
-                    />
-                  </div>
-                )}
-
-                {!hasVideo && cluster.hero_image_url && (
-                  <div className="pt-1">
-                    <img
-                      src={cluster.hero_image_url}
-                      alt={cluster.headline_vi}
-                      loading={isFirst ? 'eager' : 'lazy'}
-                      fetchPriority={isFirst ? 'high' : undefined}
-                      className="max-h-60 w-full rounded-[8px] border border-[var(--border-hairline)] object-cover sm:w-auto sm:max-w-full"
-                    />
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px]">
-                  <div className="flex flex-wrap items-center gap-2 text-[var(--text-muted)]">
-                    <span>Bài do AI tổng hợp</span>
-                    {cluster.source_links.slice(0, 3).map((link) => (
-                      <a
-                        key={link.url}
-                        href={link.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
-                      >
-                        <span className="max-w-[180px] truncate">{link.title}</span>
-                        <ExternalLink size={11} strokeWidth={1.5} />
-                      </a>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    <ShareNewsButton
-                      id={cluster.id}
-                      editionDate={snapshot.edition_date}
-                      isArchive={selectedDate !== 'latest'}
-                    />
-                    <a
-                      href={buildNewsReportIssueUrl(cluster, snapshot.edition_date)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="radar-transition-surface inline-flex h-9 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 sm:px-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                    >
-                      <Flag size={11} strokeWidth={1.5} />
-                      <span>Báo sai</span>
-                    </a>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+                  {!hasVideo && cluster.hero_image_url && (
+                    <div className="pt-1">
+                      <img
+                        src={cluster.hero_image_url}
+                        alt={cluster.headline_vi}
+                        loading={isFirst ? 'eager' : 'lazy'}
+                        fetchPriority={isFirst ? 'high' : undefined}
+                        className="max-h-60 w-full rounded-[8px] border border-[var(--border-hairline)] object-cover sm:w-auto sm:max-w-full"
+                      />
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </div>
           <PaginationBar
             totalItems={orderedClusters.length}
@@ -653,6 +643,9 @@ export function NewsTab({
         editionDate={snapshot?.edition_date}
         isArchiveEdition={selectedDate !== 'latest'}
         isDeepLink={openedViaDeepLink}
+        viewParam={interestOnly ? 'interests' : region === 'vn' ? 'vn' : 'news'}
+        isSaved={drawerCluster ? activeSavedNewsIds.has(drawerCluster.id) : false}
+        onToggleSave={handleToggleSaveNews}
         onClose={handleCloseDrawer}
       />
     </div>

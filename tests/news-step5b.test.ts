@@ -174,7 +174,7 @@ describe('Chặng 5B: Manual Ingest Engine Helpers & Platform Rules', () => {
     );
     expect(networkCalls).toBe(0);
     expect(xRes.platform).toBe('x');
-    expect(xRes.status).toBe('published');
+    expect(xRes.status).toBe('hidden');
     expect(xRes.warning).toContain('dán thêm');
 
     // Web URL: fetches & extracts meta

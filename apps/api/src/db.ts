@@ -304,6 +304,59 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 9,
+    name: '009_interest_comments_opportunities_and_telegram_dedup',
+    sql: `
+      CREATE TABLE IF NOT EXISTS telegram_sent_items (
+        item_key TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        edition_date TEXT NOT NULL DEFAULT '',
+        sent_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_telegram_sent_kind_date ON telegram_sent_items(kind, edition_date);
+    `,
+    run: (db) => {
+      const clusterCols = db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>;
+      const hasCol = (name: string) => clusterCols.some((c) => c.name === name);
+      if (!hasCol('is_interest')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN is_interest INTEGER NOT NULL DEFAULT 0;');
+        db.exec('CREATE INDEX IF NOT EXISTS idx_news_clusters_interest ON news_clusters(is_interest, updated_at DESC);');
+      }
+      if (!hasCol('submitted_via')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN submitted_via TEXT;');
+      }
+      if (!hasCol('key_points_json')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN key_points_json TEXT;');
+      }
+      if (!hasCol('opportunities_json')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN opportunities_json TEXT;');
+      }
+      if (!hasCol('comments_json')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN comments_json TEXT;');
+      }
+      if (!hasCol('comments_discussion_json')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN comments_discussion_json TEXT;');
+      }
+      if (!hasCol('comments_fetched_at')) {
+        db.exec('ALTER TABLE news_clusters ADD COLUMN comments_fetched_at TEXT;');
+      }
+
+      // Backfill existing Telegram/manual items into "Quan tâm"
+      db.exec(`
+        UPDATE news_clusters
+        SET is_interest = 1,
+            submitted_via = COALESCE(submitted_via, 'telegram')
+        WHERE id IN (
+          SELECT DISTINCT cluster_id FROM news_items
+          WHERE is_manual = 1 AND cluster_id IS NOT NULL
+        )
+        OR source_links_json LIKE '%"src-manual-ingest"%'
+        OR source_links_json LIKE '%"kind":"manual"%';
+      `);
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

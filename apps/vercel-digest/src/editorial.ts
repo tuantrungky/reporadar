@@ -1,5 +1,11 @@
 import { useMemo } from 'react';
-import type { PublicDigestRepoCard, PublicDigestSnapshot, PublicNovelty } from './types';
+import type {
+  PublicDigestRepoCard,
+  PublicDigestSnapshot,
+  PublicNewsCluster,
+  PublicNewsSourceLink,
+  PublicNovelty,
+} from './types';
 
 const ARTIFACT_TYPE_VI: Record<string, string> = {
   'MCP server': 'Máy chủ MCP',
@@ -13,7 +19,10 @@ const ARTIFACT_TYPE_VI: Record<string, string> = {
 };
 
 const READ_STORAGE_KEY = 'readRepoIds';
+const SAVED_REPOS_STORAGE_KEY = 'savedRepoIds';
+const SAVED_NEWS_STORAGE_KEY = 'savedNewsIds';
 const MAX_READ_HISTORY = 500;
+const MAX_SAVED_ITEMS = 500;
 
 export function translateArtifactType(raw: string): string {
   return ARTIFACT_TYPE_VI[raw] ?? raw;
@@ -31,7 +40,7 @@ export function formatCompactDateVi(dateStr?: string): string {
   const wd = shortDays[d.getUTCDay()] ?? '';
   const dd = String(d.getUTCDate()).padStart(2, '0');
   const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  return `${wd}, ${dd}/${mm}`;
+  return `${wd} ${dd}/${mm}`;
 }
 
 export function noveltyLabelVi(card: PublicDigestRepoCard): { label: string; isFresh: boolean } {
@@ -85,6 +94,188 @@ export function persistReadRepoId(prev: Set<string>, fullName: string): Set<stri
   return new Set(trimmed);
 }
 
+function loadIdSet(storageKey: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((x): x is string => typeof x === 'string'));
+  } catch {
+    return new Set();
+  }
+}
+
+function toggleIdInSet(prev: Set<string>, id: string, storageKey: string): Set<string> {
+  const next = new Set(prev);
+  if (next.has(id)) {
+    next.delete(id);
+  } else {
+    next.add(id);
+  }
+  const trimmed = Array.from(next).slice(-MAX_SAVED_ITEMS);
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage errors
+  }
+  return new Set(trimmed);
+}
+
+export function loadSavedRepoIds(): Set<string> {
+  return loadIdSet(SAVED_REPOS_STORAGE_KEY);
+}
+
+export function toggleSavedRepoId(prev: Set<string>, fullName: string): Set<string> {
+  return toggleIdInSet(prev, fullName, SAVED_REPOS_STORAGE_KEY);
+}
+
+export function loadSavedNewsIds(): Set<string> {
+  return loadIdSet(SAVED_NEWS_STORAGE_KEY);
+}
+
+export function toggleSavedNewsId(prev: Set<string>, id: string): Set<string> {
+  return toggleIdInSet(prev, id, SAVED_NEWS_STORAGE_KEY);
+}
+
+export function estimateReadingMinutes(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 1;
+  const words = trimmed.split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.ceil(words / 200));
+}
+
+export type DetailBlock =
+  | { type: 'paragraph'; text: string }
+  | { type: 'list'; items: string[] };
+
+export function parseDetailBlocks(text: string): DetailBlock[] {
+  const normalized = text.trim();
+  if (!normalized) return [];
+
+  const blocks: DetailBlock[] = [];
+  const flushParagraph = (lines: string[]) => {
+    const joined = lines.join(' ').trim();
+    if (joined) blocks.push({ type: 'paragraph', text: joined });
+    lines.length = 0;
+  };
+  const flushList = (items: string[]) => {
+    if (items.length > 0) {
+      blocks.push({ type: 'list', items: [...items] });
+      items.length = 0;
+    }
+  };
+
+  const chunks = normalized.split(/\n{2,}/);
+  for (const chunk of chunks) {
+    const lines = chunk
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const pendingParagraph: string[] = [];
+    const pendingList: string[] = [];
+
+    for (const line of lines) {
+      const bulletMatch = line.match(/^[•\-\*]\s+(.+)$/);
+      if (bulletMatch) {
+        flushParagraph(pendingParagraph);
+        const parts = bulletMatch[1]
+          .split(/\s+•\s+/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        pendingList.push(...parts);
+        continue;
+      }
+
+      const inlineBulletCount = line.match(/\s+•\s+/g)?.length ?? 0;
+      if (inlineBulletCount >= 2 || /:\s+•\s+/.test(line)) {
+        const parts = line
+          .split(/\s+•\s+/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        if (parts.length > 1) {
+          const [lead, ...rest] = parts;
+          if (lead && !lead.startsWith('•')) {
+            flushList(pendingList);
+            pendingParagraph.push(lead);
+          } else if (lead) {
+            rest.unshift(lead.replace(/^•\s*/, '').trim());
+          }
+          flushParagraph(pendingParagraph);
+          pendingList.push(...rest.filter(Boolean));
+          continue;
+        }
+      }
+
+      flushList(pendingList);
+      pendingParagraph.push(line);
+    }
+
+    flushParagraph(pendingParagraph);
+    flushList(pendingList);
+  }
+
+  return blocks;
+}
+
+export type TrustBadgeVariant =
+  | 'official'
+  | 'multi_source'
+  | 'arxiv'
+  | 'github_project'
+  | 'rumor';
+
+export interface TrustBadgeMeta {
+  label: string;
+  variant: TrustBadgeVariant;
+}
+
+export function resolveTrustBadgeMeta(
+  trustLevel: PublicNewsCluster['trust_level'],
+  sourceLinks: PublicNewsSourceLink[] = [],
+): TrustBadgeMeta {
+  if (trustLevel === 'official') {
+    return { label: 'Chính thức', variant: 'official' };
+  }
+  if (trustLevel === 'multi_source') {
+    return { label: 'Đa nguồn', variant: 'multi_source' };
+  }
+
+  const isArxiv = sourceLinks.some((link) => {
+    const url = (link.url || '').toLowerCase();
+    const sourceId = (link.source_id || '').toLowerCase();
+    return url.includes('arxiv.org') || sourceId.includes('arxiv');
+  });
+  if (isArxiv) {
+    return { label: 'Nghiên cứu chưa bình duyệt', variant: 'arxiv' };
+  }
+
+  const isGithub = sourceLinks.some((link) => {
+    const url = (link.url || '').toLowerCase();
+    const sourceId = (link.source_id || '').toLowerCase();
+    return url.includes('github.com') || sourceId.includes('github');
+  });
+  if (isGithub) {
+    return { label: 'Dự án cá nhân', variant: 'github_project' };
+  }
+
+  return { label: 'Tin đồn', variant: 'rumor' };
+}
+
+export function trustBadgeToneClass(variant: TrustBadgeVariant): string {
+  if (variant === 'official') {
+    return 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]';
+  }
+  if (variant === 'multi_source' || variant === 'arxiv') {
+    return 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]';
+  }
+  if (variant === 'github_project') {
+    return 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)]';
+  }
+  return 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]';
+}
+
 export interface EditorialRiskItem {
   muc: 'cao' | 'vua' | 'thap';
   ten: string;
@@ -119,6 +310,88 @@ export interface EditorialViewModel {
 }
 
 const RISK_RANK: Record<'cao' | 'vua' | 'thap', number> = { cao: 0, vua: 1, thap: 2 };
+
+function isUpgradeInstallCommand(item: EditorialInstallItem): boolean {
+  const osLower = item.he_dieu_hanh.toLowerCase();
+  if (
+    osLower.includes('nâng cấp') ||
+    osLower.includes('cập nhật') ||
+    osLower.includes('upgrade') ||
+    osLower.includes('update')
+  ) {
+    return true;
+  }
+  const cmd = item.lenh.trim();
+  const cmdLower = cmd.toLowerCase();
+  if (/^(?:sudo\s+)?(?:apt|apt-get|brew)\s+update\b.*&&.*\binstall\b/i.test(cmd)) {
+    return false;
+  }
+  return (
+    /\b(?:upgrade|self-update|selfupdate)\b/.test(cmdLower) ||
+    /(?:^|\s)(?:--upgrade|-U)(?=\s|$)/.test(cmd) ||
+    /\b(?:brew|npm|pnpm|yarn|bun|pipx|uv\s+tool|composer|gem|conda|mamba|rustup)\s+update\b/.test(cmdLower) ||
+    /\bgit\s+pull\b/.test(cmdLower)
+  );
+}
+
+function normalizeInstallCommands(items: EditorialInstallItem[]): EditorialInstallItem[] {
+  if (items.length === 0) return [];
+
+  const decorated = items.map((item, idx) => ({
+    item,
+    idx,
+    isUpgrade: isUpgradeInstallCommand(item),
+    baseKey: item.he_dieu_hanh.trim().toLowerCase(),
+  }));
+
+  decorated.sort((a, b) => {
+    if (a.isUpgrade !== b.isUpgrade) return a.isUpgrade ? 1 : -1;
+    return a.idx - b.idx;
+  });
+
+  const baseCounts = new Map<string, number>();
+  for (const entry of decorated) {
+    baseCounts.set(entry.baseKey, (baseCounts.get(entry.baseKey) ?? 0) + 1);
+  }
+
+  const labeled = decorated.map((entry) => {
+    const baseLabel = entry.item.he_dieu_hanh.trim() || 'CLI';
+    const hasDuplicateOs = (baseCounts.get(entry.baseKey) ?? 0) > 1;
+    const lowerLabel = baseLabel.toLowerCase();
+    const alreadyTagged =
+      lowerLabel.includes('cài đặt') ||
+      lowerLabel.includes('nâng cấp') ||
+      lowerLabel.includes('cập nhật');
+
+    const nextLabel =
+      hasDuplicateOs && !alreadyTagged
+        ? `${baseLabel} · ${entry.isUpgrade ? 'Nâng cấp' : 'Cài đặt'}`
+        : baseLabel;
+
+    return {
+      ...entry.item,
+      he_dieu_hanh: nextLabel,
+    };
+  });
+
+  const finalCounts = new Map<string, number>();
+  for (const item of labeled) {
+    const k = item.he_dieu_hanh.toLowerCase();
+    finalCounts.set(k, (finalCounts.get(k) ?? 0) + 1);
+  }
+
+  const seenCounts = new Map<string, number>();
+  return labeled.map((item) => {
+    const k = item.he_dieu_hanh.toLowerCase();
+    if ((finalCounts.get(k) ?? 0) <= 1) return item;
+    const n = (seenCounts.get(k) ?? 0) + 1;
+    seenCounts.set(k, n);
+    return {
+      ...item,
+      he_dieu_hanh: `${item.he_dieu_hanh} (${n})`,
+    };
+  });
+}
 
 export function resolveEditorialV2(card: PublicDigestRepoCard): EditorialViewModel {
   const article = card.article;
@@ -163,7 +436,7 @@ export function resolveEditorialV2(card: PublicDigestRepoCard): EditorialViewMod
       secondaryReason,
       useCases: v2.dung_de_lam_gi.map(cleanSecurityCopy).slice(0, 4),
       risks: sortedRisks,
-      installs: v2.cai_dat,
+      installs: normalizeInstallCommands(v2.cai_dat),
       techAnalysis: cleanSecurityCopy(v2.ky_thuat || ''),
       factcheck: v2.factcheck,
     };
