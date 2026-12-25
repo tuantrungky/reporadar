@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { chatWithNewsCluster, exportNewsToObsidian, fetchNewsVideoBrief } from '../api';
@@ -61,6 +62,7 @@ interface NewsDetailDrawerProps {
   onStopDeepDive?: () => void;
   onResummarize?: (id: string) => void;
   onStopResummarize?: () => void;
+  onDelete?: (id: string) => void;
 }
 
 function formatUpdatedAtVi(iso: string): string {
@@ -394,6 +396,7 @@ export function NewsDetailDrawer({
   onStopDeepDive,
   onResummarize,
   onStopResummarize,
+  onDelete,
 }: NewsDetailDrawerProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -636,7 +639,7 @@ export function NewsDetailDrawer({
 
             <button
               type="button"
-              disabled={exportingObsidian}
+              disabled={exportingObsidian || busy || deepDiving || resummarizing}
               onClick={handleExportObsidian}
               className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
             >
@@ -650,7 +653,7 @@ export function NewsDetailDrawer({
 
             <button
               type="button"
-              disabled={loadingVideoBrief}
+              disabled={loadingVideoBrief || busy || deepDiving || resummarizing}
               onClick={handleVideoBrief}
               aria-expanded={videoBrief ? videoBriefOpen : undefined}
               className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
@@ -672,7 +675,7 @@ export function NewsDetailDrawer({
             {onToggleInterest && (
               <button
                 type="button"
-                disabled={interestBusy}
+                disabled={interestBusy || busy}
                 aria-pressed={Boolean(cluster.is_interest)}
                 onClick={() => onToggleInterest(cluster.id, !cluster.is_interest)}
                 className={`radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium disabled:opacity-50 ${
@@ -747,7 +750,7 @@ export function NewsDetailDrawer({
             {cluster.status !== 'published' && (
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || deepDiving || resummarizing}
                 onClick={() => onModerate(cluster.id, 'published')}
                 className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
               >
@@ -758,7 +761,7 @@ export function NewsDetailDrawer({
             {cluster.status !== 'pending' && (
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || deepDiving || resummarizing}
                 onClick={() => onModerate(cluster.id, 'pending')}
                 className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
               >
@@ -769,12 +772,31 @@ export function NewsDetailDrawer({
             {cluster.status !== 'hidden' && (
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || deepDiving || resummarizing}
                 onClick={() => onModerate(cluster.id, 'hidden')}
                 className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
               >
                 <EyeOff size={14} strokeWidth={1.5} />
                 <span>Ẩn nhanh</span>
+              </button>
+            )}
+            {onDelete && (cluster.is_interest || cluster.status === 'hidden') && (
+              <button
+                type="button"
+                disabled={busy || deepDiving || resummarizing}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Xóa vĩnh viễn "${cluster.headline_vi}"? Hành động này không thể hoàn tác.`,
+                    )
+                  ) {
+                    onDelete(cluster.id);
+                  }
+                }}
+                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
+              >
+                <Trash2 size={14} strokeWidth={1.5} />
+                <span>Xóa</span>
               </button>
             )}
           </div>

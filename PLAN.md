@@ -437,6 +437,29 @@ RepoRadar/
   2. **Đáng tin cậy cho headless/Docker:** Dùng **Syncthing** (hoặc **SSH/SFTP** mount folder vault) — RepoRadar ghi file `.md` vào thư mục `/data/obsidian-out/`, Syncthing tự đồng bộ sang vault trên `AISSUbuntu` và điện thoại.
   3. **Quản lý lịch sử & backup:** **Git repo riêng** cho Obsidian Vault — worker commit/push `.md` định kỳ, `obsidian-git` tự pull trên `AISSUbuntu`.
 
+### Chặng 6.5 (Kế hoạch rà soát sau 1 tuần chạy thực tế & Chống nhàm chán Top 10 kiểu MTV/Billboard)
+> Lịch review: **Sau đúng 7 ngày chạy thật** (so sánh số liệu 7 `edition_date` liên tiếp).
+
+#### A. Checklist đo lường & rà soát sau 7 ngày
+1. **Tỷ lệ tin trùng (Duplicate Rate):** % tin lặp lại cùng URL/chủ đề giữa các ngày ở `Quốc tế`, `Việt Nam`, và Telegram (`telegram_sent_items`). Mục tiêu `< 5%`.
+2. **Độ biến động Top 10 Repo (Churn Rate):** Bao nhiêu repo trong Top 10 không thay đổi suốt 5–7 ngày? Nếu `> 5/10` repo đứng yên → kích hoạt chế độ tách BXH phía dưới.
+3. **Chất lượng AI & Fallback:** Đếm số lần `strata` rơi về `fallback`, số bài bị `"Cần làm lại"`, số bài dính ký tự CJK hoặc đứt câu.
+4. **Hiệu quả nguồn tin:** Nguồn nào quá ồn (nhiều tin bị ẩn/bỏ qua), nguồn nào lỗi liên tục (`last_error`), tỷ lệ **Video Việt Nam** so với bài viết ở tab `Việt Nam`.
+5. **Mức độ đọc & lưu (`Quan tâm`):** Số bài được người dùng mở sâu, chat NotebookLM, tải Comment, hoặc gửi sang Obsidian / Video Brief Cinetic.
+
+#### B. Thiết kế Top 10 kiểu MTV / Billboard Hot 100 (chống nhàm chán)
+1. **Tách 2 dải rõ ràng trên trang chủ:**
+   - **🔥 Đột phá & Mới vào BXH (mở sẵn trên đầu):** chỉ hiện repo `NEW ENTRY` (lần đầu lọt Top 10), repo **có release mới**, hoặc repo **tăng vọt bậc / % sao 24h cao nhất**.
+   - **⏳ Đứng vững trên BXH (thu gọn mặc định):** các repo đã nằm trong Top 10 liên tiếp **≥ 5 ngày** mà không có `release_tag` mới — vẫn xem được khi bấm mở, không chiếm chỗ sáng nào cũng giống sáng nào.
+2. **Nhãn chuyển động chuẩn Billboard:**
+   - `NEW` (tân binh), `▲ +4` (leo 4 bậc), `▼ -2` (tụt 2 bậc), `—` (giữ hạng)
+   - `Tuần 1` / `5 ngày liền` (hoặc `Peak #1`) — giúp người đọc lướt 2 giây biết ngay *cái gì mới* vs *tên quen thuộc*.
+3. **Xoay vòng "Spotlight / Hạng mục phụ" theo ngày trong tuần:**
+   - Thứ 2: *MCP & Agent nổi bật tuần trước*; Thứ 4: *Tăng sao nhanh nhất dưới 2k stars (hidden gem)*; Thứ 6: *Tổng kết Top 5 release đáng cài cuối tuần*.
+4. **Chốt chặn "đã đọc / đã gửi":**
+   - Telegram tuyệt đối không gửi lại repo đã có trong `telegram_sent_items` (đã triển khai ở v9).
+   - Trên web, repo cũ người đọc đã mở và không có release mới sẽ mờ nhẹ & xếp sau repo chưa đọc / `NEW ENTRY`.
+
 ### Checklist sẵn sàng chạy thực tế (Linux server / Synology NAS)
 - [x] Đã deploy Stack `reporadar` trên Portainer Synology NAS (`http://<NAS_IP>:8095`, `Dockerfile.lite`, `Running / healthy`, `TZ=Asia/Ho_Chi_Minh`, `cron=30 5 * * *; 1 12 * * *; 1 15 * * *`).
 - [ ] Nhập `GITHUB_TOKEN` (Fine-grained PAT public read-only) & `VERCEL_PUBLISH_TOKEN` trong `Cài đặt` trên NAS, bật `VERCEL_AUTO_PUBLISH=true`.

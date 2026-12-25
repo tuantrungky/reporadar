@@ -28,8 +28,8 @@ interface RepoDetailProps {
   detail: RepoDetailResponse | null;
   loading: boolean;
   activeJob: AnalysisJob | null;
-  onUpdateStatus: (repoId: string, status: UserStatus) => void;
-  onTriggerDeepAnalyze: (repoId: string) => void;
+  onUpdateStatus: (repoId: string, status: UserStatus) => Promise<void> | void;
+  onTriggerDeepAnalyze: (repoId: string) => Promise<void> | void;
 }
 
 function CopyButton({
@@ -101,6 +101,8 @@ export function RepoDetail({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [showSkipCommands, setShowSkipCommands] = useState(false);
   const [exportingObsidian, setExportingObsidian] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [submittingAnalyze, setSubmittingAnalyze] = useState(false);
   const [obsidianResult, setObsidianResult] = useState<{
     ok: boolean;
     path?: string;
@@ -113,6 +115,8 @@ export function RepoDetail({
     setHistoryOpen(false);
     setShowSkipCommands(false);
     setExportingObsidian(false);
+    setStatusBusy(false);
+    setSubmittingAnalyze(false);
     setObsidianResult(null);
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
@@ -189,6 +193,32 @@ export function RepoDetail({
       });
     } finally {
       setExportingObsidian(false);
+    }
+  };
+
+  const handleStatusClick = async (nextStatus: UserStatus) => {
+    if (statusBusy) return;
+    if (
+      nextStatus === 'ignored' &&
+      !window.confirm(`Bỏ qua repository "${repo.full_name}"?`)
+    ) {
+      return;
+    }
+    setStatusBusy(true);
+    try {
+      await onUpdateStatus(repo.id, nextStatus);
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  const handleAnalyzeClick = async () => {
+    if (isJobRunning || submittingAnalyze) return;
+    setSubmittingAnalyze(true);
+    try {
+      await onTriggerDeepAnalyze(repo.id);
+    } finally {
+      setSubmittingAnalyze(false);
     }
   };
 
@@ -738,8 +768,9 @@ export function RepoDetail({
         <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
           <button
             type="button"
-            onClick={() => onUpdateStatus(repo.id, 'read')}
-            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2 text-[12px] font-medium ${
+            disabled={statusBusy}
+            onClick={() => void handleStatusClick('read')}
+            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2 text-[12px] font-medium disabled:opacity-50 ${
               repo.user_status === 'read'
                 ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -752,10 +783,11 @@ export function RepoDetail({
 
           <button
             type="button"
+            disabled={statusBusy}
             onClick={() =>
-              onUpdateStatus(repo.id, repo.user_status === 'watchlist' ? 'read' : 'watchlist')
+              void handleStatusClick(repo.user_status === 'watchlist' ? 'read' : 'watchlist')
             }
-            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2 text-[12px] font-medium ${
+            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2 text-[12px] font-medium disabled:opacity-50 ${
               repo.user_status === 'watchlist'
                 ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -768,8 +800,9 @@ export function RepoDetail({
 
           <button
             type="button"
-            onClick={() => onUpdateStatus(repo.id, 'ignored')}
-            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2 text-[12px] font-medium ${
+            disabled={statusBusy}
+            onClick={() => void handleStatusClick('ignored')}
+            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2 text-[12px] font-medium disabled:opacity-50 ${
               repo.user_status === 'ignored'
                 ? 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
                 : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -807,17 +840,23 @@ export function RepoDetail({
 
           <button
             type="button"
-            onClick={() => onTriggerDeepAnalyze(repo.id)}
-            disabled={Boolean(isJobRunning)}
+            onClick={() => void handleAnalyzeClick()}
+            disabled={Boolean(isJobRunning) || submittingAnalyze}
             className="radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
           >
-            {isJobRunning ? (
+            {isJobRunning || submittingAnalyze ? (
               <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
             ) : (
               <Cpu size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
             )}
             <span>
-              {isJobRunning ? `Đang chạy (${activeJob?.status})…` : 'Phân tích lại'}
+              {isJobRunning
+                ? `Đang chạy (${activeJob?.status})…`
+                : submittingAnalyze
+                  ? 'Đang gửi…'
+                  : analyses.length === 0
+                    ? 'Phân tích ngay'
+                    : 'Phân tích lại'}
             </span>
           </button>
 

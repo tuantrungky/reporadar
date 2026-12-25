@@ -41,6 +41,8 @@ interface NewsSourcesSettingsProps {
   readerProfile: string;
   rsshubBaseUrl: string;
   testingRsshub?: boolean;
+  disableRsshubTest?: boolean;
+  saving?: boolean;
   rsshubTestResult?: TestConnectionResult;
   youtubeApiKeySlot?: ReactNode;
   onChangeNewsEnabled: (val: boolean) => void;
@@ -81,6 +83,8 @@ export function NewsSourcesSettings({
   readerProfile,
   rsshubBaseUrl,
   testingRsshub = false,
+  disableRsshubTest = false,
+  saving = false,
   rsshubTestResult,
   youtubeApiKeySlot,
   onChangeNewsEnabled,
@@ -227,6 +231,7 @@ export function NewsSourcesSettings({
   };
 
   const handleDeleteSource = async (src: NewsSourceItem) => {
+    if (!window.confirm(`Xóa nguồn tin "${src.name}"?`)) return;
     setBusySourceId(src.id);
     setSourceError(null);
     try {
@@ -489,7 +494,7 @@ export function NewsSourcesSettings({
             <button
               type="button"
               onClick={onTestRsshub}
-              disabled={testingRsshub}
+              disabled={testingRsshub || disableRsshubTest || saving}
               className="radar-transition-surface inline-flex h-10 sm:h-8 shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
             >
               {testingRsshub ? (
@@ -670,7 +675,7 @@ export function NewsSourcesSettings({
               <button
                 type="button"
                 onClick={handleAddSource}
-                disabled={adding}
+                disabled={adding || !newName.trim() || !newUrl.trim()}
                 className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
               >
                 {adding ? (
@@ -699,6 +704,7 @@ export function NewsSourcesSettings({
             {filteredSources.map((src) => {
               const testRes = testResults[src.id];
               const isBusy = busySourceId === src.id || reordering;
+              const dragDisabled = reordering || saving;
               const isTesting = testingSourceId === src.id;
               const globalIdx = sources.findIndex((s) => s.id === src.id);
               const canMoveUp = globalIdx > 0;
@@ -706,10 +712,18 @@ export function NewsSourcesSettings({
               return (
                 <div
                   key={src.id}
-                  draggable
-                  onDragStart={() => setDragSourceId(src.id)}
+                  draggable={!dragDisabled}
+                  onDragStart={(e) => {
+                    if (dragDisabled) {
+                      e.preventDefault();
+                      return;
+                    }
+                    setDragSourceId(src.id);
+                  }}
                   onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => handleDropOnSource(src.id)}
+                  onDrop={() => {
+                    if (!dragDisabled) handleDropOnSource(src.id);
+                  }}
                   onDragEnd={() => setDragSourceId(null)}
                   className={`space-y-1.5 px-3 py-2.5 ${
                     dragSourceId === src.id ? 'opacity-60' : ''
@@ -719,7 +733,9 @@ export function NewsSourcesSettings({
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       <span
                         title="Kéo thả để sắp xếp ưu tiên"
-                        className="hidden cursor-grab text-[var(--text-muted)] sm:inline-flex"
+                        className={`hidden text-[var(--text-muted)] sm:inline-flex ${
+                          dragDisabled ? 'cursor-not-allowed opacity-50' : 'cursor-grab'
+                        }`}
                       >
                         <GripVertical size={14} strokeWidth={1.5} />
                       </span>

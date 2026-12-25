@@ -225,7 +225,15 @@ export function NasDeepChatPanel(props: NasDeepChatPanelProps) {
 
           <button
             type="button"
-            onClick={resetConversation}
+            onClick={() => {
+              if (
+                entries.length > 0 &&
+                !window.confirm('Làm mới phiên hỏi đáp và xóa lịch sử trò chuyện hiện tại?')
+              ) {
+                return;
+              }
+              resetConversation();
+            }}
             disabled={!canReset}
             className="radar-transition-surface inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-raised)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >

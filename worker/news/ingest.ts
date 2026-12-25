@@ -385,8 +385,15 @@ export async function ingestManualNewsLink(
     title = titleHint || deriveTitleFromText(pastedText) || fallbackTitleFor(platform, canonicalUrl);
   }
 
+  // Build readable fallback description for sparse SPA/web bookmarks (e.g. xemph.im, Rive, GitHub Pages)
+  const hostLabel = normalizeHost(canonicalUrl) || canonicalUrl;
+  const bookmarkContext =
+    platform === 'web' && !pastedText && !description && bodyExcerpt.length < 40
+      ? `Trang web đã lưu từ ${hostLabel} (${canonicalUrl}). Tiêu đề trang: ${title}. Hãy tóm tắt 3-4 dòng trang này là gì dựa trên tiêu đề, đường dẫn và tên miền.`
+      : '';
+
   const summaryRaw = capText(
-    [pastedText, description, bodyExcerpt].filter(Boolean).join('\n\n'),
+    [pastedText, description, bodyExcerpt, bookmarkContext].filter(Boolean).join('\n\n'),
     MAX_SUMMARY_RAW_CHARS,
   );
 
@@ -439,9 +446,9 @@ export async function ingestManualNewsLink(
     ],
   };
 
-  const summaryCheck = isUnreadablePlaceholderContent(title, summaryRaw);
   const isSocialEmpty =
     (platform === 'facebook' || platform === 'x') && !pastedText && !titleHint;
+  const isWebBookmark = platform !== 'facebook' && platform !== 'x';
 
   const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
   const sumRes = isSocialEmpty
@@ -471,17 +478,18 @@ export async function ingestManualNewsLink(
     : await summarizer(clusterDraft, deps.summarizeOptions);
   const summary = sumRes.summary;
 
-  // Never publish unreadable placeholder links (e.g. empty Facebook/X links)
-  const finalStatus =
-    isSocialEmpty || summaryCheck.unreadable || summary.dang === false
+  // Empty FB/X walls stay hidden; user-submitted web/YT/Reddit bookmarks always stay saved in Quan tâm
+  const finalStatus = isSocialEmpty
+    ? 'hidden'
+    : !isWebBookmark && (isUnreadablePlaceholderContent(title, summaryRaw).unreadable || summary.dang === false)
       ? 'hidden'
       : decideClusterStatus({
           safety_ok: summary.safety_ok,
           is_ai_slop_media: false,
-          importance_score: summary.importance_score,
+          importance_score: Math.max(60, summary.importance_score),
           trust_level: 'rumor',
           has_manual_item: true,
-          dang: summary.dang,
+          dang: isWebBookmark ? true : summary.dang,
         });
   const submittedVia = input.submittedVia ?? 'web_manual';
 

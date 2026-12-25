@@ -504,6 +504,13 @@ export function updateNewsClusterStatus(
   });
 }
 
+export function deleteNewsCluster(id: string): Promise<{ ok: boolean; id: string }> {
+  return requestJson<{ ok: boolean; id: string }>(
+    `/api/news/clusters/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
 export async function publishNewsToVercel(): Promise<{
   ok: boolean;
   count: number;

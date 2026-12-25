@@ -255,10 +255,15 @@ export function NewsTab({
     if (!snapshot) return [];
     if (interestOnly) {
       return snapshot.clusters.filter(
-        (c) => Boolean(c.is_interest) || activeSavedNewsIds.has(c.id),
+        (c) => Boolean(c.is_interest) || c.submitted_via === 'telegram' || activeSavedNewsIds.has(c.id),
       );
     }
-    return snapshot.clusters.filter((c) => (c.region ?? 'intl') === region);
+    return snapshot.clusters.filter(
+      (c) =>
+        (c.region ?? 'intl') === region &&
+        !c.is_interest &&
+        c.submitted_via !== 'telegram',
+    );
   }, [activeSavedNewsIds, interestOnly, region, snapshot]);
 
   const sourceOptions = useMemo(() => {

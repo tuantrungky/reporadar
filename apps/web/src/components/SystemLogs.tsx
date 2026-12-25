@@ -201,6 +201,10 @@ export function SystemLogs({
   }, []);
 
   const handleStopAll = async () => {
+    const activeCount = activeQueue?.active_count ?? 0;
+    if (!window.confirm(`Dừng tất cả ${activeCount} job phân tích đang chạy hoặc chờ?`)) {
+      return;
+    }
     setStoppingAll(true);
     setActionMsg(null);
     try {
@@ -307,8 +311,12 @@ export function SystemLogs({
   const bulkRunning = Boolean(bulkStatus?.running);
   const recentCompleted = activeQueue?.recently_completed ?? [];
 
-  const handleCancelClick = async (jobId: string) => {
+  const handleCancelClick = async (jobId: string, repoName?: string) => {
     if (!onCancelQueuedJob || cancellingId) return;
+    const label = repoName ? `job "${repoName}"` : 'job đang chờ này';
+    if (!window.confirm(`Hủy ${label} khỏi hàng đợi?`)) {
+      return;
+    }
     setCancellingId(jobId);
     try {
       await onCancelQueuedJob(jobId);
@@ -485,8 +493,9 @@ export function SystemLogs({
               ) : (
                 <button
                   type="button"
+                  disabled={syncing}
                   onClick={onTriggerSync}
-                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]"
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
                 >
                   <RefreshCw size={13} strokeWidth={1.5} />
                   <span>Sync ngay</span>
@@ -550,8 +559,9 @@ export function SystemLogs({
               ) : (
                 <button
                   type="button"
+                  disabled={newsRunning}
                   onClick={() => void handleStartNews()}
-                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
                 >
                   <Play size={13} strokeWidth={1.5} />
                   <span>Quét tin ngay</span>
@@ -706,7 +716,7 @@ export function SystemLogs({
                         <button
                           type="button"
                           disabled={isCancelling}
-                          onClick={() => void handleCancelClick(job.id)}
+                          onClick={() => void handleCancelClick(job.id, job.repo_full_name)}
                           aria-label={`Hủy job ${job.repo_full_name}`}
                           className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
                         >

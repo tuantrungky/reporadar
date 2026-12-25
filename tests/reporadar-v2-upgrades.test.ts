@@ -431,3 +431,86 @@ describe('Top 5 comments & NotebookLM deep chat', () => {
     expect(sentPayload!.messages![3]!.content).toBe('Ý chính là gì?');
   });
 });
+
+describe('Telegram isolation from Intl/VN tabs & SPA web bookmark saving', () => {
+  it('saves sparse web bookmarks (e.g. xemph.im, Rive, GitHub Pages) as published in Quan tâm', async () => {
+    const db = openDatabase(':memory:');
+    for (const site of [
+      { url: 'https://xemph.im/', title: 'XemPhim' },
+      { url: 'https://bicycle-kicks-e179jl.uat.rive.to/', title: 'Bicycle Kicks Rive Demo' },
+      { url: 'https://ronvotri.github.io/book-votrivalley', title: 'Book Votri Valley' },
+    ]) {
+      const res = await ingestManualNewsLink(
+        db,
+        { url: site.url, submittedVia: 'telegram' },
+        {
+          fetchOptions: {
+            dnsLookup: async () => ['93.184.216.34'],
+            fetchImpl: async () =>
+              new Response(`<html><head><title>${site.title}</title></head><body><div id="root"></div></body></html>`, {
+                status: 200,
+              }),
+          },
+          clusterSummarizer: async (draft) => ({
+            summary: {
+              dang: false, // Even if a mock/model tried to drop it, web bookmarks stay saved!
+              ly_do: 'sparse html',
+              headline_vi: draft.primary_title,
+              summary_vi: `Trang web ${site.title} được lưu vào Quan tâm.`,
+              detail_vi: `Trang web ${site.title} là ứng dụng/trang nội dung tĩnh được chủ sở hữu gửi qua Telegram để lưu lại.`,
+              diem_chinh: [site.title],
+              co_hoi_vi: [],
+              takeaway_vi: 'Mở lại khi cần tham khảo.',
+              category: 'Tooling',
+              trust_level: 'rumor',
+              importance_score: 65,
+              safety_ok: true,
+            },
+            usedFallback: false,
+          }),
+        },
+      );
+      expect(res.status).toBe('published');
+      const row = db
+        .prepare('SELECT status, is_interest, submitted_via FROM news_clusters WHERE id = ?')
+        .get(res.clusterId) as { status: string; is_interest: number; submitted_via: string };
+      expect(row).toEqual({ status: 'published', is_interest: 1, submitted_via: 'telegram' });
+    }
+    db.close();
+  });
+
+  it('excludes Telegram/interest items from Quốc tế & Việt Nam API queries and deletes clusters', async () => {
+    const { Hono } = await import('hono');
+    const { createNewsRouter } = await import('../apps/api/src/news-routes.js');
+    const db = openDatabase(':memory:');
+    const app = new Hono();
+    app.route('/api/news', createNewsRouter(db, makeConfig()));
+
+    const future = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    const nowIso = new Date().toISOString();
+    const ins = db.prepare(`
+      INSERT INTO news_clusters (
+        id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category,
+        trust_level, importance_score, safety_ok, is_ai_slop_media,
+        primary_media_type, source_links_json, status, is_interest, submitted_via, expires_at, created_at, updated_at
+      ) VALUES (?, ?, ?, 'Tóm tắt', '', '', 'AI', 'official', 80, 1, 0, 'article', '[]', 'published', ?, ?, ?, ?, ?)
+    `);
+    ins.run('c-intl', 'intl', 'Tin quốc tế thật', 0, null, future, nowIso, nowIso);
+    ins.run('c-tg', 'intl', 'Link gửi từ Telegram', 1, 'telegram', future, nowIso, nowIso);
+
+    const intlRes = await app.request('/api/news/clusters?region=intl&status=published');
+    const intlJson = (await intlRes.json()) as { items: Array<{ id: string }>; counts: { published: number } };
+    expect(intlJson.items.map((x) => x.id)).toEqual(['c-intl']);
+    expect(intlJson.counts.published).toBe(1);
+
+    const intRes = await app.request('/api/news/clusters?interest=true&status=all');
+    const intJson = (await intRes.json()) as { items: Array<{ id: string }> };
+    expect(intJson.items.map((x) => x.id)).toEqual(['c-tg']);
+
+    const delRes = await app.request('/api/news/clusters/c-tg', { method: 'DELETE' });
+    expect(delRes.status).toBe(200);
+    const afterDel = db.prepare('SELECT id FROM news_clusters WHERE id = ?').get('c-tg');
+    expect(afterDel).toBeUndefined();
+    db.close();
+  });
+});

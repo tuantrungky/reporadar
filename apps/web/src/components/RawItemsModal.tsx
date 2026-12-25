@@ -126,6 +126,10 @@ export function RawItemsModal({
   }, [loadRaw]);
 
   useEffect(() => {
+    setSelectedIds(new Set());
+  }, [regionFilter, sourceFilter, query]);
+
+  useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -254,11 +258,12 @@ export function RawItemsModal({
               <button
                 key={r}
                 type="button"
+                disabled={promoting}
                 onClick={() => {
                   setRegionFilter(r);
                   setSourceFilter('all');
                 }}
-                className={`rounded-[6px] border px-2.5 py-1 text-[12px] font-medium ${
+                className={`rounded-[6px] border px-2.5 py-1 text-[12px] font-medium disabled:opacity-50 ${
                   regionFilter === r
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
@@ -277,9 +282,10 @@ export function RawItemsModal({
               <input
                 type="search"
                 value={query}
+                disabled={promoting}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Tìm tiêu đề trong kho…"
-                className="h-full w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-8 pr-2 text-[16px] text-[var(--text-primary)] sm:text-[12px]"
+                className="h-full w-full rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-8 pr-2 text-[16px] text-[var(--text-primary)] disabled:opacity-60 sm:text-[12px]"
               />
             </div>
           </div>
@@ -288,8 +294,9 @@ export function RawItemsModal({
             <div className="scrollbar-none flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
               <button
                 type="button"
+                disabled={promoting}
                 onClick={() => setSourceFilter('all')}
-                className={`shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] ${
+                className={`shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] disabled:opacity-50 ${
                   sourceFilter === 'all'
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
@@ -301,8 +308,9 @@ export function RawItemsModal({
                 <button
                   key={`${sc.source_id}-${sc.region}`}
                   type="button"
+                  disabled={promoting}
                   onClick={() => setSourceFilter(sc.source_id)}
-                  className={`num-tabular shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] ${
+                  className={`num-tabular shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] disabled:opacity-50 ${
                     sourceFilter === sc.source_id
                       ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                       : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'

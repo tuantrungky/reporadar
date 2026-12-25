@@ -407,6 +407,11 @@ export function createNewsRouter(
         countWhere.push('COALESCE(region, \'intl\') = ?');
         countParams.push(region);
       }
+      if (interestOnly) {
+        countWhere.push("COALESCE(is_interest, 0) = 1");
+      } else {
+        countWhere.push("COALESCE(is_interest, 0) = 0 AND COALESCE(submitted_via, '') != 'telegram'");
+      }
       const countSql = `SELECT status, COUNT(*) AS count FROM news_clusters${
         countWhere.length > 0 ? ` WHERE ${countWhere.join(' AND ')}` : ''
       } GROUP BY status`;
@@ -433,6 +438,8 @@ export function createNewsRouter(
       }
       if (interestOnly) {
         where.push('COALESCE(is_interest, 0) = 1');
+      } else {
+        where.push("COALESCE(is_interest, 0) = 0 AND COALESCE(submitted_via, '') != 'telegram'");
       }
       if (status) {
         where.push('status = ?');
@@ -1932,7 +1939,7 @@ export function createNewsRouter(
         `UPDATE news_clusters
          SET is_interest = 1,
              submitted_via = COALESCE(submitted_via, 'telegram')
-         WHERE COALESCE(is_interest, 0) = 0
+         WHERE (COALESCE(is_interest, 0) = 0 OR submitted_via IS NULL)
            AND (
              id IN (
                SELECT DISTINCT cluster_id FROM news_items
@@ -1944,6 +1951,22 @@ export function createNewsRouter(
       )
       .run();
     return c.json({ ok: true, updated: info.changes });
+  });
+
+  router.delete('/clusters/:id', (c) => {
+    const id = c.req.param('id');
+    try {
+      const deleted = db.transaction(() => {
+        db.prepare('UPDATE news_items SET cluster_id = NULL WHERE cluster_id = ?').run(id);
+        return db.prepare('DELETE FROM news_clusters WHERE id = ?').run(id).changes;
+      })();
+      if (deleted === 0) {
+        return c.json({ ok: false, error: 'Cluster not found' }, 404);
+      }
+      return c.json({ ok: true, id });
+    } catch (err) {
+      return c.json({ ok: false, error: errorMessage(err) }, 500);
+    }
   });
 
   router.post('/clusters/:id/comments/fetch', async (c) => {

@@ -695,7 +695,8 @@ export async function runNewsSyncPipeline(
 
   const selectedIntl = selectFairClustersForRun(freshIntlDrafts, { maxClusters, maxVideos });
   const vnCap = Math.max(2, Math.floor(maxClusters / 2));
-  const selectedVn = selectFairClustersForRun(freshVnDrafts, { maxClusters: vnCap, maxVideos: 0 });
+  const vnVideoCap = maxVideos > 0 ? Math.max(2, Math.floor(maxVideos / 2)) : 0;
+  const selectedVn = selectFairClustersForRun(freshVnDrafts, { maxClusters: vnCap, maxVideos: vnVideoCap });
   const selected = [...selectedIntl, ...selectedVn];
   const slopVideos = freshIntlDrafts.filter(
     (d) => d.primary_media_type === 'video' && d.is_ai_slop_media,

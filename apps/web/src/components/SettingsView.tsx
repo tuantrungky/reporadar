@@ -49,12 +49,14 @@ function TestButtonWithResult({
   target,
   label,
   busy,
+  disabled = false,
   result,
   onTest,
 }: {
   target: TestTarget;
   label: string;
   busy: boolean;
+  disabled?: boolean;
   result?: TestConnectionResult;
   onTest: (target: TestTarget) => void;
 }) {
@@ -63,7 +65,7 @@ function TestButtonWithResult({
       <button
         type="button"
         onClick={() => onTest(target)}
-        disabled={busy}
+        disabled={busy || disabled}
         className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
       >
         {busy ? (
@@ -526,7 +528,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
         <button
           type="submit"
-          disabled={saving}
+          disabled={!dirty || saving}
           className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
         >
           {saving ? (
@@ -719,6 +721,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             target="goodailist"
             label="Test GoodAIList"
             busy={testingTarget === 'goodailist'}
+            disabled={testingTarget !== null || saving}
             result={testResults.goodailist}
             onTest={handleTest}
           />
@@ -726,6 +729,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             target="github"
             label="Test GitHub API"
             busy={testingTarget === 'github'}
+            disabled={testingTarget !== null || saving}
             result={testResults.github}
             onTest={handleTest}
           />
@@ -1002,6 +1006,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           target="strata"
           label="Test Strata"
           busy={testingTarget === 'strata'}
+          disabled={testingTarget !== null || saving}
           result={testResults.strata}
           onTest={handleTest}
         />
@@ -1074,6 +1079,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           target="bridge"
           label="Test Agent Bridge"
           busy={testingTarget === 'bridge'}
+          disabled={testingTarget !== null || saving}
           result={testResults.bridge}
           onTest={handleTest}
         />
@@ -1123,6 +1129,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           target="webhook"
           label="Gửi thử Webhook"
           busy={testingTarget === 'webhook'}
+          disabled={testingTarget !== null || saving}
           result={testResults.webhook}
           onTest={handleTest}
         />
@@ -1253,6 +1260,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             target="telegram"
             label="Gửi thử Telegram"
             busy={testingTarget === 'telegram'}
+            disabled={testingTarget !== null || saving}
             result={testResults.telegram}
             onTest={handleTest}
           />
@@ -1348,6 +1356,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           markDirty();
         }}
         testingRsshub={testingTarget === 'rsshub'}
+        disableRsshubTest={testingTarget !== null || saving}
+        saving={saving}
         rsshubTestResult={testResults.rsshub}
         onTestRsshub={() => void handleTest('rsshub')}
         youtubeApiKeySlot={
@@ -1384,7 +1394,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           <button
             type="button"
             onClick={handleSyncAllToObsidian}
-            disabled={syncingObsidian}
+            disabled={!obsidianEnabled || saving || syncingObsidian}
             className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
           >
             {syncingObsidian ? (
@@ -1480,6 +1490,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           target="obsidian"
           label="Test Obsidian"
           busy={testingTarget === 'obsidian'}
+          disabled={testingTarget !== null || saving}
           result={testResults.obsidian}
           onTest={handleTest}
         />
@@ -1514,6 +1525,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             type="button"
             disabled={!dirty || saving}
             onClick={() => {
+              if (!window.confirm('Hủy mọi thay đổi chưa lưu trong cài đặt?')) {
+                return;
+              }
               if (settings) {
                 hydrateFromResponse(settings);
                 setFeedback(null);
@@ -1525,7 +1539,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </button>
           <button
             type="submit"
-            disabled={saving}
+            disabled={!dirty || saving}
             className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
           >
             {saving ? (

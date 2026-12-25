@@ -215,6 +215,7 @@ export function DigestFeed({
   const [imageNotice, setImageNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pendingRepos, setPendingRepos] = useState<Record<string, boolean>>({});
+  const [pendingStatusRepo, setPendingStatusRepo] = useState<string | null>(null);
 
   // Filter & Sort Controls
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
@@ -394,8 +395,14 @@ export function DigestFeed({
   };
 
   const handleQuickStatus = async (repoId: string, status: UserStatus) => {
-    await onUpdateStatus(repoId, status);
-    await loadDigest();
+    if (pendingStatusRepo === repoId) return;
+    setPendingStatusRepo(repoId);
+    try {
+      await onUpdateStatus(repoId, status);
+      await loadDigest();
+    } finally {
+      setPendingStatusRepo((prev) => (prev === repoId ? null : prev));
+    }
   };
 
   const showWatchlistSection = sourceFilter !== 'top10' && sourceFilter !== 'fit80';
@@ -481,10 +488,11 @@ export function DigestFeed({
               type="button"
               onClick={() => void loadDigest()}
               disabled={loading}
+              title="Tải lại danh sách từ cơ sở dữ liệu (không quét lại GitHub)"
               className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
             >
               <RefreshCw size={14} strokeWidth={1.5} className={loading ? 'animate-spin' : ''} />
-              <span>Làm mới</span>
+              <span>Tải lại</span>
             </button>
 
             {syncing && onStopSync ? (
@@ -501,6 +509,7 @@ export function DigestFeed({
                 type="button"
                 onClick={() => void onTriggerSync()}
                 disabled={syncing}
+                title="Quét mới dữ liệu từ GoodAIList và GitHub"
                 className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
               >
                 <RefreshCw size={14} strokeWidth={1.5} className={syncing ? 'animate-spin' : ''} />
@@ -855,9 +864,10 @@ export function DigestFeed({
 
                       <button
                         type="button"
+                        disabled={pendingStatusRepo === item.repo_id}
                         onClick={() => void handleQuickStatus(item.repo_id, 'read')}
                         title="Bỏ khỏi Watchlist"
-                        className="radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2 text-[12px] text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
+                        className="radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2 text-[12px] text-[var(--accent-text)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
                       >
                         <Bookmark size={14} strokeWidth={1.5} />
                         <span>Đang theo dõi</span>
@@ -1058,7 +1068,8 @@ export function DigestFeed({
                         onClick={() => void handleToggleWatchlist(item)}
                         disabled={isPending}
                         title={isWatchlist ? 'Bỏ khỏi Watchlist' : 'Thêm vào Watchlist'}
-                        className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2 text-[12px] ${
+                        aria-label={isWatchlist ? 'Bỏ khỏi Watchlist' : 'Thêm vào Watchlist'}
+                        className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2 text-[12px] disabled:opacity-50 ${
                           isWatchlist
                             ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                             : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
@@ -1227,8 +1238,9 @@ export function DigestFeed({
 
                       <button
                         type="button"
+                        disabled={pendingStatusRepo === item.repo_id}
                         onClick={() => void handleQuickStatus(item.repo_id, 'read')}
-                        className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2 text-[12px] ${
+                        className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2 text-[12px] disabled:opacity-50 ${
                           isRead
                             ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
                             : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
@@ -1240,10 +1252,13 @@ export function DigestFeed({
 
                       <button
                         type="button"
+                        disabled={pendingStatusRepo === item.repo_id}
                         onClick={() =>
                           void handleQuickStatus(item.repo_id, isWatchlist ? 'read' : 'watchlist')
                         }
-                        className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2 text-[12px] ${
+                        title={isWatchlist ? 'Bỏ khỏi Watchlist' : 'Thêm vào Watchlist'}
+                        aria-label={isWatchlist ? 'Bỏ khỏi Watchlist' : 'Thêm vào Watchlist'}
+                        className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2 text-[12px] disabled:opacity-50 ${
                           isWatchlist
                             ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                             : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
@@ -1254,9 +1269,11 @@ export function DigestFeed({
 
                       <button
                         type="button"
+                        disabled={pendingStatusRepo === item.repo_id}
                         onClick={() => void handleQuickStatus(item.repo_id, 'ignored')}
                         title="Bỏ qua"
-                        className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                        aria-label="Bỏ qua"
+                        className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
                       >
                         <EyeOff size={14} strokeWidth={1.5} />
                       </button>

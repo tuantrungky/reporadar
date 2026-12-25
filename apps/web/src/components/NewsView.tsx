@@ -20,6 +20,7 @@ import {
   Search,
   Send,
   Square,
+  Trash2,
   TriangleAlert,
   X,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ import {
   backfillNewsInterests,
   backfillNewsMetadata,
   bulkUpdateNewsClusterStatus,
+  deleteNewsCluster,
   fetchNewsBulkTaskStatus,
   fetchNewsClusters,
   fetchNewsSources,
@@ -298,7 +300,11 @@ export function NewsView({
 
   useEffect(() => {
     setPage(1);
-  }, [statusTab, region, mediaFilter, trustFilter, kindFilter, sourceFilter, searchQuery, sortBy, pageSize]);
+  }, [statusTab, region, interestOnly, mediaFilter, trustFilter, kindFilter, sourceFilter, searchQuery, sortBy, pageSize, onlyNeedsRefresh]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [statusTab, region, interestOnly, mediaFilter, trustFilter, kindFilter, sourceFilter, searchQuery, onlyNeedsRefresh]);
 
   const handlePageChange = useCallback((nextPage: number) => {
     setPage(nextPage);
@@ -316,16 +322,26 @@ export function NewsView({
 
   const needsRefresh = useCallback((item: NewsClusterItem) => {
     const isFallback = item.summary_vi.includes('Bản tóm tắt dự phòng');
-    const missingDetail = region !== 'vn' && (item.detail_vi ?? '').trim().length < 180;
+    const missingDetail = item.region !== 'vn' && (item.detail_vi ?? '').trim().length < 180;
     const missingSourceName =
       item.source_links.length > 0 && !item.source_links[0]?.source_name;
     return isFallback || missingDetail || missingSourceName;
-  }, [region]);
+  }, []);
 
   const displayedItems = useMemo(() => {
     if (!onlyNeedsRefresh) return items;
     return items.filter(needsRefresh);
   }, [items, needsRefresh, onlyNeedsRefresh]);
+
+  const selectedVisibleItems = useMemo(
+    () => displayedItems.filter((item) => selectedIds.has(item.id)),
+    [displayedItems, selectedIds],
+  );
+  const selectedVisibleCount = selectedVisibleItems.length;
+  const selectedVisibleIntlCount = useMemo(
+    () => selectedVisibleItems.filter((item) => item.region !== 'vn').length,
+    [selectedVisibleItems],
+  );
 
   const pagedItems = useMemo(() => {
     const totalPages = Math.max(1, Math.ceil(displayedItems.length / pageSize));
@@ -529,8 +545,15 @@ export function NewsView({
   };
 
   const handleBulkModerate = async (nextStatus: NewsClusterStatus) => {
-    const ids = Array.from(selectedIds);
+    const ids = displayedItems.filter((item) => selectedIds.has(item.id)).map((item) => item.id);
     if (ids.length === 0) return;
+    if (
+      nextStatus === 'hidden' &&
+      ids.length >= 2 &&
+      !window.confirm(`Bạn có chắc muốn ẩn ${ids.length} cụm tin đã chọn?`)
+    ) {
+      return;
+    }
     setBulkBusy(true);
     setFeedback(null);
     try {
@@ -551,6 +574,40 @@ export function NewsView({
     }
   };
 
+  const performDeleteCluster = async (id: string) => {
+    setBusyId(id);
+    setFeedback(null);
+    try {
+      await deleteNewsCluster(id);
+      if (drawerClusterId === id) {
+        setDrawerClusterId(null);
+      }
+      setSelectedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setFeedback({ kind: 'ok', text: 'Đã xóa vĩnh viễn cụm tin.' });
+      await loadClusters();
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Không xóa được cụm tin.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteCluster = async (id: string, headline?: string) => {
+    const label = headline ? `"${headline}"` : 'cụm tin này';
+    if (!window.confirm(`Xóa vĩnh viễn ${label}? Hành động này không thể hoàn tác.`)) {
+      return;
+    }
+    await performDeleteCluster(id);
+  };
+
   const toggleSelectRow = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -561,15 +618,15 @@ export function NewsView({
   };
 
   const allSelected = useMemo(
-    () => items.length > 0 && items.every((item) => selectedIds.has(item.id)),
-    [items, selectedIds],
+    () => displayedItems.length > 0 && displayedItems.every((item) => selectedIds.has(item.id)),
+    [displayedItems, selectedIds],
   );
 
   const toggleSelectAll = () => {
     if (allSelected) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(items.map((item) => item.id)));
+      setSelectedIds(new Set(displayedItems.map((item) => item.id)));
     }
   };
 
@@ -771,7 +828,7 @@ export function NewsView({
   };
 
   const handleBulkResummarize = async () => {
-    const targets = items.filter((item) => selectedIds.has(item.id));
+    const targets = displayedItems.filter((item) => selectedIds.has(item.id));
     if (targets.length === 0) return;
 
     setBulkBusy(true);
@@ -902,18 +959,27 @@ export function NewsView({
   };
 
   const handleBulkDeepDiveClick = () => {
-    const selected = items.filter((item) => selectedIds.has(item.id));
+    const selected = displayedItems.filter((item) => selectedIds.has(item.id));
     if (selected.length === 0) return;
 
-    const alreadyAnalyzed = selected.filter((item) => Boolean(item.deep_analysis));
-    const fresh = selected.filter((item) => !item.deep_analysis);
-
-    if (alreadyAnalyzed.length > 0) {
-      setDeepDiveConfirm({ all: selected, alreadyAnalyzed, fresh });
+    const eligible = selected.filter((item) => item.region !== 'vn');
+    if (eligible.length === 0) {
+      setFeedback({
+        kind: 'error',
+        text: 'Tính năng Tìm hiểu sâu chỉ áp dụng cho tin Quốc tế (đã bỏ qua các tin Việt Nam).',
+      });
       return;
     }
 
-    void runBulkDeepDive(selected, 0);
+    const alreadyAnalyzed = eligible.filter((item) => Boolean(item.deep_analysis));
+    const fresh = eligible.filter((item) => !item.deep_analysis);
+
+    if (alreadyAnalyzed.length > 0) {
+      setDeepDiveConfirm({ all: eligible, alreadyAnalyzed, fresh });
+      return;
+    }
+
+    void runBulkDeepDive(eligible, 0);
   };
 
   const handleIngestSubmit = async () => {
@@ -1042,15 +1108,15 @@ export function NewsView({
           <button
             type="button"
             onClick={() => void handleSync()}
-            disabled={syncing}
+            disabled={isStatusRunning}
             className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
           >
-            {syncing ? (
+            {isStatusRunning ? (
               <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
             ) : (
               <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
             )}
-            <span>{syncing ? 'Đang quét…' : 'Quét tin ngay'}</span>
+            <span>{isStatusRunning ? 'Đang quét…' : 'Quét tin ngay'}</span>
           </button>
 
           <button
@@ -1203,7 +1269,7 @@ export function NewsView({
                 onClick={handleStopPromoteRawItems}
                 className="rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
               >
-                Dừng ngay
+                Dừng lọc tin thô
               </button>
             </div>
           </div>
@@ -1268,7 +1334,7 @@ export function NewsView({
                 onClick={() => void handleStopBulkTask()}
                 className="rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
               >
-                {stoppingBulkTask ? 'Đang dừng…' : 'Dừng ngay'}
+                {stoppingBulkTask ? 'Đang dừng…' : 'Dừng tác vụ AI'}
               </button>
             </div>
           </div>
@@ -1333,12 +1399,12 @@ export function NewsView({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[12px] text-[var(--text-muted)]">
-              Link nạp tay luôn vào mục Chờ duyệt để bạn kiểm tra trước khi đăng lên Vercel.
+              Link web (kể cả trang ít chữ HTML) sẽ tự lưu vào mục Quan tâm. Link Facebook/X cần dán kèm đoạn trích.
             </span>
             <button
               type="button"
               onClick={() => void handleIngestSubmit()}
-              disabled={ingesting}
+              disabled={ingesting || !ingestUrl.trim()}
               className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
             >
               {ingesting ? (
@@ -1346,7 +1412,7 @@ export function NewsView({
               ) : (
                 <Link2 size={14} strokeWidth={1.5} />
               )}
-              <span>{ingesting ? 'Đang xử lý…' : 'Nạp vào Chờ duyệt'}</span>
+              <span>{ingesting ? 'Đang xử lý…' : 'Lưu vào Quan tâm'}</span>
             </button>
           </div>
         </div>
@@ -1481,9 +1547,50 @@ export function NewsView({
       {/* Editorial Hairline List */}
       {loading ? (
         <div className="py-10 text-[13px] text-[var(--text-muted)]">Đang tải cụm tin tức…</div>
-      ) : items.length === 0 ? (
-        <div className="py-10 text-[13px] text-[var(--text-muted)]">
-          Chưa có cụm tin phù hợp bộ lọc. Bấm Quét tin ngay để thu thập từ các nguồn đã cấu hình.
+      ) : displayedItems.length === 0 ? (
+        <div className="space-y-2.5 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-8 text-center text-[13px] text-[var(--text-muted)]">
+          {onlyNeedsRefresh && items.length > 0 ? (
+            <>
+              <p>Không có cụm tin nào cần làm lại trong danh sách hiện tại.</p>
+              <button
+                type="button"
+                onClick={() => setOnlyNeedsRefresh(false)}
+                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                Bỏ lọc cần làm lại
+              </button>
+            </>
+          ) : region === 'vn' && mediaFilter === 'video' ? (
+            <>
+              <p>
+                Chưa có nguồn YouTube Việt Nam nào được bật. Thêm kênh YouTube (vùng: Việt Nam) trong Cài đặt → Nguồn tin.
+              </p>
+              {onlyNeedsRefresh && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyNeedsRefresh(false)}
+                  className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  Bỏ lọc cần làm lại
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <p>
+                Chưa có cụm tin phù hợp bộ lọc. Bấm Quét tin ngay để thu thập từ các nguồn đã cấu hình.
+              </p>
+              {onlyNeedsRefresh && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyNeedsRefresh(false)}
+                  className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  Bỏ lọc cần làm lại
+                </button>
+              )}
+            </>
+          )}
         </div>
       ) : (
         <div className="space-y-3">
@@ -1510,18 +1617,18 @@ export function NewsView({
                 }`}
               >
                 <TriangleAlert size={12} strokeWidth={1.5} />
-                <span>Cần làm lại ({items.filter(needsRefresh).length})</span>
+                <span>Lọc: Cần làm lại ({items.filter(needsRefresh).length})</span>
               </button>
             </div>
 
-            {selectedIds.size > 0 && (
+            {selectedVisibleCount > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="num-tabular pr-1 font-medium text-[var(--accent-text)]">
-                  {selectedIds.size} đã chọn
+                  {selectedVisibleCount} đã chọn
                 </span>
                 <button
                   type="button"
-                  disabled={bulkBusy}
+                  disabled={bulkBusy || isBulkTaskRunning}
                   onClick={() => void handleBulkResummarize()}
                   className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-warning)] hover:opacity-90 disabled:opacity-50"
                 >
@@ -1531,7 +1638,12 @@ export function NewsView({
                 {region !== 'vn' && (
                   <button
                     type="button"
-                    disabled={bulkBusy}
+                    disabled={bulkBusy || isBulkTaskRunning || selectedVisibleIntlCount === 0}
+                    title={
+                      selectedVisibleIntlCount === 0
+                        ? 'Tìm hiểu sâu chỉ áp dụng cho tin Quốc tế'
+                        : undefined
+                    }
                     onClick={handleBulkDeepDiveClick}
                     className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90 disabled:opacity-50"
                   >
@@ -1541,30 +1653,30 @@ export function NewsView({
                 )}
                 <button
                   type="button"
-                  disabled={bulkBusy}
+                  disabled={bulkBusy || isBulkTaskRunning}
                   onClick={() => void handleBulkModerate('published')}
                   className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
                 >
                   <Check size={12} strokeWidth={1.5} />
-                  <span>Duyệt &amp; đăng hết</span>
+                  <span>Duyệt &amp; đăng ({selectedVisibleCount})</span>
                 </button>
                 <button
                   type="button"
-                  disabled={bulkBusy}
+                  disabled={bulkBusy || isBulkTaskRunning}
                   onClick={() => void handleBulkModerate('pending')}
                   className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
                 >
                   <Clock size={12} strokeWidth={1.5} />
-                  <span>Chờ duyệt hết</span>
+                  <span>Chờ duyệt ({selectedVisibleCount})</span>
                 </button>
                 <button
                   type="button"
-                  disabled={bulkBusy}
+                  disabled={bulkBusy || isBulkTaskRunning}
                   onClick={() => void handleBulkModerate('hidden')}
                   className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
                 >
                   <EyeOff size={12} strokeWidth={1.5} />
-                  <span>Ẩn hết</span>
+                  <span>Ẩn ({selectedVisibleCount})</span>
                 </button>
                 <button
                   type="button"
@@ -1610,7 +1722,7 @@ export function NewsView({
 
                     <div className="min-w-0 flex-1 space-y-2.5">
                       <div className="type-meta flex flex-wrap items-center gap-1.5 text-[var(--text-muted)]">
-                        {region !== 'vn' && (
+                        {item.region !== 'vn' && (
                           <>
                             <span
                               className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}
@@ -1630,7 +1742,7 @@ export function NewsView({
                         {item.source_links[0]?.author && (
                           <span>Tác giả: {item.source_links[0].author}</span>
                         )}
-                        {item.vn_gap_estimate !== null && region !== 'vn' && (
+                        {item.vn_gap_estimate !== null && item.region !== 'vn' && (
                           <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                             Chưa nóng ở VN (ước lượng {item.vn_gap_estimate})
                           </span>
@@ -1641,7 +1753,7 @@ export function NewsView({
                             <span>Cần làm lại</span>
                           </span>
                         )}
-                        {region !== 'vn' && item.deep_analysis && (
+                        {item.region !== 'vn' && item.deep_analysis && (
                           <span className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-positive)]">
                             <BookOpenCheck size={11} strokeWidth={1.5} />
                             <span>
@@ -1649,7 +1761,7 @@ export function NewsView({
                             </span>
                           </span>
                         )}
-                        {region !== 'vn' && (
+                        {item.region !== 'vn' && (
                           <span className="num-tabular">
                             Điểm {item.importance_score}
                           </span>
@@ -1667,7 +1779,7 @@ export function NewsView({
                         {item.summary_vi}
                       </p>
 
-                      {region !== 'vn' && item.takeaway_vi && (
+                      {item.region !== 'vn' && item.takeaway_vi && (
                         <p className="type-small text-[var(--text-primary)]">
                           <span className="font-medium text-[var(--accent-text)]">Điểm cần biết: </span>
                           {item.takeaway_vi}
@@ -1718,7 +1830,7 @@ export function NewsView({
                         <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
-                            disabled={interestBusyId === item.id}
+                            disabled={interestBusyId === item.id || isBusy || bulkBusy || isBulkTaskRunning}
                             aria-pressed={Boolean(item.is_interest)}
                             onClick={() => void handleToggleInterest(item.id, !item.is_interest)}
                             className={`radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border px-2.5 text-[12px] font-medium disabled:opacity-50 ${
@@ -1732,7 +1844,7 @@ export function NewsView({
                               strokeWidth={1.5}
                               className={item.is_interest ? 'fill-current' : ''}
                             />
-                            <span>{item.is_interest ? 'Đã lưu' : 'Quan tâm'}</span>
+                            <span>{item.is_interest ? 'Đã quan tâm' : 'Quan tâm'}</span>
                           </button>
 
                           {commentsPlatform && (
@@ -1758,7 +1870,7 @@ export function NewsView({
                           {item.status !== 'published' && (
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || bulkBusy || isBulkTaskRunning}
                               onClick={() => void handleModerate(item.id, 'published')}
                               className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
                             >
@@ -1770,12 +1882,24 @@ export function NewsView({
                           {item.status !== 'hidden' && (
                             <button
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || bulkBusy || isBulkTaskRunning}
                               onClick={() => void handleModerate(item.id, 'hidden')}
                               className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
                             >
                               <EyeOff size={13} strokeWidth={1.5} />
                               <span>Ẩn nhanh</span>
+                            </button>
+                          )}
+
+                          {interestOnly && (
+                            <button
+                              type="button"
+                              disabled={isBusy || bulkBusy || isBulkTaskRunning}
+                              onClick={() => void handleDeleteCluster(item.id, item.headline_vi)}
+                              className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
+                            >
+                              <Trash2 size={13} strokeWidth={1.5} />
+                              <span>Xóa</span>
                             </button>
                           )}
                         </div>
@@ -1880,7 +2004,7 @@ export function NewsView({
 
       <NewsDetailDrawer
         cluster={drawerCluster}
-        busy={Boolean(drawerCluster && busyId === drawerCluster.id)}
+        busy={Boolean(drawerCluster && (busyId === drawerCluster.id || bulkBusy || isBulkTaskRunning))}
         interestBusy={Boolean(drawerCluster && interestBusyId === drawerCluster.id)}
         deepDiving={Boolean(drawerCluster && deepDiveBusyId === drawerCluster.id)}
         resummarizing={Boolean(drawerCluster && resummarizeBusyId === drawerCluster.id)}
@@ -1899,6 +2023,7 @@ export function NewsView({
         onStopDeepDive={handleStopSingleDeepDive}
         onResummarize={(id) => void handleResummarizeOne(id)}
         onStopResummarize={handleStopSingleResummarize}
+        onDelete={(id) => void performDeleteCluster(id)}
       />
     </div>
   );
