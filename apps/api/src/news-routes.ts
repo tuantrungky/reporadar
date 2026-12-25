@@ -125,10 +125,19 @@ const bulkClusterStatusSchema = z.object({
   status: clusterStatusSchema,
 });
 
-const startBulkTaskSchema = z.object({
-  kind: z.enum(['resummarize', 'deep_dive']),
-  ids: z.array(z.string().min(1)).min(1).max(500),
-});
+const startBulkTaskSchema = z
+  .object({
+    kind: z.enum(['resummarize', 'deep_dive']),
+    ids: z.array(z.string().min(1)).min(1).max(500).optional(),
+    target: z.enum(['youtube', 'reddit']).optional(),
+    region: z.enum(['intl', 'vn', 'all']).optional(),
+    refreshComments: z.boolean().optional(),
+    forceRefreshMedia: z.boolean().optional(),
+    includeHidden: z.boolean().optional(),
+  })
+  .refine((d) => Boolean((d.ids && d.ids.length > 0) || d.target), {
+    message: 'Cần truyền ids hoặc target ("youtube" | "reddit")',
+  });
 
 export interface NewsBulkTaskStatus {
   running: boolean;
@@ -639,7 +648,157 @@ export function createNewsRouter(
     }
   });
 
-  const executeClusterResummarize = async (id: string, signal?: AbortSignal) => {
+  const resolveClusterIdsForTarget = (
+    target: 'youtube' | 'reddit',
+    opts: { region?: 'intl' | 'vn' | 'all'; includeHidden?: boolean } = {},
+  ): string[] => {
+    const nowIso = new Date().toISOString();
+    const where: string[] = ['(nc.expires_at IS NULL OR nc.expires_at >= ?)'];
+    const params: unknown[] = [nowIso];
+
+    if (!opts.includeHidden) {
+      where.push("nc.status != 'hidden'");
+    }
+    if (opts.region === 'intl' || opts.region === 'vn') {
+      where.push("COALESCE(nc.region, 'intl') = ?");
+      params.push(opts.region);
+    }
+
+    if (target === 'youtube') {
+      where.push(`(
+        nc.primary_media_type = 'video'
+        OR LOWER(COALESCE(nc.video_embed_url, '')) LIKE '%youtube%'
+        OR LOWER(COALESCE(nc.source_links_json, '')) LIKE '%youtube.com%'
+        OR LOWER(COALESCE(nc.source_links_json, '')) LIKE '%youtu.be%'
+        OR EXISTS (
+          SELECT 1 FROM news_items ni
+          LEFT JOIN news_sources ns ON ns.id = ni.source_id
+          WHERE ni.cluster_id = nc.id
+            AND (ns.kind = 'youtube' OR LOWER(ni.url) LIKE '%youtube.com%' OR LOWER(ni.url) LIKE '%youtu.be%')
+        )
+      )`);
+    } else {
+      where.push(`(
+        LOWER(COALESCE(nc.source_links_json, '')) LIKE '%reddit.com%'
+        OR LOWER(COALESCE(nc.source_links_json, '')) LIKE '%redd.it%'
+        OR EXISTS (
+          SELECT 1 FROM news_items ni
+          LEFT JOIN news_sources ns ON ns.id = ni.source_id
+          WHERE ni.cluster_id = nc.id
+            AND (ns.kind = 'reddit' OR LOWER(ni.url) LIKE '%reddit.com%' OR LOWER(ni.url) LIKE '%redd.it%')
+        )
+      )`);
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT nc.id FROM news_clusters nc WHERE ${where.join(' AND ')} ORDER BY nc.created_at DESC LIMIT 500`,
+      )
+      .all(...params) as Array<{ id: string }>;
+    return rows.map((r) => String(r.id));
+  };
+
+  const executeClusterCommentsFetch = async (id: string) => {
+    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    if (!row) return { notFound: true as const };
+
+    const links = parseSourceLinks(row.source_links_json) as Array<{ url?: string; kind?: string }>;
+    const rawItemRows = db
+      .prepare('SELECT url, canonical_url FROM news_items WHERE cluster_id = ?')
+      .all(id) as Array<{ url?: string | null; canonical_url?: string | null }>;
+    const allUrls = [
+      ...links.map((l) => String(l.url ?? '')),
+      ...rawItemRows.map((r) => String(r.url ?? '')),
+      ...rawItemRows.map((r) => String(r.canonical_url ?? '')),
+    ];
+    const seenUrls = new Set<string>();
+    const candidateUrls = allUrls.filter((u) => {
+      const clean = u.trim();
+      if (!clean || seenUrls.has(clean)) return false;
+      if (!/reddit\.com|redd\.it|youtube\.com|youtu\.be/i.test(clean)) return false;
+      seenUrls.add(clean);
+      return true;
+    });
+
+    if (candidateUrls.length === 0) {
+      return {
+        notFound: false as const,
+        platform: null as 'reddit' | 'youtube' | null,
+        comments: [] as Array<z.infer<typeof NewsCommentSchema>>,
+        comments_discussion: null,
+        comments_fetched_at: null as string | null,
+        note: 'Bài viết này không có liên kết Reddit hoặc YouTube.',
+      };
+    }
+
+    const effective = getEffectiveConfig(db, config);
+    let fetched = {
+      platform: null as 'reddit' | 'youtube' | null,
+      comments: [] as Array<z.infer<typeof NewsCommentSchema>>,
+      note: undefined as string | undefined,
+    };
+    for (const targetUrl of candidateUrls) {
+      const res = await fetchTopCommentsForUrl(targetUrl, {
+        fetchImpl: deps.fetchImpl,
+        dnsLookup: deps.dnsLookup,
+        youtubeApiKey: effective.youtubeApiKey || undefined,
+        rsshubBaseUrl: effective.rsshubBaseUrl || undefined,
+        limit: 5,
+      });
+      if (res.platform) {
+        fetched = { platform: res.platform, comments: res.comments, note: res.note };
+        if (res.comments.length > 0) break;
+      }
+    }
+
+    let discussion = null;
+    if (fetched.comments.length > 0) {
+      discussion = await discussCommentsWithStrata(
+        {
+          headline: String(row.headline_vi ?? ''),
+          summary: String(row.summary_vi ?? ''),
+          comments: fetched.comments,
+        },
+        {
+          baseUrl: effective.strataBaseUrl,
+          model: effective.strataModel,
+          maxTokens: Math.min(effective.strataMaxTokens, 6144),
+          readTimeoutMs: effective.strataReadTimeoutMs,
+          fetchImpl: deps.fetchImpl,
+        },
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `UPDATE news_clusters
+       SET comments_json = ?,
+           comments_discussion_json = ?,
+           comments_fetched_at = ?,
+           updated_at = updated_at
+       WHERE id = ?`,
+    ).run(
+      JSON.stringify(fetched.comments),
+      discussion ? JSON.stringify(discussion) : null,
+      nowIso,
+      id,
+    );
+
+    return {
+      notFound: false as const,
+      platform: fetched.platform,
+      comments: fetched.comments,
+      comments_discussion: discussion,
+      comments_fetched_at: nowIso,
+      note: fetched.note,
+    };
+  };
+
+  const executeClusterResummarize = async (
+    id: string,
+    signal?: AbortSignal,
+    opts?: { forceRefreshMedia?: boolean; refreshComments?: boolean },
+  ) => {
     const clusterRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as
       | Row
       | undefined;
@@ -758,12 +917,16 @@ export function createNewsRouter(
     };
 
     const effective = getEffectiveConfig(db, config);
-    if (!deps.clusterSummarizer || deps.fetchImpl) {
-      await enrichClusterDraftFromWeb(db, draft, {
+    const shouldForceRefresh = Boolean(opts?.forceRefreshMedia);
+    let youtubeTranscriptFound = false;
+    if (!deps.clusterSummarizer || deps.fetchImpl || shouldForceRefresh) {
+      const enrichRes = await enrichClusterDraftFromWeb(db, draft, {
         fetchImpl: deps.fetchImpl,
         dnsLookup: deps.dnsLookup,
         signal,
-      }).catch(() => {});
+        forceRefreshMedia: shouldForceRefresh,
+      }).catch(() => null);
+      youtubeTranscriptFound = Boolean(enrichRes?.youtubeTranscriptFound);
     }
     const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
     const sumRes = await summarizer(draft, {
@@ -790,8 +953,12 @@ export function createNewsRouter(
            trust_level = ?,
            importance_score = ?,
            safety_ok = ?,
+           primary_media_type = ?,
            hero_image_url = COALESCE(?, hero_image_url),
+           video_embed_url = COALESCE(?, video_embed_url),
            source_links_json = ?,
+           key_points_json = COALESCE(?, key_points_json),
+           opportunities_json = COALESCE(?, opportunities_json),
            updated_at = ?
        WHERE id = ?`,
     ).run(
@@ -804,11 +971,23 @@ export function createNewsRouter(
       summary.trust_level,
       summary.importance_score,
       summary.safety_ok ? 1 : 0,
+      draft.primary_media_type,
       draft.hero_image_url,
+      draft.video_embed_url,
       JSON.stringify(enrichedLinks),
+      summary.diem_chinh?.length ? JSON.stringify(summary.diem_chinh) : null,
+      summary.co_hoi_vi?.length ? JSON.stringify(summary.co_hoi_vi) : null,
       nowIso,
       id,
     );
+
+    let commentsCount: number | undefined;
+    if (opts?.refreshComments && !signal?.aborted) {
+      const commRes = await executeClusterCommentsFetch(id).catch(() => null);
+      if (commRes && !commRes.notFound) {
+        commentsCount = commRes.comments.length;
+      }
+    }
 
     const updatedRow = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
     return {
@@ -816,6 +995,8 @@ export function createNewsRouter(
       cancelled: false as const,
       usedFallback: sumRes.usedFallback,
       error: sumRes.error,
+      youtubeTranscriptFound,
+      commentsCount,
       item: mapClusterRow(updatedRow),
     };
   };
@@ -913,6 +1094,19 @@ export function createNewsRouter(
     return c.json(getNewsBulkTaskStatus());
   });
 
+  router.get('/bulk-task/targets', (c) => {
+    const regionParam = c.req.query('region');
+    const region =
+      regionParam === 'intl' || regionParam === 'vn' ? regionParam : 'all';
+    const includeHidden = c.req.query('include_hidden') === 'true';
+    const youtube = resolveClusterIdsForTarget('youtube', { region, includeHidden });
+    const reddit = resolveClusterIdsForTarget('reddit', { region, includeHidden });
+    return c.json({
+      youtubeCount: youtube.length,
+      redditCount: reddit.length,
+    });
+  });
+
   router.post('/bulk-task/stop', (c) => {
     return c.json(requestNewsBulkTaskStop());
   });
@@ -949,8 +1143,45 @@ export function createNewsRouter(
       );
     }
 
-    const uniqueIds = Array.from(new Set(parsed.data.ids));
+    const target = parsed.data.target;
+    const rawIds =
+      parsed.data.ids && parsed.data.ids.length > 0
+        ? parsed.data.ids
+        : target
+          ? resolveClusterIdsForTarget(target, {
+              region: parsed.data.region ?? 'all',
+              includeHidden: parsed.data.includeHidden ?? false,
+            })
+          : [];
+    const uniqueIds = Array.from(new Set(rawIds));
+    if (uniqueIds.length === 0) {
+      return c.json({
+        ok: true,
+        empty: true,
+        status: getNewsBulkTaskStatus(),
+        message:
+          target === 'youtube'
+            ? 'Không tìm thấy tin YouTube nào cần chạy lại.'
+            : target === 'reddit'
+              ? 'Không tìm thấy tin Reddit nào cần chạy lại.'
+              : 'Không có bài nào được chọn.',
+      });
+    }
+
     const kind = parsed.data.kind;
+    const forceRefreshMedia =
+      parsed.data.forceRefreshMedia ?? (target === 'youtube' || target === 'reddit');
+    const refreshComments =
+      parsed.data.refreshComments ?? (target === 'reddit' || target === 'youtube');
+    const targetLabel =
+      target === 'youtube'
+        ? 'YouTube (transcript + tóm tắt)'
+        : target === 'reddit'
+          ? 'Reddit (nội dung + ảnh + comment)'
+          : kind === 'resummarize'
+            ? 'Tóm tắt lại AI'
+            : 'Tìm hiểu sâu';
+
     const ac = new AbortController();
     bulkTaskAbortController = ac;
     const startedAt = new Date().toISOString();
@@ -961,7 +1192,7 @@ export function createNewsRouter(
       total: uniqueIds.length,
       startedAt,
       recentLogs: [
-        `Bắt đầu ${kind === 'resummarize' ? 'Tóm tắt lại AI' : 'Tìm hiểu sâu'} ${uniqueIds.length} bài (tuần tự FIFO trên server).`,
+        `Bắt đầu ${targetLabel} ${uniqueIds.length} bài (tuần tự FIFO trên server).`,
       ],
     };
 
@@ -997,21 +1228,30 @@ export function createNewsRouter(
 
           try {
             if (kind === 'resummarize') {
-              const res = await executeClusterResummarize(clusterId, ac.signal);
+              const res = await executeClusterResummarize(clusterId, ac.signal, {
+                forceRefreshMedia,
+                refreshComments,
+              });
               if (res.notFound) {
                 bulkTaskStatus = { ...bulkTaskStatus, skipped: bulkTaskStatus.skipped + 1 };
               } else if (res.cancelled || ac.signal.aborted) {
                 break;
-              } else if (res.usedFallback) {
-                bulkTaskStatus = {
-                  ...bulkTaskStatus,
-                  fallbackCount: bulkTaskStatus.fallbackCount + 1,
-                  lastError: res.error ?? null,
-                };
-                pushBulkLog(`Dự phòng (${i + 1}/${uniqueIds.length}): ${headline.slice(0, 60)}`);
               } else {
-                bulkTaskStatus = { ...bulkTaskStatus, succeeded: bulkTaskStatus.succeeded + 1 };
-                pushBulkLog(`Xong (${i + 1}/${uniqueIds.length}): ${headline.slice(0, 60)}`);
+                const extras: string[] = [];
+                if (res.youtubeTranscriptFound) extras.push('transcript');
+                if (typeof res.commentsCount === 'number') extras.push(`${res.commentsCount} cmt`);
+                const suffix = extras.length > 0 ? ` [${extras.join(', ')}]` : '';
+                if (res.usedFallback) {
+                  bulkTaskStatus = {
+                    ...bulkTaskStatus,
+                    fallbackCount: bulkTaskStatus.fallbackCount + 1,
+                    lastError: res.error ?? null,
+                  };
+                  pushBulkLog(`Dự phòng (${i + 1}/${uniqueIds.length})${suffix}: ${headline.slice(0, 52)}`);
+                } else {
+                  bulkTaskStatus = { ...bulkTaskStatus, succeeded: bulkTaskStatus.succeeded + 1 };
+                  pushBulkLog(`Xong (${i + 1}/${uniqueIds.length})${suffix}: ${headline.slice(0, 52)}`);
+                }
               }
             } else {
               const res = await executeClusterDeepDive(clusterId);
@@ -1067,8 +1307,14 @@ export function createNewsRouter(
 
   router.post('/clusters/:id/resummarize', async (c) => {
     const id = c.req.param('id');
+    const body = (await c.req.json().catch(() => null)) as
+      | { forceRefreshMedia?: boolean; refreshComments?: boolean }
+      | null;
     try {
-      const res = await executeClusterResummarize(id, c.req.raw.signal);
+      const res = await executeClusterResummarize(id, c.req.raw.signal, {
+        forceRefreshMedia: body?.forceRefreshMedia ?? true,
+        refreshComments: Boolean(body?.refreshComments),
+      });
       if (res.notFound) {
         return c.json({ ok: false, error: 'Cluster not found' }, 404);
       }
@@ -1078,6 +1324,8 @@ export function createNewsRouter(
       return c.json({
         ok: true,
         usedFallback: res.usedFallback,
+        youtubeTranscriptFound: res.youtubeTranscriptFound,
+        ...(typeof res.commentsCount === 'number' ? { commentsCount: res.commentsCount } : {}),
         ...(res.error ? { error: res.error } : {}),
         item: res.item,
       });
@@ -2127,92 +2375,17 @@ export function createNewsRouter(
 
   router.post('/clusters/:id/comments/fetch', async (c) => {
     const id = c.req.param('id');
-    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
-    if (!row) return c.json({ ok: false, error: 'Cluster not found' }, 404);
-
-    const links = parseSourceLinks(row.source_links_json) as Array<{ url?: string; kind?: string }>;
-    const rawItemRows = db
-      .prepare('SELECT url, canonical_url FROM news_items WHERE cluster_id = ?')
-      .all(id) as Array<{ url?: string | null; canonical_url?: string | null }>;
-    const allUrls = [
-      ...links.map((l) => String(l.url ?? '')),
-      ...rawItemRows.map((r) => String(r.url ?? '')),
-      ...rawItemRows.map((r) => String(r.canonical_url ?? '')),
-    ];
-    const seenUrls = new Set<string>();
-    const candidateUrls = allUrls.filter((u) => {
-      const clean = u.trim();
-      if (!clean || seenUrls.has(clean)) return false;
-      if (!/reddit\.com|redd\.it|youtube\.com|youtu\.be/i.test(clean)) return false;
-      seenUrls.add(clean);
-      return true;
-    });
-
-    if (candidateUrls.length === 0) {
-      return c.json({
-        ok: true,
-        platform: null,
-        comments: [],
-        comments_discussion: null,
-        note: 'Bài viết này không có liên kết Reddit hoặc YouTube.',
-      });
+    const res = await executeClusterCommentsFetch(id);
+    if (res.notFound) {
+      return c.json({ ok: false, error: 'Cluster not found' }, 404);
     }
-
-    const effective = getEffectiveConfig(db, config);
-    let fetched = { platform: null as 'reddit' | 'youtube' | null, comments: [] as Array<z.infer<typeof NewsCommentSchema>>, note: undefined as string | undefined };
-    for (const targetUrl of candidateUrls) {
-      const res = await fetchTopCommentsForUrl(targetUrl, {
-        fetchImpl: deps.fetchImpl,
-        youtubeApiKey: effective.youtubeApiKey || undefined,
-        rsshubBaseUrl: effective.rsshubBaseUrl || undefined,
-        limit: 5,
-      });
-      if (res.platform) {
-        fetched = { platform: res.platform, comments: res.comments, note: res.note };
-        if (res.comments.length > 0) break;
-      }
-    }
-
-    let discussion = null;
-    if (fetched.comments.length > 0) {
-      discussion = await discussCommentsWithStrata(
-        {
-          headline: String(row.headline_vi ?? ''),
-          summary: String(row.summary_vi ?? ''),
-          comments: fetched.comments,
-        },
-        {
-          baseUrl: effective.strataBaseUrl,
-          model: effective.strataModel,
-          maxTokens: Math.min(effective.strataMaxTokens, 6144),
-          readTimeoutMs: effective.strataReadTimeoutMs,
-          fetchImpl: deps.fetchImpl,
-        },
-      );
-    }
-
-    const nowIso = new Date().toISOString();
-    db.prepare(
-      `UPDATE news_clusters
-       SET comments_json = ?,
-           comments_discussion_json = ?,
-           comments_fetched_at = ?,
-           updated_at = updated_at
-       WHERE id = ?`,
-    ).run(
-      JSON.stringify(fetched.comments),
-      discussion ? JSON.stringify(discussion) : null,
-      nowIso,
-      id,
-    );
-
     return c.json({
       ok: true,
-      platform: fetched.platform,
-      comments: fetched.comments,
-      comments_discussion: discussion,
-      comments_fetched_at: nowIso,
-      ...(fetched.note ? { note: fetched.note } : {}),
+      platform: res.platform,
+      comments: res.comments,
+      comments_discussion: res.comments_discussion,
+      ...(res.comments_fetched_at ? { comments_fetched_at: res.comments_fetched_at } : {}),
+      ...(res.note ? { note: res.note } : {}),
     });
   });
 

@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { fetchAndExtractArticle } from './article-extract.js';
-import { isRedditUrl } from './comments.js';
+import { extractYoutubeVideoIdFromUrl, isRedditUrl } from './comments.js';
 import { clusterNewsItems, type ClusterableNewsItem, type NewsClusterDraft } from './clustering.js';
 import { fetchNewsSource, type DispatchFetchOptions } from './fetchers/index.js';
 import { decideClusterStatus } from './publish-gate.js';
 import { fetchRedditPostEnrichment } from './reddit-media.js';
 import { SafeFetchError } from './safe-fetch.js';
 import { evaluateAiSlopMedia } from './slop-filter.js';
+import { fetchYoutubeTranscript } from './youtube-transcript.js';
 import {
   buildFallbackClusterSummary,
   summarizeNewsClusterWithStrata,
@@ -275,14 +276,17 @@ export async function enrichClusterDraftFromWeb(
   options: {
     fetchImpl?: typeof fetch;
     dnsLookup?: DispatchFetchOptions['dnsLookup'];
+    skipDnsCheck?: boolean;
     signal?: AbortSignal;
     maxArticles?: number;
+    forceRefreshMedia?: boolean;
   } = {},
-): Promise<{ enrichedTextCount: number; foundHeroImage: boolean }> {
+): Promise<{ enrichedTextCount: number; foundHeroImage: boolean; youtubeTranscriptFound: boolean }> {
   const maxArticles = Math.max(1, Math.min(3, options.maxArticles ?? (draft.region === 'vn' ? 1 : 2)));
   const targets = draft.items.slice(0, maxArticles);
   let enrichedTextCount = 0;
   let foundHeroImage = false;
+  let youtubeTranscriptFound = false;
 
   const updateItemStmt = db.prepare(`
     UPDATE news_items
@@ -290,15 +294,74 @@ export async function enrichClusterDraftFromWeb(
         thumbnail_url = COALESCE(thumbnail_url, ?)
     WHERE id = ?
   `);
+  const forceUpdateItemMediaStmt = db.prepare(`
+    UPDATE news_items
+    SET summary_raw = CASE WHEN ? != '' THEN ? ELSE summary_raw END,
+        thumbnail_url = COALESCE(?, thumbnail_url),
+        embed_url = COALESCE(?, embed_url),
+        media_type = COALESCE(?, media_type)
+    WHERE id = ?
+  `);
 
   for (const item of targets) {
     if (options.signal?.aborted) break;
+
+    // YouTube-specific enrichment: pull video transcript/captions instead of relying on empty Atom descriptions
+    const ytVideoId = extractYoutubeVideoIdFromUrl(item.url);
+    if (item.source_kind === 'youtube' || ytVideoId) {
+      const yt = await fetchYoutubeTranscript(item.url, {
+        fetchImpl: options.fetchImpl,
+        dnsLookup: options.dnsLookup,
+        skipDnsCheck: options.skipDnsCheck,
+        signal: options.signal,
+      }).catch(() => null);
+
+      if (yt) {
+        item.media_type = 'video';
+        item.embed_url = yt.embedUrl;
+        draft.primary_media_type = 'video';
+        if (!draft.video_embed_url) draft.video_embed_url = yt.embedUrl;
+        if (!item.thumbnail_url) item.thumbnail_url = yt.thumbnailUrl;
+        if (!draft.hero_image_url) {
+          draft.hero_image_url = yt.thumbnailUrl;
+          foundHeroImage = true;
+        }
+
+        const shouldReplaceSummary =
+          Boolean(yt.transcript) ||
+          Boolean(options.forceRefreshMedia) ||
+          yt.summaryText.length > (item.summary_raw ?? '').trim().length;
+        if (shouldReplaceSummary && yt.summaryText) {
+          item.summary_raw = yt.summaryText;
+          enrichedTextCount += 1;
+        }
+        if (yt.transcript) {
+          youtubeTranscriptFound = true;
+        }
+        if (item.id) {
+          try {
+            forceUpdateItemMediaStmt.run(
+              shouldReplaceSummary ? yt.summaryText : '',
+              shouldReplaceSummary ? yt.summaryText : '',
+              item.thumbnail_url,
+              yt.embedUrl,
+              'video',
+              item.id,
+            );
+          } catch {
+            // Ignore non-fatal cache update errors
+          }
+        }
+        continue;
+      }
+    }
 
     // Reddit-specific enrichment: pull full selftext, high-res i.redd.it/preview image, video embed, and top 3 comments
     if (item.source_kind === 'reddit' || isRedditUrl(item.url)) {
       const redditData = await fetchRedditPostEnrichment(item.url, {
         fetchImpl: options.fetchImpl,
         dnsLookup: options.dnsLookup,
+        skipDnsCheck: options.skipDnsCheck,
         signal: options.signal,
       }).catch(() => null);
 
@@ -318,6 +381,7 @@ export async function enrichClusterDraftFromWeb(
           const extArticle = await fetchAndExtractArticle(redditData.externalUrl, {
             fetchImpl: options.fetchImpl,
             dnsLookup: options.dnsLookup,
+            skipDnsCheck: options.skipDnsCheck,
             signal: options.signal,
             maxChars: 2500,
           }).catch(() => null);
@@ -330,12 +394,31 @@ export async function enrichClusterDraftFromWeb(
             foundHeroImage = true;
           }
         }
-        if (combinedText && combinedText.length > (item.summary_raw ?? '').trim().length) {
+        const shouldReplaceReddit =
+          Boolean(combinedText) &&
+          (Boolean(options.forceRefreshMedia) ||
+            combinedText.length > (item.summary_raw ?? '').trim().length);
+        if (shouldReplaceReddit) {
           item.summary_raw = combinedText;
           enrichedTextCount += 1;
         }
         if (item.id) {
-          updateItemStmt.run(item.summary_raw, item.summary_raw, item.thumbnail_url, item.id);
+          try {
+            if (options.forceRefreshMedia) {
+              forceUpdateItemMediaStmt.run(
+                shouldReplaceReddit ? item.summary_raw : '',
+                shouldReplaceReddit ? item.summary_raw : '',
+                redditData.imageUrl,
+                redditData.youtubeEmbedUrl,
+                redditData.youtubeEmbedUrl ? 'video' : null,
+                item.id,
+              );
+            } else {
+              updateItemStmt.run(item.summary_raw, item.summary_raw, item.thumbnail_url, item.id);
+            }
+          } catch {
+            // Ignore non-fatal cache update errors
+          }
         }
         continue;
       }
@@ -377,7 +460,7 @@ export async function enrichClusterDraftFromWeb(
     }
   }
 
-  return { enrichedTextCount, foundHeroImage };
+  return { enrichedTextCount, foundHeroImage, youtubeTranscriptFound };
 }
 
 export async function runNewsSyncPipeline(

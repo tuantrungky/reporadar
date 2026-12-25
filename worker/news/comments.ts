@@ -266,6 +266,7 @@ export async function fetchTopCommentsForUrl(
     rsshubBaseUrl?: string;
     limit?: number;
     skipDnsCheck?: boolean;
+    dnsLookup?: (hostname: string) => Promise<string[]>;
   } = {},
 ): Promise<{ platform: 'reddit' | 'youtube' | null; comments: NewsComment[]; note?: string }> {
   const limit = Math.max(1, Math.min(10, options.limit ?? 5));
@@ -294,6 +295,7 @@ export async function fetchTopCommentsForUrl(
           timeoutMs: 10_000,
           maxBytes: 2 * 1024 * 1024,
           fetchImpl,
+          dnsLookup: options.dnsLookup,
           skipDnsCheck: options.skipDnsCheck,
           headers: {
             'User-Agent': REDDIT_COMMENT_UA,
@@ -322,6 +324,7 @@ export async function fetchTopCommentsForUrl(
           timeoutMs: 10_000,
           maxBytes: 2 * 1024 * 1024,
           fetchImpl,
+          dnsLookup: options.dnsLookup,
           skipDnsCheck: options.skipDnsCheck,
           headers: {
             'User-Agent': REDDIT_COMMENT_UA,
