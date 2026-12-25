@@ -14,21 +14,26 @@ import {
   Link2,
   Loader2,
   MessageSquare,
+  MoreHorizontal,
   Play,
   RefreshCw,
   Rss,
   Search,
   Send,
+  Sparkles,
   Square,
   Trash2,
   TriangleAlert,
+  Wrench,
   X,
 } from 'lucide-react';
+import { ActionMenu } from './ActionMenu';
 import {
   backfillNewsInterests,
   backfillNewsMetadata,
   bulkUpdateNewsClusterStatus,
   deleteNewsCluster,
+  fetchNewsBulkTargets,
   fetchNewsBulkTaskStatus,
   fetchNewsClusters,
   fetchNewsSources,
@@ -201,6 +206,10 @@ export function NewsView({
   const [interestBusyId, setInterestBusyId] = useState<string | null>(null);
   const [resummarizeBusyId, setResummarizeBusyId] = useState<string | null>(null);
   const [bulkTaskStatus, setBulkTaskStatus] = useState<NewsBulkTaskStatus | null>(null);
+  const [bulkTargets, setBulkTargets] = useState<{ youtubeCount: number; redditCount: number }>({
+    youtubeCount: 0,
+    redditCount: 0,
+  });
   const [stoppingBulkTask, setStoppingBulkTask] = useState(false);
   const [bulkLogsExpanded, setBulkLogsExpanded] = useState(false);
   const bulkWasRunningRef = useRef(false);
@@ -253,6 +262,16 @@ export function NewsView({
       .then((res) => setAllSources(res.items))
       .catch(() => {});
   }, []);
+
+  const loadBulkTargets = useCallback(() => {
+    fetchNewsBulkTargets(interestOnly ? 'all' : region, false)
+      .then((res) => setBulkTargets(res))
+      .catch(() => {});
+  }, [interestOnly, region]);
+
+  useEffect(() => {
+    loadBulkTargets();
+  }, [loadBulkTargets]);
 
   const regionSources = useMemo(
     () => (interestOnly ? allSources : allSources.filter((s) => s.region === region)),
@@ -837,6 +856,8 @@ export function NewsView({
       const res = await startNewsBulkTask({
         kind: 'resummarize',
         ids: targets.map((t) => t.id),
+        forceRefreshMedia: true,
+        refreshComments: true,
       });
       bulkWasRunningRef.current = true;
       lastBulkDoneCountRef.current = 0;
@@ -844,12 +865,62 @@ export function NewsView({
       setSelectedIds(new Set());
       setFeedback({
         kind: 'ok',
-        text: `Đã xếp hàng chạy nền ${targets.length} bài Tóm tắt lại AI trên server. Đóng trình duyệt hoặc đổi tab vẫn tiếp tục chạy.`,
+        text: `Đã xếp hàng chạy nền ${targets.length} bài Tóm tắt lại AI (tự lấy transcript YouTube & nội dung/comment Reddit nếu có). Đóng trình duyệt hoặc đổi tab vẫn tiếp tục chạy.`,
       });
     } catch (err) {
       setFeedback({
         kind: 'error',
         text: err instanceof Error ? err.message : 'Không khởi chạy được Tóm tắt lại AI hàng loạt.',
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleRerunPlatformTarget = async (target: 'youtube' | 'reddit') => {
+    const count = target === 'youtube' ? bulkTargets.youtubeCount : bulkTargets.redditCount;
+    const regionLabel = interestOnly ? 'tất cả mục' : region === 'vn' ? 'tab Việt Nam' : 'tab Quốc tế';
+    const desc =
+      target === 'youtube'
+        ? `Chạy lại ${count} tin YouTube cũ (${regionLabel}): tải transcript/phụ đề video, tóm tắt lại bằng AI và cập nhật comment?`
+        : `Chạy lại ${count} tin Reddit cũ (${regionLabel}): tải lại nội dung/ảnh, tóm tắt lại bằng AI và lấy lại top 5 comment?`;
+    if (count > 0 && !window.confirm(desc)) return;
+
+    setBulkBusy(true);
+    setFeedback(null);
+    try {
+      const res = await startNewsBulkTask({
+        kind: 'resummarize',
+        target,
+        region: interestOnly ? 'all' : region,
+        forceRefreshMedia: true,
+        refreshComments: true,
+      });
+      if (res.empty) {
+        setFeedback({
+          kind: 'ok',
+          text: res.message || `Không tìm thấy tin ${target === 'youtube' ? 'YouTube' : 'Reddit'} nào cần chạy lại.`,
+        });
+        loadBulkTargets();
+        return;
+      }
+      bulkWasRunningRef.current = true;
+      lastBulkDoneCountRef.current = 0;
+      setBulkTaskStatus(res.status);
+      setFeedback({
+        kind: 'ok',
+        text:
+          target === 'youtube'
+            ? `Đã xếp hàng chạy lại ${res.status.total} tin YouTube cũ (transcript + tóm tắt AI + comment) trên server.`
+            : `Đã xếp hàng chạy lại ${res.status.total} tin Reddit cũ (nội dung + ảnh + tóm tắt AI + top 5 comment) trên server.`,
+      });
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : `Không khởi chạy được tác vụ chạy lại ${target === 'youtube' ? 'YouTube' : 'Reddit'}.`,
       });
     } finally {
       setBulkBusy(false);
@@ -1053,71 +1124,95 @@ export function NewsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {interestOnly && (
+          <ActionMenu
+            label="Nạp tin"
+            icon={<Inbox size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />}
+            items={[
+              {
+                key: 'raw',
+                label: 'Kho tin thô',
+                description: 'Chọn thủ công tin chưa lên báo',
+                icon: <Inbox size={13} strokeWidth={1.5} />,
+                onSelect: () => setShowRawModal(true),
+              },
+              {
+                key: 'ingest',
+                label: showIngest ? 'Đóng gửi nhanh link' : 'Gửi nhanh link',
+                description: 'Dán URL web, YouTube, Reddit, FB/X',
+                icon: <Link2 size={13} strokeWidth={1.5} />,
+                active: showIngest,
+                onSelect: () => setShowIngest((v) => !v),
+              },
+            ]}
+          />
+
+          <ActionMenu
+            label="Chạy lại & Tiện ích"
+            icon={<Wrench size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />}
+            disabled={isBulkTaskRunning && !backfilling && !backfillingInterests}
+            items={[
+              {
+                key: 'rerun-yt',
+                label: `Chạy lại YouTube (${bulkTargets.youtubeCount})`,
+                description: 'Tải transcript + tóm tắt AI + comment',
+                icon: <Play size={13} strokeWidth={1.5} />,
+                disabled: bulkBusy || isBulkTaskRunning || bulkTargets.youtubeCount === 0,
+                onSelect: () => void handleRerunPlatformTarget('youtube'),
+              },
+              {
+                key: 'rerun-rd',
+                label: `Chạy lại Reddit (${bulkTargets.redditCount})`,
+                description: 'Tải nội dung/ảnh + AI + top 5 comment',
+                icon: <MessageSquare size={13} strokeWidth={1.5} />,
+                disabled: bulkBusy || isBulkTaskRunning || bulkTargets.redditCount === 0,
+                onSelect: () => void handleRerunPlatformTarget('reddit'),
+              },
+              {
+                key: 'backfill-meta',
+                label: 'Đồng bộ metadata',
+                description: 'Cập nhật tên nguồn, tác giả, vùng',
+                icon: <Database size={13} strokeWidth={1.5} />,
+                separatorBefore: true,
+                busy: backfilling,
+                disabled: backfilling,
+                onSelect: () => void handleBackfillMetadata(),
+              },
+              ...(interestOnly
+                ? [
+                    {
+                      key: 'backfill-interest',
+                      label: 'Lọc lại tin Telegram cũ',
+                      description: 'Gắn nhãn Quan tâm cho link gửi tay',
+                      icon: <RefreshCw size={13} strokeWidth={1.5} />,
+                      busy: backfillingInterests,
+                      disabled: backfillingInterests,
+                      onSelect: () => void handleBackfillInterests(),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+
+          {isStatusRunning ? (
             <button
               type="button"
-              disabled={backfillingInterests}
-              onClick={() => void handleBackfillInterests()}
-              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90 disabled:opacity-60"
+              disabled={stoppingSync}
+              onClick={() => void handleStopNewsSync()}
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
             >
-              {backfillingInterests ? (
-                <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-              ) : (
-                <RefreshCw size={14} strokeWidth={1.5} />
-              )}
-              <span>Lọc lại tin Telegram cũ</span>
+              <Square size={11} strokeWidth={2} />
+              <span>{stoppingSync ? 'Đang dừng…' : 'Dừng quét'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleSync()}
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+            >
+              <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <span>Quét tin ngay</span>
             </button>
           )}
-
-          <button
-            type="button"
-            disabled={backfilling}
-            onClick={() => void handleBackfillMetadata()}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-          >
-            {backfilling ? (
-              <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
-            ) : (
-              <Database size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            )}
-            <span>Đồng bộ metadata</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowRawModal(true)}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
-          >
-            <Inbox size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            <span>Kho tin thô</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowIngest((v) => !v)}
-            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border px-3 text-[12px] font-medium ${
-              showIngest
-                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
-            }`}
-          >
-            <Link2 size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            <span>Gửi nhanh link</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleSync()}
-            disabled={isStatusRunning}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-          >
-            {isStatusRunning ? (
-              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-            ) : (
-              <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            )}
-            <span>{isStatusRunning ? 'Đang quét…' : 'Quét tin ngay'}</span>
-          </button>
 
           <button
             type="button"
@@ -1130,7 +1225,7 @@ export function NewsView({
             ) : (
               <Send size={14} strokeWidth={1.5} />
             )}
-            <span>{publishing ? 'Đang xuất bản…' : 'Xuất bản lên Vercel'}</span>
+            <span>{publishing ? 'Đang xuất bản…' : 'Xuất bản Vercel'}</span>
           </button>
         </div>
       </header>
@@ -1626,58 +1721,65 @@ export function NewsView({
                 <span className="num-tabular pr-1 font-medium text-[var(--accent-text)]">
                   {selectedVisibleCount} đã chọn
                 </span>
-                <button
-                  type="button"
+
+                <ActionMenu
+                  size="sm"
+                  tone="accent"
+                  label="Xử lý AI"
+                  icon={<Sparkles size={12} strokeWidth={1.5} />}
                   disabled={bulkBusy || isBulkTaskRunning}
-                  onClick={() => void handleBulkResummarize()}
-                  className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-warning)] hover:opacity-90 disabled:opacity-50"
-                >
-                  <RefreshCw size={12} strokeWidth={1.5} />
-                  <span>Tóm tắt lại AI</span>
-                </button>
-                {region !== 'vn' && (
-                  <button
-                    type="button"
-                    disabled={bulkBusy || isBulkTaskRunning || selectedVisibleIntlCount === 0}
-                    title={
-                      selectedVisibleIntlCount === 0
-                        ? 'Tìm hiểu sâu chỉ áp dụng cho tin Quốc tế'
-                        : undefined
-                    }
-                    onClick={handleBulkDeepDiveClick}
-                    className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90 disabled:opacity-50"
-                  >
-                    <FileSearch size={12} strokeWidth={1.5} />
-                    <span>Tìm hiểu sâu</span>
-                  </button>
-                )}
-                <button
-                  type="button"
+                  items={[
+                    {
+                      key: 'resummarize',
+                      label: `Tóm tắt lại AI (${selectedVisibleCount})`,
+                      description: 'Lấy transcript YT / nội dung + cmt Reddit nếu có',
+                      icon: <RefreshCw size={13} strokeWidth={1.5} />,
+                      onSelect: () => void handleBulkResummarize(),
+                    },
+                    ...(region !== 'vn'
+                      ? [
+                          {
+                            key: 'deep-dive',
+                            label: `Tìm hiểu sâu (${selectedVisibleIntlCount})`,
+                            description: 'Chỉ áp dụng cho tin Quốc tế',
+                            icon: <FileSearch size={13} strokeWidth={1.5} />,
+                            disabled: selectedVisibleIntlCount === 0,
+                            onSelect: handleBulkDeepDiveClick,
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+
+                <ActionMenu
+                  size="sm"
+                  label="Trạng thái"
+                  icon={<Check size={12} strokeWidth={1.5} />}
                   disabled={bulkBusy || isBulkTaskRunning}
-                  onClick={() => void handleBulkModerate('published')}
-                  className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
-                >
-                  <Check size={12} strokeWidth={1.5} />
-                  <span>Duyệt &amp; đăng ({selectedVisibleCount})</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={bulkBusy || isBulkTaskRunning}
-                  onClick={() => void handleBulkModerate('pending')}
-                  className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-                >
-                  <Clock size={12} strokeWidth={1.5} />
-                  <span>Chờ duyệt ({selectedVisibleCount})</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={bulkBusy || isBulkTaskRunning}
-                  onClick={() => void handleBulkModerate('hidden')}
-                  className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
-                >
-                  <EyeOff size={12} strokeWidth={1.5} />
-                  <span>Ẩn ({selectedVisibleCount})</span>
-                </button>
+                  items={[
+                    {
+                      key: 'pub',
+                      label: `Duyệt & đăng (${selectedVisibleCount})`,
+                      icon: <Check size={13} strokeWidth={1.5} className="text-[var(--sem-positive)]" />,
+                      onSelect: () => void handleBulkModerate('published'),
+                    },
+                    {
+                      key: 'pending',
+                      label: `Chờ duyệt (${selectedVisibleCount})`,
+                      icon: <Clock size={13} strokeWidth={1.5} />,
+                      onSelect: () => void handleBulkModerate('pending'),
+                    },
+                    {
+                      key: 'hidden',
+                      label: `Ẩn (${selectedVisibleCount})`,
+                      icon: <EyeOff size={13} strokeWidth={1.5} />,
+                      danger: true,
+                      separatorBefore: true,
+                      onSelect: () => void handleBulkModerate('hidden'),
+                    },
+                  ]}
+                />
+
                 <button
                   type="button"
                   disabled={bulkBusy}
@@ -1879,29 +1981,49 @@ export function NewsView({
                             </button>
                           )}
 
-                          {item.status !== 'hidden' && (
-                            <button
-                              type="button"
-                              disabled={isBusy || bulkBusy || isBulkTaskRunning}
-                              onClick={() => void handleModerate(item.id, 'hidden')}
-                              className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
-                            >
-                              <EyeOff size={13} strokeWidth={1.5} />
-                              <span>Ẩn nhanh</span>
-                            </button>
-                          )}
-
-                          {interestOnly && (
-                            <button
-                              type="button"
-                              disabled={isBusy || bulkBusy || isBulkTaskRunning}
-                              onClick={() => void handleDeleteCluster(item.id, item.headline_vi)}
-                              className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
-                            >
-                              <Trash2 size={13} strokeWidth={1.5} />
-                              <span>Xóa</span>
-                            </button>
-                          )}
+                          <ActionMenu
+                            size="sm"
+                            hideChevron
+                            ariaLabel="Thao tác khác"
+                            icon={<MoreHorizontal size={14} strokeWidth={1.75} />}
+                            disabled={isBusy || bulkBusy || isBulkTaskRunning}
+                            items={[
+                              ...(item.status !== 'pending'
+                                ? [
+                                    {
+                                      key: 'pending',
+                                      label: 'Chuyển Chờ duyệt',
+                                      icon: <Clock size={13} strokeWidth={1.5} />,
+                                      onSelect: () => void handleModerate(item.id, 'pending'),
+                                    },
+                                  ]
+                                : []),
+                              ...(item.status !== 'hidden'
+                                ? [
+                                    {
+                                      key: 'hide',
+                                      label: 'Ẩn nhanh',
+                                      icon: <EyeOff size={13} strokeWidth={1.5} />,
+                                      danger: true,
+                                      onSelect: () => void handleModerate(item.id, 'hidden'),
+                                    },
+                                  ]
+                                : []),
+                              ...(interestOnly
+                                ? [
+                                    {
+                                      key: 'delete',
+                                      label: 'Xóa vĩnh viễn',
+                                      icon: <Trash2 size={13} strokeWidth={1.5} />,
+                                      danger: true,
+                                      separatorBefore: true,
+                                      onSelect: () =>
+                                        void handleDeleteCluster(item.id, item.headline_vi),
+                                    },
+                                  ]
+                                : []),
+                            ]}
+                          />
                         </div>
                       </div>
                     </div>

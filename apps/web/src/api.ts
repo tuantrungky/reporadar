@@ -605,14 +605,35 @@ export function fetchNewsBulkTaskStatus(): Promise<NewsBulkTaskStatus> {
   return requestJson<NewsBulkTaskStatus>('/api/news/bulk-task/status');
 }
 
+export function fetchNewsBulkTargets(
+  region: NewsRegion | 'all' = 'all',
+  includeHidden = false,
+): Promise<{ youtubeCount: number; redditCount: number }> {
+  const qs = new URLSearchParams();
+  if (region && region !== 'all') qs.set('region', region);
+  if (includeHidden) qs.set('include_hidden', 'true');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return requestJson<{ youtubeCount: number; redditCount: number }>(
+    `/api/news/bulk-task/targets${suffix}`,
+  );
+}
+
 export function startNewsBulkTask(payload: {
   kind: 'resummarize' | 'deep_dive';
-  ids: string[];
-}): Promise<{ ok: boolean; status: NewsBulkTaskStatus }> {
-  return requestJson<{ ok: boolean; status: NewsBulkTaskStatus }>('/api/news/bulk-task/start', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  ids?: string[];
+  target?: 'youtube' | 'reddit';
+  region?: NewsRegion | 'all';
+  refreshComments?: boolean;
+  forceRefreshMedia?: boolean;
+  includeHidden?: boolean;
+}): Promise<{ ok: boolean; empty?: boolean; message?: string; status: NewsBulkTaskStatus }> {
+  return requestJson<{ ok: boolean; empty?: boolean; message?: string; status: NewsBulkTaskStatus }>(
+    '/api/news/bulk-task/start',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function stopNewsBulkTask(): Promise<{ ok: boolean; wasRunning: boolean }> {

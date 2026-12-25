@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
+  Activity,
   Download,
   HardDrive,
+  History,
+  ListOrdered,
   Loader2,
   Play,
   RefreshCw,
   RotateCw,
+  ScrollText,
+  Server,
   Square,
   X,
 } from 'lucide-react';
@@ -28,6 +33,7 @@ import type {
   SyncRun,
 } from '../types';
 import { formatDateTime } from '../utils/format';
+import { CollapsibleSection } from './CollapsibleSection';
 
 interface SystemLogsProps {
   health: HealthResponse | null;
@@ -181,6 +187,31 @@ export function SystemLogs({
   const [bulkStatus, setBulkStatus] = useState<NewsBulkTaskStatus | null>(null);
   const [logTab, setLogTab] = useState<LogTabKey>('news_sync');
   const [actionMsg, setActionMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  const SYS_SECTION_KEYS = ['tasks', 'queue', 'services', 'repo_history', 'news_history', 'logs'] as const;
+  type SysSectionKey = (typeof SYS_SECTION_KEYS)[number];
+  const [openSections, setOpenSections] = useState<Record<SysSectionKey, boolean>>({
+    tasks: true,
+    queue: false,
+    services: false,
+    repo_history: false,
+    news_history: false,
+    logs: false,
+  });
+  const toggleSection = (key: SysSectionKey) =>
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  const allOpen = SYS_SECTION_KEYS.every((k) => openSections[k]);
+  const toggleAllSections = () => {
+    const next = !allOpen;
+    setOpenSections({
+      tasks: next,
+      queue: next,
+      services: next,
+      repo_history: next,
+      news_history: next,
+      logs: next,
+    });
+  };
 
   useEffect(() => {
     let alive = true;
@@ -354,8 +385,30 @@ export function SystemLogs({
       ? Math.min(100, Math.round((bulkStatus.currentIndex / bulkStatus.total) * 100))
       : 0;
 
+  const healthyServicesCount = [...CORE_SERVICES, ...ENGINE_SERVICES].filter((entry) => {
+    const svc = findService(entry.key, entry.label);
+    return svc?.status === 'ok';
+  }).length;
+  const totalServicesCount = CORE_SERVICES.length + ENGINE_SERVICES.length;
+  const anyTaskRunning = syncing || newsRunning || bulkRunning;
+  const pill = (text: string, tone: 'ok' | 'active' | 'warn' | 'muted' = 'muted') => {
+    const cls =
+      tone === 'ok'
+        ? RUN_STATUS_META.ok
+        : tone === 'active'
+          ? RUN_STATUS_META.running
+          : tone === 'warn'
+            ? RUN_STATUS_META.partial
+            : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]';
+    return (
+      <span className={`num-tabular rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${cls}`}>
+        {text}
+      </span>
+    );
+  };
+
   return (
-    <div className="mx-auto max-w-[1160px] space-y-5 px-4 py-5">
+    <div className="mx-auto max-w-[1160px] space-y-3 px-4 py-5">
       {/* HEADER */}
       <header className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -364,21 +417,31 @@ export function SystemLogs({
               Hệ thống &amp; Logs
             </h2>
             <p className="type-small mt-1 text-[var(--text-secondary)]">
-              Trung tâm giám sát tác vụ, sức khỏe dịch vụ và nhật ký hoạt động được phân mục rõ ràng.
+              Bấm từng mục để mở hoặc thu gọn khi cần tra cứu.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              onRefreshHealth();
-              void fetchNewsStatus().then(setNewsStatus).catch(() => {});
-              void fetchNewsBulkTaskStatus().then(setBulkStatus).catch(() => {});
-            }}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-          >
-            <RotateCw size={14} strokeWidth={1.5} />
-            <span>Làm mới</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleAllSections}
+              className="radar-transition-surface inline-flex h-8 items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              {allOpen ? 'Thu gọn tất cả' : 'Mở tất cả'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onRefreshHealth();
+                void fetchNewsStatus().then(setNewsStatus).catch(() => {});
+                void fetchNewsRuns(20).then((r) => setNewsRuns(r.items ?? [])).catch(() => {});
+                void fetchNewsBulkTaskStatus().then(setBulkStatus).catch(() => {});
+              }}
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <RotateCw size={14} strokeWidth={1.5} />
+              <span>Làm mới</span>
+            </button>
+          </div>
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2 text-[12px]">
@@ -449,10 +512,14 @@ export function SystemLogs({
       )}
 
       {/* SECTION 1: LIVE TASK CONTROL CENTER */}
-      <section className="space-y-2.5">
-        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          1. Điều khiển tác vụ đang chạy
-        </h3>
+      <CollapsibleSection
+        title="Điều khiển tác vụ đang chạy"
+        description="Sync repo, quét tin tức AI và tác vụ AI hàng loạt"
+        icon={<Activity size={16} strokeWidth={1.5} />}
+        badge={pill(anyTaskRunning ? 'Đang chạy' : 'Đang nghỉ', anyTaskRunning ? 'active' : 'muted')}
+        open={openSections.tasks}
+        onToggle={() => toggleSection('tasks')}
+      >
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {/* Card 1: Repo Sync */}
           <div className="flex flex-col justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3.5">
@@ -636,42 +703,46 @@ export function SystemLogs({
               ) : (
                 <button
                   type="button"
-                  onClick={() => setLogTab('bulk_ai')}
+                  onClick={() => {
+                    setLogTab('bulk_ai');
+                    setOpenSections((prev) => ({ ...prev, logs: true }));
+                  }}
                   className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
-                  <span>Xem nhật ký</span>
+                  <span>Mở log AI</span>
                 </button>
               )}
             </div>
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* SECTION 2: FIFO REPO ANALYSIS QUEUE */}
-      <section className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-            2. Hàng đợi phân tích Repo (FIFO)
-          </h3>
-          {hasActiveQueue && activeQueue && (
-            <div className="flex items-center gap-2">
-              <span className="num-tabular text-[12px] text-[var(--text-muted)]">
-                {activeQueue.active_count} job đang hoạt động
-              </span>
-              <button
-                type="button"
-                disabled={stoppingAll}
-                onClick={() => void handleStopAll()}
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
-              >
-                <Square size={11} strokeWidth={2} />
-                <span>{stoppingAll ? 'Đang dừng…' : 'Dừng tất cả'}</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
+      <CollapsibleSection
+        title="Hàng đợi phân tích Repo (FIFO)"
+        description={hasActiveQueue && activeQueue ? `${activeQueue.active_count} job đang hoạt động` : 'Hiện đang trống'}
+        icon={<ListOrdered size={16} strokeWidth={1.5} />}
+        badge={pill(
+          hasActiveQueue && activeQueue ? `${activeQueue.active_count} job` : 'Trống',
+          hasActiveQueue ? 'active' : 'muted',
+        )}
+        open={openSections.queue}
+        onToggle={() => toggleSection('queue')}
+        actions={
+          hasActiveQueue && activeQueue ? (
+            <button
+              type="button"
+              disabled={stoppingAll}
+              onClick={() => void handleStopAll()}
+              className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 text-[11px] font-medium text-[var(--sem-danger)] hover:opacity-90 disabled:opacity-50"
+            >
+              <Square size={10} strokeWidth={2} />
+              <span>{stoppingAll ? 'Đang dừng…' : 'Dừng tất cả'}</span>
+            </button>
+          ) : null
+        }
+      >
+        <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
           {!hasActiveQueue || !activeQueue ? (
             <div className="px-4 py-3 text-[13px] text-[var(--text-muted)]">
               Hàng đợi phân tích repo hiện đang trống.
@@ -740,15 +811,26 @@ export function SystemLogs({
             </div>
           )}
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* SECTION 3: INFRASTRUCTURE & AI SERVICES */}
-      <section className="space-y-2.5">
-        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          3. Dịch vụ hạ tầng &amp; AI
-        </h3>
+      <CollapsibleSection
+        title="Dịch vụ hạ tầng & AI"
+        description="GoodAIList, GitHub API, Strata, Agent Bridge, hermes, agy, opencode"
+        icon={<Server size={16} strokeWidth={1.5} />}
+        badge={
+          health
+            ? pill(
+                `${healthyServicesCount}/${totalServicesCount} OK`,
+                healthyServicesCount === totalServicesCount ? 'ok' : 'warn',
+              )
+            : pill('Chưa có', 'muted')
+        }
+        open={openSections.services}
+        onToggle={() => toggleSection('services')}
+      >
         {!health ? (
-          <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 text-[13px] text-[var(--text-muted)]">
+          <div className="text-[13px] text-[var(--text-muted)]">
             Chưa có dữ liệu health. Bấm “Làm mới” để kiểm tra kết nối.
           </div>
         ) : (
@@ -783,14 +865,18 @@ export function SystemLogs({
             </div>
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* SECTION 4: REPO SYNC RUN HISTORY */}
-      <section className="space-y-2.5">
-        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          4. Lịch sử đồng bộ Repo
-        </h3>
-        <div className="overflow-x-auto rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
+      <CollapsibleSection
+        title="Lịch sử đồng bộ Repo"
+        description={latestRun ? `Gần nhất: ${formatDateTime(latestRun.started_at)} (${latestRun.status})` : 'Chưa có lượt nào'}
+        icon={<History size={16} strokeWidth={1.5} />}
+        badge={pill(`${syncRuns.length} lượt`)}
+        open={openSections.repo_history}
+        onToggle={() => toggleSection('repo_history')}
+      >
+        <div className="overflow-x-auto rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
           {syncRuns.length === 0 ? (
             <div className="p-4 text-[13px] text-[var(--text-muted)]">
               Chưa có lần sync nào được ghi nhận.
@@ -847,14 +933,22 @@ export function SystemLogs({
             </table>
           )}
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* SECTION 4B: PERSISTENT NEWS SYNC RUN HISTORY */}
-      <section className="space-y-2.5">
-        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          4b. Lịch sử quét tin tức (lưu bền SQLite)
-        </h3>
-        <div className="overflow-x-auto rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
+      <CollapsibleSection
+        title="Lịch sử quét tin tức (SQLite)"
+        description={
+          newsRuns[0]
+            ? `Gần nhất: ${formatDateTime(newsRuns[0].started_at)} (${newsRuns[0].status})`
+            : 'Chưa có lượt quét tin nào được lưu'
+        }
+        icon={<History size={16} strokeWidth={1.5} />}
+        badge={pill(`${newsRuns.length} lượt`)}
+        open={openSections.news_history}
+        onToggle={() => toggleSection('news_history')}
+      >
+        <div className="overflow-x-auto rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
           {newsRuns.length === 0 ? (
             <div className="p-4 text-[13px] text-[var(--text-muted)]">
               Chưa có lượt quét tin nào được lưu trong SQLite (sẽ bắt đầu ghi từ lần quét tiếp theo sau khi cập nhật bản v11).
@@ -921,25 +1015,33 @@ export function SystemLogs({
             </table>
           )}
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* SECTION 5: CATEGORIZED LOG VIEWER */}
-      <section className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-            5. Nhật ký hoạt động chi tiết
-          </h3>
+      <CollapsibleSection
+        title="Nhật ký hoạt động chi tiết"
+        description="Log quét tin, tác vụ AI hàng loạt và phân tích Repo"
+        icon={<ScrollText size={16} strokeWidth={1.5} />}
+        badge={pill(
+          `${((newsStatus?.recentLogs.length || newsRuns[0]?.logs.length) ?? 0) + (bulkStatus?.recentLogs.length ?? 0) + recentCompleted.length} dòng`,
+        )}
+        open={openSections.logs}
+        onToggle={() => toggleSection('logs')}
+        actions={
           <div
             role="tablist"
             aria-label="Phân mục nhật ký"
-            className="flex flex-wrap items-center gap-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5 text-[12px]"
+            className="flex flex-wrap items-center gap-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5 text-[11px]"
           >
             <button
               type="button"
               role="tab"
               aria-selected={logTab === 'news_sync'}
-              onClick={() => setLogTab('news_sync')}
-              className={`rounded-[6px] px-2.5 py-1 font-medium ${
+              onClick={() => {
+                setLogTab('news_sync');
+                setOpenSections((prev) => ({ ...prev, logs: true }));
+              }}
+              className={`rounded-[6px] px-2 py-1 font-medium ${
                 logTab === 'news_sync'
                   ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -951,32 +1053,38 @@ export function SystemLogs({
               type="button"
               role="tab"
               aria-selected={logTab === 'bulk_ai'}
-              onClick={() => setLogTab('bulk_ai')}
-              className={`rounded-[6px] px-2.5 py-1 font-medium ${
+              onClick={() => {
+                setLogTab('bulk_ai');
+                setOpenSections((prev) => ({ ...prev, logs: true }));
+              }}
+              className={`rounded-[6px] px-2 py-1 font-medium ${
                 logTab === 'bulk_ai'
                   ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              Tác vụ AI hàng loạt ({bulkStatus?.recentLogs.length ?? 0})
+              AI hàng loạt ({bulkStatus?.recentLogs.length ?? 0})
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={logTab === 'repo_jobs'}
-              onClick={() => setLogTab('repo_jobs')}
-              className={`rounded-[6px] px-2.5 py-1 font-medium ${
+              onClick={() => {
+                setLogTab('repo_jobs');
+                setOpenSections((prev) => ({ ...prev, logs: true }));
+              }}
+              className={`rounded-[6px] px-2 py-1 font-medium ${
                 logTab === 'repo_jobs'
                   ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              Phân tích Repo ({recentCompleted.length})
+              Repo ({recentCompleted.length})
             </button>
           </div>
-        </div>
-
-        <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3.5 text-[12px]">
+        }
+      >
+        <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 text-[12px]">
           {logTab === 'news_sync' && (() => {
             const liveLines = newsStatus?.recentLogs ?? [];
             const fallbackLines = liveLines.length === 0 ? (newsRuns[0]?.logs ?? []) : [];
@@ -1047,7 +1155,7 @@ export function SystemLogs({
             )
           )}
         </div>
-      </section>
+      </CollapsibleSection>
     </div>
   );
 }

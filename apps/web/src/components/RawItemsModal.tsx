@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, ExternalLink, Loader2, Search, Square, X } from 'lucide-react';
 import { fetchRawNewsItems } from '../api';
 import type { NewsRegion, RawNewsItem, RawNewsItemsResponse } from '../types';
+import { ActionMenu } from './ActionMenu';
 
 export type RawPromoteItemState = 'queued' | 'running' | 'promoted' | 'skipped' | 'failed';
 
@@ -323,22 +324,26 @@ export function RawItemsModal({
           )}
 
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
-            <button
-              type="button"
+            <ActionMenu
+              size="sm"
+              align="left"
+              label="Chọn nhanh"
               disabled={promoting}
-              onClick={() => pickTopN(3)}
-              className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-            >
-              Chọn 3 mới nhất
-            </button>
-            <button
-              type="button"
-              disabled={promoting}
-              onClick={() => pickTopN(5)}
-              className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-            >
-              Chọn 5 mới nhất
-            </button>
+              items={[
+                {
+                  key: 'top3',
+                  label: 'Chọn 3 tin mới nhất',
+                  icon: <Check size={13} strokeWidth={1.5} />,
+                  onSelect: () => pickTopN(3),
+                },
+                {
+                  key: 'top5',
+                  label: 'Chọn 5 tin mới nhất',
+                  icon: <Check size={13} strokeWidth={1.5} />,
+                  onSelect: () => pickTopN(5),
+                },
+              ]}
+            />
             {selectedIds.size > 0 && !promoting && (
               <button
                 type="button"

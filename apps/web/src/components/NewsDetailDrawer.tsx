@@ -21,8 +21,10 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
+import { ActionMenu } from './ActionMenu';
 import {
   chatWithNewsCluster,
   exportNewsToObsidian,
@@ -802,65 +804,6 @@ export function NewsDetailDrawer({
           </button>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={busy || deepDiving || resummarizing || editSaving}
-              onClick={() => (isEditing ? handleCancelEdit() : handleStartEdit())}
-              aria-pressed={isEditing}
-              className={`radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium disabled:opacity-50 ${
-                isEditing
-                  ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                  : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <Pencil size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-              <span>{isEditing ? 'Đang sửa' : 'Chỉnh sửa'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={scrollToChat}
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
-            >
-              <Sparkles size={14} strokeWidth={1.5} />
-              <span>Hỏi đáp AI</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={exportingObsidian || busy || deepDiving || resummarizing}
-              onClick={handleExportObsidian}
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-            >
-              {exportingObsidian ? (
-                <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
-              ) : (
-                <BookOpen size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-              )}
-              <span>Obsidian</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={loadingVideoBrief || busy || deepDiving || resummarizing}
-              onClick={handleVideoBrief}
-              aria-expanded={videoBrief ? videoBriefOpen : undefined}
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-            >
-              {loadingVideoBrief ? (
-                <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
-              ) : (
-                <Film size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-              )}
-              <span>Video Cinetic (VI)</span>
-              {videoBrief &&
-                (videoBriefOpen ? (
-                  <ChevronUp size={13} strokeWidth={1.5} className="text-[var(--text-muted)]" />
-                ) : (
-                  <ChevronDown size={13} strokeWidth={1.5} className="text-[var(--text-muted)]" />
-                ))}
-            </button>
-
             {onToggleInterest && (
               <button
                 type="button"
@@ -878,36 +821,18 @@ export function NewsDetailDrawer({
                   strokeWidth={1.5}
                   className={cluster.is_interest ? 'fill-current' : ''}
                 />
-                <span>{cluster.is_interest ? 'Đã quan tâm' : 'Quan tâm'}</span>
+                <span className="hidden sm:inline">{cluster.is_interest ? 'Đã quan tâm' : 'Quan tâm'}</span>
               </button>
             )}
 
-            {onResummarize && (
-              resummarizing && onStopResummarize ? (
-                <button
-                  type="button"
-                  onClick={onStopResummarize}
-                  className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
-                >
-                  <Square size={12} strokeWidth={1.75} />
-                  <span>Dừng tóm tắt</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy || deepDiving || resummarizing}
-                  onClick={() => onResummarize(cluster.id)}
-                  className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-                >
-                  {resummarizing ? (
-                    <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
-                  ) : (
-                    <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-                  )}
-                  <span>{resummarizing ? 'Đang tóm tắt…' : 'Tóm tắt lại AI'}</span>
-                </button>
-              )
-            )}
+            <button
+              type="button"
+              onClick={scrollToChat}
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
+            >
+              <Sparkles size={14} strokeWidth={1.5} />
+              <span>Hỏi đáp AI</span>
+            </button>
 
             {!isVn && (deepDiving && onStopDeepDive ? (
               <button
@@ -916,7 +841,7 @@ export function NewsDetailDrawer({
                 className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
               >
                 <Square size={12} strokeWidth={1.75} />
-                <span>Dừng phân tích</span>
+                <span>Dừng</span>
               </button>
             ) : (
               <button
@@ -932,62 +857,119 @@ export function NewsDetailDrawer({
                 ) : (
                   <Compass size={14} strokeWidth={1.5} />
                 )}
-                <span>{cluster.deep_analysis ? 'Phân tích sâu lại' : 'Tìm hiểu sâu'}</span>
+                <span className="hidden sm:inline">{cluster.deep_analysis ? 'Phân tích lại' : 'Tìm hiểu sâu'}</span>
               </button>
             ))}
 
-            {cluster.status !== 'published' && (
+            {resummarizing && onStopResummarize && (
               <button
                 type="button"
-                disabled={busy || deepDiving || resummarizing}
-                onClick={() => onModerate(cluster.id, 'published')}
-                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
+                onClick={onStopResummarize}
+                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
               >
-                <Check size={14} strokeWidth={1.5} />
-                <span>Duyệt &amp; đăng</span>
+                <Square size={12} strokeWidth={1.75} />
+                <span>Dừng tóm tắt</span>
               </button>
             )}
-            {cluster.status !== 'pending' && (
-              <button
-                type="button"
-                disabled={busy || deepDiving || resummarizing}
-                onClick={() => onModerate(cluster.id, 'pending')}
-                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-              >
-                <Clock size={14} strokeWidth={1.5} />
-                <span>Chờ duyệt</span>
-              </button>
-            )}
-            {cluster.status !== 'hidden' && (
-              <button
-                type="button"
-                disabled={busy || deepDiving || resummarizing}
-                onClick={() => onModerate(cluster.id, 'hidden')}
-                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
-              >
-                <EyeOff size={14} strokeWidth={1.5} />
-                <span>Ẩn nhanh</span>
-              </button>
-            )}
-            {onDelete && (cluster.is_interest || cluster.status === 'hidden') && (
-              <button
-                type="button"
-                disabled={busy || deepDiving || resummarizing}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Xóa vĩnh viễn "${cluster.headline_vi}"? Hành động này không thể hoàn tác.`,
-                    )
-                  ) {
-                    onDelete(cluster.id);
-                  }
-                }}
-                className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
-              >
-                <Trash2 size={14} strokeWidth={1.5} />
-                <span>Xóa</span>
-              </button>
-            )}
+
+            <ActionMenu
+              label="Công cụ"
+              icon={<Wrench size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />}
+              disabled={busy || deepDiving}
+              items={[
+                {
+                  key: 'edit',
+                  label: isEditing ? 'Đang chỉnh sửa (Hủy)' : 'Chỉnh sửa bài',
+                  icon: <Pencil size={13} strokeWidth={1.5} />,
+                  active: isEditing,
+                  disabled: editSaving || resummarizing,
+                  onSelect: () => (isEditing ? handleCancelEdit() : handleStartEdit()),
+                },
+                ...(onResummarize
+                  ? [
+                      {
+                        key: 'resummarize',
+                        label: resummarizing ? 'Đang tóm tắt lại…' : 'Tóm tắt lại AI',
+                        description: 'Cập nhật transcript YT / nội dung Reddit',
+                        icon: <RefreshCw size={13} strokeWidth={1.5} />,
+                        busy: resummarizing,
+                        disabled: resummarizing,
+                        onSelect: () => onResummarize(cluster.id),
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'obsidian',
+                  label: 'Xuất sang Obsidian',
+                  icon: <BookOpen size={13} strokeWidth={1.5} />,
+                  busy: exportingObsidian,
+                  disabled: exportingObsidian || resummarizing,
+                  separatorBefore: true,
+                  onSelect: handleExportObsidian,
+                },
+                {
+                  key: 'video-brief',
+                  label: 'Tạo Video Cinetic (VI)',
+                  icon: <Film size={13} strokeWidth={1.5} />,
+                  busy: loadingVideoBrief,
+                  disabled: loadingVideoBrief || resummarizing,
+                  onSelect: handleVideoBrief,
+                },
+                ...(cluster.status !== 'published'
+                  ? [
+                      {
+                        key: 'pub',
+                        label: 'Duyệt & đăng',
+                        icon: <Check size={13} strokeWidth={1.5} className="text-[var(--sem-positive)]" />,
+                        separatorBefore: true,
+                        onSelect: () => onModerate(cluster.id, 'published'),
+                      },
+                    ]
+                  : []),
+                ...(cluster.status !== 'pending'
+                  ? [
+                      {
+                        key: 'pending',
+                        label: 'Chuyển Chờ duyệt',
+                        icon: <Clock size={13} strokeWidth={1.5} />,
+                        separatorBefore: cluster.status === 'published',
+                        onSelect: () => onModerate(cluster.id, 'pending'),
+                      },
+                    ]
+                  : []),
+                ...(cluster.status !== 'hidden'
+                  ? [
+                      {
+                        key: 'hide',
+                        label: 'Ẩn nhanh',
+                        icon: <EyeOff size={13} strokeWidth={1.5} />,
+                        danger: true,
+                        onSelect: () => onModerate(cluster.id, 'hidden'),
+                      },
+                    ]
+                  : []),
+                ...(onDelete && (cluster.is_interest || cluster.status === 'hidden')
+                  ? [
+                      {
+                        key: 'delete',
+                        label: 'Xóa vĩnh viễn',
+                        icon: <Trash2 size={13} strokeWidth={1.5} />,
+                        danger: true,
+                        separatorBefore: true,
+                        onSelect: () => {
+                          if (
+                            window.confirm(
+                              `Xóa vĩnh viễn "${cluster.headline_vi}"? Hành động này không thể hoàn tác.`,
+                            )
+                          ) {
+                            onDelete(cluster.id);
+                          }
+                        },
+                      },
+                    ]
+                  : []),
+              ]}
+            />
           </div>
         </header>
 
@@ -1241,38 +1223,6 @@ export function NewsDetailDrawer({
                     placeholder="https://www.youtube-nocookie.com/embed/..."
                     className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
                   />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
-                <span className="text-[12px] text-[var(--text-muted)]">
-                  {!editHeadline.trim() || !editSummary.trim() || !editCategory.trim()
-                    ? 'Tiêu đề, tóm tắt và danh mục là bắt buộc.'
-                    : isEditDirty
-                      ? 'Sẵn sàng lưu thay đổi.'
-                      : 'Chưa có thay đổi nào.'}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={editSaving}
-                    onClick={handleCancelEdit}
-                    className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!canSaveEdit}
-                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {editSaving ? (
-                      <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-                    ) : (
-                      <Save size={14} strokeWidth={1.5} />
-                    )}
-                    <span>{editSaving ? 'Đang lưu…' : 'Lưu thay đổi'}</span>
-                  </button>
                 </div>
               </div>
             </form>

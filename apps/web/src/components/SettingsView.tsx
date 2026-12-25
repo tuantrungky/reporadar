@@ -9,6 +9,7 @@ import {
   Database,
   Globe,
   Loader2,
+  Newspaper,
   PlugZap,
   RefreshCw,
   Save,
@@ -27,6 +28,7 @@ import {
   testSettingsConnection,
 } from '../api';
 import type { PublicSettingsResponse, SecretStatus, TestConnectionResult } from '../types';
+import { CollapsibleSection } from './CollapsibleSection';
 import { NewsSourcesSettings } from './NewsSourcesSettings';
 
 interface SettingsViewProps {
@@ -169,6 +171,32 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
   const [testingTarget, setTestingTarget] = useState<TestTarget | null>(null);
   const [testResults, setTestResults] = useState<Partial<Record<TestTarget, TestConnectionResult>>>({});
+
+  // Collapsible section states (compact by default so Settings fits cleanly on 1 screen)
+  const SECTION_KEYS = ['data', 'ai', 'bridge', 'notify', 'news', 'obsidian'] as const;
+  type SectionKey = (typeof SECTION_KEYS)[number];
+  const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
+    data: false,
+    ai: false,
+    bridge: false,
+    notify: false,
+    news: false,
+    obsidian: false,
+  });
+  const toggleSection = (key: SectionKey) =>
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  const allSectionsOpen = SECTION_KEYS.every((k) => openSections[k]);
+  const toggleAllSections = () => {
+    const next = !allSectionsOpen;
+    setOpenSections({
+      data: next,
+      ai: next,
+      bridge: next,
+      notify: next,
+      news: next,
+      obsidian: next,
+    });
+  };
 
   // Form states
   const [maxPages, setMaxPages] = useState(2);
@@ -616,8 +644,20 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     );
   }
 
+  const sectionPill = (text: string, active = false) => (
+    <span
+      className={`num-tabular rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+        active
+          ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+      }`}
+    >
+      {text}
+    </span>
+  );
+
   return (
-    <form onSubmit={handleSave} className="mx-auto max-w-4xl space-y-5 px-4 py-5">
+    <form onSubmit={handleSave} className="mx-auto max-w-4xl space-y-3 px-4 py-5">
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
         <div className="min-w-0">
@@ -632,21 +672,16 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             )}
           </div>
           <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            Cấu hình nguồn dữ liệu, Strata LLM và Agent Bridge.
+            Bấm từng mục để mở hoặc thu gọn cấu hình. Mọi thay đổi được lưu ở thanh dưới cùng.
           </p>
         </div>
 
         <button
-          type="submit"
-          disabled={!dirty || saving}
-          className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+          type="button"
+          onClick={toggleAllSections}
+          className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
         >
-          {saving ? (
-            <Loader2 size={15} strokeWidth={1.5} className="animate-spin" />
-          ) : (
-            <Save size={15} strokeWidth={1.5} />
-          )}
-          <span>{saving ? 'Đang lưu…' : 'Lưu cài đặt'}</span>
+          <span>{allSectionsOpen ? 'Thu gọn tất cả' : 'Mở tất cả'}</span>
         </button>
       </header>
 
@@ -664,13 +699,14 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       )}
 
       {/* Group 1: Data Source & Schedule */}
-      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-        <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
-          <Database size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-            Nguồn dữ liệu &amp; Lịch quét
-          </h2>
-        </div>
+      <CollapsibleSection
+        title="Nguồn dữ liệu & Lịch quét"
+        description={`GoodAIList ${maxPages} trang · tối đa ${maxAnalysesPerRun} repo/lượt · lịch ${syncCron}`}
+        icon={<Database size={16} strokeWidth={1.5} />}
+        badge={sectionPill(`${maxPages} trang · ${tz}`)}
+        open={openSections.data}
+        onToggle={() => toggleSection('data')}
+      >
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
@@ -844,16 +880,17 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             onTest={handleTest}
           />
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* Group 2: AI Engine & Strata */}
-      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-        <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
-          <Cpu size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-            AI Engine &amp; Strata
-          </h2>
-        </div>
+      <CollapsibleSection
+        title="AI Engine & Strata"
+        description={`Chuỗi: ${chain.join(' → ')} · Model: ${strataModel || 'chưa đặt'}`}
+        icon={<Cpu size={16} strokeWidth={1.5} />}
+        badge={sectionPill(strataModel || 'Chưa đặt', Boolean(strataModel))}
+        open={openSections.ai}
+        onToggle={() => toggleSection('ai')}
+      >
 
         <div className="space-y-2">
           <div className="text-[12px] font-medium text-[var(--text-secondary)]">
@@ -1120,16 +1157,17 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           result={testResults.strata}
           onTest={handleTest}
         />
-      </section>
+      </CollapsibleSection>
 
       {/* Group 3: Agent Bridge */}
-      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-        <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
-          <Server size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-            Agent Bridge (Linux host)
-          </h2>
-        </div>
+      <CollapsibleSection
+        title="Agent Bridge (Linux host)"
+        description={`Chế độ ${bridgeMode} · ${bridgeUrl || 'chưa đặt URL'}`}
+        icon={<Server size={16} strokeWidth={1.5} />}
+        badge={sectionPill(bridgeMode, bridgeMode === 'http')}
+        open={openSections.bridge}
+        onToggle={() => toggleSection('bridge')}
+      >
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1">
@@ -1193,16 +1231,20 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           result={testResults.bridge}
           onTest={handleTest}
         />
-      </section>
+      </CollapsibleSection>
 
       {/* Group 4: Notifications & Auth */}
-      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-        <div className="flex items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
-          <Bell size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-            Thông báo &amp; Xác thực
-          </h2>
-        </div>
+      <CollapsibleSection
+        title="Thông báo, Vercel, Telegram & Xác thực"
+        description={`Vercel: ${vercelAutoPublish ? 'tự động' : 'thủ công'} · Telegram: ${telegramBroadcastEnabled ? 'bật' : 'tắt'} · Auth: ${settings?.values.AUTH_MODE ?? 'none'}`}
+        icon={<Bell size={16} strokeWidth={1.5} />}
+        badge={sectionPill(
+          telegramBroadcastEnabled || vercelAutoPublish ? 'Đang bật' : 'Tắt',
+          telegramBroadcastEnabled || vercelAutoPublish,
+        )}
+        open={openSections.notify}
+        onToggle={() => toggleSection('notify')}
+      >
 
         <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
           <input
@@ -1426,11 +1468,20 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             </span>
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* Group 5: AI News Pipeline & Sources */}
-      <NewsSourcesSettings
-        newsEnabled={newsEnabled}
+      <CollapsibleSection
+        title="Tin tức AI & Nguồn tin"
+        description={`Lịch: ${newsCron} · ${newsMaxClusters} cụm/lượt · ${videoMaxPerRun} video/lượt`}
+        icon={<Newspaper size={16} strokeWidth={1.5} />}
+        badge={sectionPill(newsEnabled ? 'Đang bật' : 'Đã tắt', newsEnabled)}
+        open={openSections.news}
+        onToggle={() => toggleSection('news')}
+      >
+        <NewsSourcesSettings
+          embedded
+          newsEnabled={newsEnabled}
         newsCron={newsCron}
         newsMaxClusters={newsMaxClusters}
         videoMaxPerRun={videoMaxPerRun}
@@ -1489,32 +1540,33 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             />
           ) : null
         }
-      />
+        />
+      </CollapsibleSection>
 
       {/* Group 6: Obsidian (AISSUbuntu · Local REST API) */}
-      <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
-          <div className="flex items-center gap-2">
-            <BookOpen size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-              Obsidian (AISSUbuntu · Local REST API)
-            </h2>
-          </div>
-
+      <CollapsibleSection
+        title="Obsidian (AISSUbuntu · Local REST API)"
+        description={obsidianApiUrl || 'Chưa cấu hình URL Local REST API'}
+        icon={<BookOpen size={16} strokeWidth={1.5} />}
+        badge={sectionPill(obsidianEnabled ? 'Đang bật' : 'Tắt', obsidianEnabled)}
+        open={openSections.obsidian}
+        onToggle={() => toggleSection('obsidian')}
+        actions={
           <button
             type="button"
             onClick={handleSyncAllToObsidian}
             disabled={!obsidianEnabled || saving || syncingObsidian}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            className="radar-transition-surface inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {syncingObsidian ? (
-              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+              <Loader2 size={12} strokeWidth={1.5} className="animate-spin" />
             ) : (
-              <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <RefreshCw size={12} strokeWidth={1.5} className="text-[var(--accent-text)]" />
             )}
-            <span>{syncingObsidian ? 'Đang đồng bộ…' : 'Đồng bộ tất cả sang Obsidian'}</span>
+            <span>{syncingObsidian ? 'Đang đồng bộ…' : 'Đồng bộ ngay'}</span>
           </button>
-        </div>
+        }
+      >
 
         <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
           <input
@@ -1623,7 +1675,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
               : obsidianSyncResult.error || 'Đồng bộ Obsidian thất bại.'}
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* Sticky Bottom Save / Cancel Bar */}
       <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border-t border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-3 shadow-lg">

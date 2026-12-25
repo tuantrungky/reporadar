@@ -47,6 +47,7 @@ interface NewsSourcesSettingsProps {
   saving?: boolean;
   rsshubTestResult?: TestConnectionResult;
   youtubeApiKeySlot?: ReactNode;
+  embedded?: boolean;
   onChangeNewsEnabled: (val: boolean) => void;
   onChangeNewsCron: (val: string) => void;
   onChangeNewsMaxClusters: (val: number) => void;
@@ -89,6 +90,7 @@ export function NewsSourcesSettings({
   saving = false,
   rsshubTestResult,
   youtubeApiKeySlot,
+  embedded = false,
   onChangeNewsEnabled,
   onChangeNewsCron,
   onChangeNewsMaxClusters,
@@ -435,15 +437,26 @@ export function NewsSourcesSettings({
     };
   }, [sources, newsMaxClusters, videoMaxPerRun]);
 
+  const Wrapper = embedded ? 'div' : 'section';
+  const wrapperClass = embedded
+    ? 'space-y-4'
+    : 'space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4';
+
   return (
-    <section className="space-y-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+    <Wrapper className={wrapperClass}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
-        <div className="flex items-center gap-2">
-          <Newspaper size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-            Cài đặt Tin tức AI
-          </h2>
-        </div>
+        {!embedded ? (
+          <div className="flex items-center gap-2">
+            <Newspaper size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+              Cài đặt Tin tức AI
+            </h2>
+          </div>
+        ) : (
+          <span className="text-[12px] text-[var(--text-muted)]">
+            {timeEstimate.activeCount}/{sources.length} nguồn đang bật · quota {timeEstimate.totalQuota} tin/lượt
+          </span>
+        )}
 
         <div className="flex items-center gap-2">
           {syncing && (
@@ -1210,6 +1223,6 @@ export function NewsSourcesSettings({
           </div>
         )}
       </div>
-    </section>
+    </Wrapper>
   );
 }

@@ -19,8 +19,10 @@ import {
   Square,
   Star,
   TriangleAlert,
+  Wrench,
   X,
 } from 'lucide-react';
+import { ActionMenu } from './ActionMenu';
 import {
   fetchDigest,
   publishDigestToVercel,
@@ -438,62 +440,63 @@ export function DigestFeed({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href="/api/digest/export?format=json"
-              download
-              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Download size={14} strokeWidth={1.5} />
-              <span>Xuất JSON</span>
-            </a>
+            <ActionMenu
+              label="Xuất"
+              icon={<Download size={14} strokeWidth={1.5} />}
+              items={[
+                {
+                  key: 'json',
+                  label: 'Xuất JSON',
+                  description: 'Tải toàn bộ dữ liệu dạng JSON',
+                  icon: <Download size={13} strokeWidth={1.5} />,
+                  href: '/api/digest/export?format=json',
+                  download: true,
+                },
+                {
+                  key: 'md',
+                  label: 'Xuất Markdown',
+                  description: 'Tải bản tóm tắt dạng .md',
+                  icon: <Download size={13} strokeWidth={1.5} />,
+                  href: '/api/digest/export?format=md',
+                  download: true,
+                },
+              ]}
+            />
 
-            <a
-              href="/api/digest/export?format=md"
-              download
-              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Download size={14} strokeWidth={1.5} />
-              <span>Xuất MD</span>
-            </a>
-
-            <button
-              type="button"
-              onClick={() => void handlePublishVercel()}
-              disabled={publishing}
-              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-            >
-              {publishing ? (
-                <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-              ) : (
-                <Globe size={14} strokeWidth={1.5} />
-              )}
-              <span>{publishing ? 'Đang xuất bản…' : 'Xuất bản Vercel'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleRefreshImages()}
-              disabled={refreshingImages}
-              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-60"
-            >
-              {refreshingImages ? (
-                <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-              ) : (
-                <ImageDown size={14} strokeWidth={1.5} />
-              )}
-              <span>{refreshingImages ? 'Đang tải ảnh…' : 'Tải ảnh README'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void loadDigest()}
-              disabled={loading}
-              title="Tải lại danh sách từ cơ sở dữ liệu (không quét lại GitHub)"
-              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-            >
-              <RefreshCw size={14} strokeWidth={1.5} className={loading ? 'animate-spin' : ''} />
-              <span>Tải lại</span>
-            </button>
+            <ActionMenu
+              label="Tiện ích"
+              icon={<Wrench size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />}
+              items={[
+                {
+                  key: 'reload',
+                  label: 'Tải lại từ DB',
+                  description: 'Không quét lại GitHub',
+                  icon: <RefreshCw size={13} strokeWidth={1.5} />,
+                  busy: loading,
+                  disabled: loading,
+                  onSelect: () => void loadDigest(),
+                },
+                {
+                  key: 'images',
+                  label: 'Tải ảnh README',
+                  description: 'Làm mới thumbnail repo',
+                  icon: <ImageDown size={13} strokeWidth={1.5} />,
+                  busy: refreshingImages,
+                  disabled: refreshingImages,
+                  onSelect: () => void handleRefreshImages(),
+                },
+                {
+                  key: 'vercel',
+                  label: publishing ? 'Đang xuất bản Vercel…' : 'Xuất bản lên Vercel',
+                  description: 'Đẩy bản tin sáng mới nhất lên public',
+                  icon: <Globe size={13} strokeWidth={1.5} />,
+                  separatorBefore: true,
+                  busy: publishing,
+                  disabled: publishing,
+                  onSelect: () => void handlePublishVercel(),
+                },
+              ]}
+            />
 
             {syncing && onStopSync ? (
               <button

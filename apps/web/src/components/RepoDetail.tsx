@@ -16,8 +16,10 @@ import {
   Star,
   Terminal,
   TriangleAlert,
+  Wrench,
   X,
 } from 'lucide-react';
+import { ActionMenu } from './ActionMenu';
 import { chatWithRepo, exportRepoToObsidian, updateRepo } from '../api';
 import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { AnalysisJob, RepoAnalysis, RepoDetailResponse, UserStatus } from '../types';
@@ -675,20 +677,6 @@ export function RepoDetail({
                 <span className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${recMeta.cls}`}>
                   {recMeta.label}
                 </span>
-                <button
-                  type="button"
-                  disabled={editSaving}
-                  onClick={() => (isEditing ? handleCancelEdit() : handleStartEdit())}
-                  aria-pressed={isEditing}
-                  className={`radar-transition-surface mt-1 inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11px] font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
-                    isEditing
-                      ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  <Pencil size={12} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-                  <span>{isEditing ? 'Đang sửa' : 'Chỉnh sửa'}</span>
-                </button>
               </div>
             </div>
 
@@ -1197,43 +1185,55 @@ export function RepoDetail({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
-          {structured?.setup_and_structure.antigravity_prompt && (
-            <CopyButton
-              text={structured.setup_and_structure.antigravity_prompt}
-              label="Prompt AGY"
-            />
-          )}
-
-          {linuxCmd && <CopyButton text={linuxCmd} label="Linux CLI" />}
-
-          <button
-            type="button"
-            onClick={() => (isEditing ? handleCancelEdit() : handleStartEdit())}
-            disabled={editSaving}
-            aria-pressed={isEditing}
-            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2 text-[12px] font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
-              isEditing
-                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-            }`}
-          >
-            <Pencil size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            <span>{isEditing ? 'Đang sửa' : 'Chỉnh sửa'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportObsidian}
-            disabled={exportingObsidian}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-          >
-            {exportingObsidian ? (
-              <Loader2 size={14} strokeWidth={1.5} className="animate-spin text-[var(--accent-text)]" />
-            ) : (
-              <BookOpen size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            )}
-            <span>Obsidian</span>
-          </button>
+          <ActionMenu
+            label="Công cụ"
+            icon={<Wrench size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />}
+            items={[
+              {
+                key: 'edit',
+                label: isEditing ? 'Đang chỉnh sửa (Hủy)' : 'Chỉnh sửa thông tin',
+                icon: <Pencil size={13} strokeWidth={1.5} />,
+                active: isEditing,
+                disabled: editSaving,
+                onSelect: () => (isEditing ? handleCancelEdit() : handleStartEdit()),
+              },
+              {
+                key: 'obsidian',
+                label: 'Xuất sang Obsidian',
+                icon: <BookOpen size={13} strokeWidth={1.5} />,
+                busy: exportingObsidian,
+                disabled: exportingObsidian,
+                onSelect: handleExportObsidian,
+              },
+              ...(structured?.setup_and_structure.antigravity_prompt
+                ? [
+                    {
+                      key: 'copy-agy',
+                      label: 'Copy Prompt AGY',
+                      icon: <Copy size={13} strokeWidth={1.5} />,
+                      separatorBefore: true,
+                      onSelect: () => {
+                        void navigator.clipboard?.writeText(
+                          structured.setup_and_structure.antigravity_prompt,
+                        );
+                      },
+                    },
+                  ]
+                : []),
+              ...(linuxCmd
+                ? [
+                    {
+                      key: 'copy-linux',
+                      label: 'Copy lệnh Linux CLI',
+                      icon: <Terminal size={13} strokeWidth={1.5} />,
+                      onSelect: () => {
+                        void navigator.clipboard?.writeText(linuxCmd);
+                      },
+                    },
+                  ]
+                : []),
+            ]}
+          />
 
           <button
             type="button"
