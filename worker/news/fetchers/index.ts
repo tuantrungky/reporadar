@@ -60,11 +60,86 @@ export function extractYoutubeChannelId(
     const parsed = new URL(rawUrl);
     const param = (parsed.searchParams.get('channel_id') ?? '').trim();
     if (param && YOUTUBE_CHANNEL_ID_RE.test(param)) return param;
+    const pathMatch = /^\/channel\/(UC[A-Za-z0-9_-]{18,62})/i.exec(parsed.pathname);
+    if (pathMatch?.[1] && YOUTUBE_CHANNEL_ID_RE.test(pathMatch[1])) return pathMatch[1];
   } catch {
     const m = /[?&]channel_id=([A-Za-z0-9_-]{6,64})/.exec(rawUrl);
     if (m?.[1]) return m[1];
+    const pm = /\/channel\/(UC[A-Za-z0-9_-]{18,62})/i.exec(rawUrl);
+    if (pm?.[1]) return pm[1];
   }
   return null;
+}
+
+const YT_ID_HTML_PATTERNS: readonly RegExp[] = [
+  /feeds\/videos\.xml\?channel_id=(UC[A-Za-z0-9_-]{20,28})/i,
+  /"externalId"\s*:\s*"(UC[A-Za-z0-9_-]{20,28})"/,
+  /"channelId"\s*:\s*"(UC[A-Za-z0-9_-]{20,28})"/,
+  /itemprop=["']identifier["']\s+content=["'](UC[A-Za-z0-9_-]{20,28})["']/i,
+  /rel=["']canonical["'][^>]+href=["']https?:\/\/(?:www\.)?youtube\.com\/channel\/(UC[A-Za-z0-9_-]{20,28})["']/i,
+];
+
+export function extractYoutubeChannelIdFromHtml(html: string): string | null {
+  const source = String(html ?? '');
+  for (const re of YT_ID_HTML_PATTERNS) {
+    const match = re.exec(source);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+export async function resolveYoutubeChannelFeedUrl(
+  rawUrl: string,
+  channelId: string | null | undefined,
+  options: SafeFetchOptions = {},
+): Promise<{ channelId: string | null; feedUrl: string }> {
+  const directId = extractYoutubeChannelId({ channel_id: channelId ?? null, url: rawUrl });
+  if (directId) {
+    return {
+      channelId: directId,
+      feedUrl: `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(directId)}`,
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(String(rawUrl ?? '').trim());
+  } catch {
+    return { channelId: null, feedUrl: rawUrl };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'youtube.com' && host !== 'm.youtube.com') {
+    return { channelId: null, feedUrl: rawUrl };
+  }
+  if (!/^\/(?:@[^/?#]+|c\/[^/?#]+|user\/[^/?#]+)/i.test(parsed.pathname)) {
+    return { channelId: null, feedUrl: rawUrl };
+  }
+
+  try {
+    const res = await safeFetchText(parsed.toString(), {
+      timeoutMs: options.timeoutMs ?? 8_000,
+      maxBytes: options.maxBytes ?? 1_500_000,
+      fetchImpl: options.fetchImpl,
+      dnsLookup: options.dnsLookup,
+      skipDnsCheck: options.skipDnsCheck,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; GoodAIListRadar/1.0)',
+        Accept: 'text/html,application/xhtml+xml',
+        ...(options.headers ?? {}),
+      },
+    });
+    const foundId = extractYoutubeChannelIdFromHtml(res.text);
+    if (foundId) {
+      return {
+        channelId: foundId,
+        feedUrl: `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(foundId)}`,
+      };
+    }
+  } catch {
+    // Let caller surface clear feed error if unresolved
+  }
+
+  return { channelId: null, feedUrl: rawUrl };
 }
 
 export function extractRedditSubreddit(source: Pick<NewsSourceRecord, 'url'>): string | null {
@@ -314,7 +389,16 @@ export async function fetchNewsSource(
         throw lastError ?? new Error(`All Reddit feed candidates failed for ${source.id}`);
       }
 
-      const xml = assertFeedXml(await fetchText(source.url), source.url);
+      let effectiveYoutubeUrl = source.url;
+      if (source.kind === 'youtube') {
+        const resolved = await resolveYoutubeChannelFeedUrl(source.url, source.channel_id, options);
+        effectiveYoutubeUrl = resolved.feedUrl;
+        if (!source.channel_id && resolved.channelId) {
+          source = { ...source, channel_id: resolved.channelId, url: resolved.feedUrl };
+        }
+      }
+
+      const xml = assertFeedXml(await fetchText(effectiveYoutubeUrl), effectiveYoutubeUrl);
       return parseFeedXml(xml, source);
     }
 

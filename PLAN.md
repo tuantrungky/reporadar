@@ -384,7 +384,7 @@ RepoRadar/
 - [x] **UX Mobile/Responsive & Typography:** thanh cỡ chữ đồng nhất toàn app (`13–24px`), phân trang `10/20/30/50`, nút lên đầu trang, bỏ sticky header, sửa triệt để lỗi swipe-back PWA trên iOS và căn chỉnh filter/header desktop.
 
 #### Pha 5B: Nạp link tay (web + Telegram) & Bảo mật đăng nhập NAS
-- [x] Ô **Gửi nhanh link** trên NAS (`POST /api/news/ingest`): kiểm tra SSRF, cho dán kèm đoạn trích khi link Facebook/X không đọc được, đưa vào hàng đợi `P1`, kết quả ở trạng thái `pending` chờ duyệt.
+- [x] Ô **Gửi nhanh link** trên NAS (`POST /api/news/ingest`): kiểm tra SSRF, cho dán kèm đoạn trích khi link Facebook/X không đọc được, đưa vào hàng đợi `P1`, link web/YouTube/Reddit tự lưu vào mục **Quan tâm** (chỉ ẩn link Facebook/X rỗng).
 - [x] **Telegram nhận link:** mở rộng bot ở 4.6 bằng long polling (kết nối đi ra, không mở cổng), bắt buộc `TELEGRAM_ALLOWED_USER_ID`, bỏ qua mọi người dùng khác, trả lời vị trí hàng đợi và khi phân tích xong.
 - [x] **Facebook:** không cố tải trang, dùng đoạn trích bạn dán. **X:** dùng nội dung bạn dán, chỉ cân nhắc dịch vụ lấy tweet bên thứ ba sau khi kiểm tra điều khoản và độ ổn định.
 - [ ] **Đăng nhập & siết bảo mật NAS (ưu tiên ngày mai):**
@@ -393,12 +393,6 @@ RepoRadar/
   - Kiểm tra `Origin` / CSRF cho các request `POST`/`PATCH`/`DELETE`.
   - Cảnh báo rõ (hoặc fail-closed) nếu `AUTH_MODE=none` trong khi bind `0.0.0.0` (chỉ cho phép `none` trên `127.0.0.1` khi dev local).
   - Khuyến nghị triển khai truy cập từ xa qua **Tailscale / Cloudflare Tunnel / Synology Reverse Proxy HTTPS**, tuyệt đối không mở thẳng cổng NAS ra Internet.
-
-#### Pha 5C (chỉ làm khi số liệu ở 4.6 và 5A cho thấy tab Tin tức được đọc)
-- [ ] Tách tab **Hình ảnh & Video** riêng (YouTube lite-facade `youtube-nocookie.com`, chỉ tải iframe khi bấm Play).
-- [ ] Transcript video (đánh giá lại phương án ổn định trước khi chọn), tinh chỉnh `vn_gap_estimate`.
-- [ ] Chèn tối đa 1 đến 2 tin nổi bật vào "Sáng nay 5 phút", giữ nguyên điểm kết thúc "đủ rồi".
-- [ ] Cân nhắc trình duyệt ẩn dạng container riêng, chỉ khi có nguồn quan trọng không lấy được bằng cách nhẹ.
 
 ### Chặng 6 (Đề xuất kiến trúc): Auto-Render Video Ngắn Đa Ngôn Ngữ & Bộ Não Obsidian
 > Mục tiêu: Chuyển hóa dữ liệu **đã duyệt + đã lọc cơ hội (`opportunities`)** từ RepoRadar thành 2 tài sản dài hạn: (1) video Short/Reel đa ngôn ngữ, đa subtitle đăng YouTube Shorts & TikTok; (2) mạng lưới tri thức ("nơ-ron" liên kết) trong Obsidian chạy trên `AISSUbuntu (10.170.112.115)`.
@@ -460,6 +454,12 @@ RepoRadar/
    - Telegram tuyệt đối không gửi lại repo đã có trong `telegram_sent_items` (đã triển khai ở v9).
    - Trên web, repo cũ người đọc đã mở và không có release mới sẽ mờ nhẹ & xếp sau repo chưa đọc / `NEW ENTRY`.
 
+### Chặng 7 (trước đây là Pha 5C — chỉ làm khi số liệu ở 4.6, 5A và review tuần cho thấy cần thiết)
+- [ ] Tách tab **Hình ảnh & Video** riêng (YouTube lite-facade `youtube-nocookie.com`, chỉ tải iframe khi bấm Play).
+- [ ] Transcript video (đánh giá lại phương án ổn định trước khi chọn), tinh chỉnh `vn_gap_estimate`.
+- [ ] Chèn tối đa 1 đến 2 tin nổi bật vào "Sáng nay 5 phút", giữ nguyên điểm kết thúc "đủ rồi".
+- [ ] Cân nhắc trình duyệt ẩn dạng container riêng, chỉ khi có nguồn quan trọng không lấy được bằng cách nhẹ.
+
 ### Checklist sẵn sàng chạy thực tế (Linux server / Synology NAS)
 - [x] Đã deploy Stack `reporadar` trên Portainer Synology NAS (`http://<NAS_IP>:8095`, `Dockerfile.lite`, `Running / healthy`, `TZ=Asia/Ho_Chi_Minh`, `cron=30 5 * * *; 1 12 * * *; 1 15 * * *`).
 - [ ] Nhập `GITHUB_TOKEN` (Fine-grained PAT public read-only) & `VERCEL_PUBLISH_TOKEN` trong `Cài đặt` trên NAS, bật `VERCEL_AUTO_PUBLISH=true`.
@@ -475,4 +475,4 @@ RepoRadar/
 5. **Thứ tự `Báo sáng` & Điều hướng:** Mặc định mở `Báo sáng` (`Watchlist` → `Top 10 GoodAIList` → `Fit > 80`) → `Kho GoodAIList` → `Split-Pane` → `Hệ thống & Logs` → `Cài đặt`.
 6. **Dự phòng `GoodAIList`:** Chỉ kích hoạt GitHub Trending + Search API fallback khi nguồn GoodAIList lỗi.
 7. **Phiên bản Public Vercel:** Công khai (Public read-only, PWA installable), đồng bộ an toàn qua **Phương án B (Vercel Blob + `POST /api/publish` ký Bearer `PUBLISH_TOKEN`)**.
-8. **Chặng 4.6 → 5 (thứ tự đã chốt):** làm **4.6 (đo lường + Telegram broadcast)** trước, sau đó **5A-lite** (tab Tin tức dạng văn bản, video gộp vào đây), **5B** (nạp link tay qua web + Telegram, kết quả chờ duyệt), và chỉ làm **5C** (tab Hình ảnh & Video riêng, transcript) khi số liệu cho thấy có người đọc. Mỗi lượt tối đa **8 cụm tin + 4 video**, tin tức chỉ chạy **2 trong 3 lượt/ngày**; chỉ tự đẩy lên Vercel các cụm official/multi_source đạt cổng lọc, còn umor và tin nạp tay từ mạng xã hội chờ duyệt; không đưa trình duyệt ẩn vào container chính.
+8. **Chặng 4.6 → 5 → 6 → 7 (thứ tự đã chốt):** làm **4.6 (đo lường + Telegram broadcast)** trước, sau đó **5A-lite** (tab Tin tức dạng văn bản, video gộp vào đây), **5B** (nạp link tay qua web + Telegram — link web/YouTube/Reddit tự lưu vào **Quan tâm**, chỉ ẩn link Facebook/X rỗng), **Chặng 6** (Auto-render Video Tiếng Việt bằng `Leonxlnx/cinetic` + Obsidian Local REST API trên `AISSUbuntu`), **Chặng 6.5** (Review 1 tuần & Top 10 kiểu MTV/Billboard), và chỉ làm **Chặng 7** (trước đây là Pha 5C: tab Hình ảnh & Video riêng, transcript) khi số liệu cho thấy có người đọc. Mỗi lượt tối đa **8 cụm tin + 4 video** (VN có hạn mức video riêng), tin tức chạy **2 trong 3 lượt/ngày**; không đưa trình duyệt ẩn vào container chính.

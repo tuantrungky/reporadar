@@ -615,4 +615,36 @@ describe('Telegram isolation from Intl/VN tabs & SPA web bookmark saving', () =>
     expect(res.comments[1]?.author).toBe('bob');
     expect(res.note).toContain('RSS');
   });
+
+  it('resolves YouTube @handle and /channel/UC... URLs to standard Atom RSS feeds', async () => {
+    const {
+      extractYoutubeChannelId,
+      extractYoutubeChannelIdFromHtml,
+      resolveYoutubeChannelFeedUrl,
+    } = await import('../worker/news/fetchers/index.js');
+
+    expect(
+      extractYoutubeChannelId({
+        channel_id: null,
+        url: 'https://www.youtube.com/channel/UCZHmQk67mSJgfCCTn7xBfew',
+      }),
+    ).toBe('UCZHmQk67mSJgfCCTn7xBfew');
+
+    const fakeHtml = `<html><head><link rel="canonical" href="https://www.youtube.com/channel/UC12345678901234567890ab" /></head><body>{"externalId":"UC12345678901234567890ab"}</body></html>`;
+    expect(extractYoutubeChannelIdFromHtml(fakeHtml)).toBe('UC12345678901234567890ab');
+
+    const resolved = await resolveYoutubeChannelFeedUrl(
+      'https://www.youtube.com/@nhat-anh-ai',
+      null,
+      {
+        skipDnsCheck: true,
+        fetchImpl: (async () =>
+          new Response(fakeHtml, { status: 200, headers: { 'content-type': 'text/html' } })) as typeof fetch,
+      },
+    );
+    expect(resolved).toEqual({
+      channelId: 'UC12345678901234567890ab',
+      feedUrl: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC12345678901234567890ab',
+    });
+  });
 });

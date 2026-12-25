@@ -4,6 +4,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import {
   fetchNewsSource,
+  normalizeRedditTopOrHotUrl,
+  resolveYoutubeChannelFeedUrl,
   type DispatchFetchOptions,
 } from '../../../worker/news/fetchers/index.js';
 import { decodeXmlEntities } from '../../../worker/news/fetchers/rss.js';
@@ -1753,12 +1755,26 @@ export function createNewsRouter(
 
     const data = parsed.data;
 
+    let finalUrl = data.url;
+    let finalChannelId = data.channel_id ?? null;
+
     if (data.kind !== 'manual') {
       try {
-        assertPublicHttpUrl(data.url);
+        assertPublicHttpUrl(finalUrl);
       } catch (err) {
         return c.json({ ok: false, error: errorMessage(err), code: urlErrorCode(err) }, 400);
       }
+    }
+
+    if (data.kind === 'youtube') {
+      const resolved = await resolveYoutubeChannelFeedUrl(finalUrl, finalChannelId, {
+        fetchImpl: deps.fetchImpl,
+        dnsLookup: deps.dnsLookup,
+      });
+      finalUrl = resolved.feedUrl;
+      finalChannelId = resolved.channelId ?? finalChannelId;
+    } else if (data.kind === 'reddit') {
+      finalUrl = normalizeRedditTopOrHotUrl(finalUrl);
     }
 
     try {
@@ -1776,8 +1792,8 @@ export function createNewsRouter(
         id,
         data.name,
         data.kind,
-        data.url,
-        data.channel_id ?? null,
+        finalUrl,
+        finalChannelId,
         data.weight ?? 1.0,
         data.sort_order ?? maxOrder + 10,
         data.max_items_per_run ?? 10,
@@ -1833,13 +1849,27 @@ export function createNewsRouter(
       }
 
       const nextKind = (data.kind ?? existing.kind) as NewsSourceKind;
-      const nextUrl = (data.url ?? existing.url) as string;
+      let nextUrl = (data.url ?? existing.url) as string;
+      let nextChannelId = (data.channel_id !== undefined ? data.channel_id : existing.channel_id) as string | null;
 
       if (nextKind !== 'manual' && (data.url !== undefined || data.kind !== undefined)) {
         try {
           assertPublicHttpUrl(nextUrl);
         } catch (err) {
           return c.json({ ok: false, error: errorMessage(err), code: urlErrorCode(err) }, 400);
+        }
+        if (nextKind === 'youtube') {
+          const resolved = await resolveYoutubeChannelFeedUrl(nextUrl, nextChannelId, {
+            fetchImpl: deps.fetchImpl,
+            dnsLookup: deps.dnsLookup,
+          });
+          nextUrl = resolved.feedUrl;
+          nextChannelId = resolved.channelId ?? nextChannelId;
+          data.url = nextUrl;
+          data.channel_id = nextChannelId;
+        } else if (nextKind === 'reddit') {
+          nextUrl = normalizeRedditTopOrHotUrl(nextUrl);
+          data.url = nextUrl;
         }
       }
 
