@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -165,7 +165,6 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [settings, setSettings] = useState<PublicSettingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const [testingTarget, setTestingTarget] = useState<TestTarget | null>(null);
@@ -300,7 +299,6 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setClearYoutubeApiKey(false);
     setObsidianApiKeyDraft('');
     setClearObsidianApiKey(false);
-    setDirty(false);
   }, []);
 
   useEffect(() => {
@@ -326,8 +324,120 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     };
   }, [hydrateFromResponse]);
 
+  const dirty = useMemo(() => {
+    if (!settings) return false;
+    const v = settings.values;
+    const hasSecretChange =
+      clearGithubToken ||
+      githubTokenDraft.trim().length > 0 ||
+      clearBridgeToken ||
+      bridgeTokenDraft.trim().length > 0 ||
+      clearWebhookUrl ||
+      webhookUrlDraft.trim().length > 0 ||
+      clearVercelToken ||
+      vercelTokenDraft.trim().length > 0 ||
+      clearTelegramToken ||
+      telegramTokenDraft.trim().length > 0 ||
+      clearYoutubeApiKey ||
+      youtubeApiKeyDraft.trim().length > 0 ||
+      clearObsidianApiKey ||
+      obsidianApiKeyDraft.trim().length > 0;
+    if (hasSecretChange) return true;
+
+    return (
+      Number(maxPages) !== v.GOODAILIST_MAX_PAGES ||
+      includeNewOnly !== v.GOODAILIST_INCLUDE_NEW_ONLY ||
+      Number(minRepos) !== v.GOODAILIST_MIN_REPOS ||
+      checkTags !== v.CHECK_TAGS_IF_NO_RELEASE ||
+      syncCron.trim() !== v.SYNC_CRON.trim() ||
+      tz.trim() !== v.TZ.trim() ||
+      Number(maxAnalysesPerRun) !== (v.MAX_ANALYSES_PER_RUN ?? 10) ||
+      Number(idleBackfillCount) !== (v.IDLE_BACKFILL_COUNT ?? 5) ||
+      JSON.stringify(chain) !== JSON.stringify(v.ANALYZER_CHAIN) ||
+      strataUrl.trim() !== v.STRATA_BASE_URL.trim() ||
+      strataModel.trim() !== v.STRATA_MODEL.trim() ||
+      Number(strataConcurrency) !== v.STRATA_MAX_CONCURRENCY ||
+      Number(strataMaxTokens) !== (v.STRATA_MAX_TOKENS ?? 16384) ||
+      Number(strataConnectMs) !== v.STRATA_CONNECT_TIMEOUT_MS ||
+      Number(strataReadMs) !== v.STRATA_READ_TIMEOUT_MS ||
+      enableAiFactcheck !== Boolean(v.ENABLE_AI_FACTCHECK) ||
+      bridgeMode !== v.BRIDGE_MODE ||
+      bridgeUrl.trim() !== v.AGENT_BRIDGE_URL.trim() ||
+      enableNotify !== v.ENABLE_HERMES_NOTIFY ||
+      vercelPublishUrl.trim() !== (v.VERCEL_PUBLISH_URL ?? '').trim() ||
+      vercelAutoPublish !== Boolean(v.VERCEL_AUTO_PUBLISH) ||
+      telegramBroadcastEnabled !== Boolean(v.TELEGRAM_BROADCAST_ENABLED) ||
+      telegramChannelId.trim() !== (v.TELEGRAM_CHANNEL_ID ?? '').trim() ||
+      telegramIngestEnabled !== Boolean(v.TELEGRAM_INGEST_ENABLED) ||
+      telegramAllowedUserId.trim() !== (v.TELEGRAM_ALLOWED_USER_ID ?? '').trim() ||
+      obsidianEnabled !== Boolean(v.OBSIDIAN_ENABLED) ||
+      obsidianApiUrl.trim() !== (v.OBSIDIAN_API_URL ?? '').trim() ||
+      (obsidianVaultFolder.trim() || 'RepoRadar') !==
+        ((v.OBSIDIAN_VAULT_FOLDER || 'RepoRadar').trim() || 'RepoRadar') ||
+      obsidianAutoSync !== Boolean(v.OBSIDIAN_AUTO_SYNC) ||
+      newsEnabled !== (v.NEWS_ENABLED ?? true) ||
+      newsCron.trim() !== (v.NEWS_CRON ?? '30 5 * * *; 1 15 * * *').trim() ||
+      Number(newsMaxClusters) !== (v.NEWS_MAX_CLUSTERS_PER_RUN ?? 8) ||
+      Number(videoMaxPerRun) !== (v.VIDEO_MAX_PER_RUN ?? 4) ||
+      Number(newsMaxItemAgeHours) !== (v.NEWS_MAX_ITEM_AGE_HOURS ?? 72) ||
+      readerProfile.trim().slice(0, 1500) !== (v.READER_PROFILE ?? '').trim().slice(0, 1500) ||
+      rsshubBaseUrl.trim() !== (v.RSSHUB_BASE_URL ?? '').trim()
+    );
+  }, [
+    settings,
+    clearGithubToken,
+    githubTokenDraft,
+    clearBridgeToken,
+    bridgeTokenDraft,
+    clearWebhookUrl,
+    webhookUrlDraft,
+    clearVercelToken,
+    vercelTokenDraft,
+    clearTelegramToken,
+    telegramTokenDraft,
+    clearYoutubeApiKey,
+    youtubeApiKeyDraft,
+    clearObsidianApiKey,
+    obsidianApiKeyDraft,
+    maxPages,
+    includeNewOnly,
+    minRepos,
+    checkTags,
+    syncCron,
+    tz,
+    maxAnalysesPerRun,
+    idleBackfillCount,
+    chain,
+    strataUrl,
+    strataModel,
+    strataConcurrency,
+    strataMaxTokens,
+    strataConnectMs,
+    strataReadMs,
+    enableAiFactcheck,
+    bridgeMode,
+    bridgeUrl,
+    enableNotify,
+    vercelPublishUrl,
+    vercelAutoPublish,
+    telegramBroadcastEnabled,
+    telegramChannelId,
+    telegramIngestEnabled,
+    telegramAllowedUserId,
+    obsidianEnabled,
+    obsidianApiUrl,
+    obsidianVaultFolder,
+    obsidianAutoSync,
+    newsEnabled,
+    newsCron,
+    newsMaxClusters,
+    videoMaxPerRun,
+    newsMaxItemAgeHours,
+    readerProfile,
+    rsshubBaseUrl,
+  ]);
+
   const markDirty = () => {
-    setDirty(true);
     setFeedback(null);
   };
 
@@ -529,7 +639,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         <button
           type="submit"
           disabled={!dirty || saving}
-          className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+          className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {saving ? (
             <Loader2 size={15} strokeWidth={1.5} className="animate-spin" />
@@ -1533,14 +1643,14 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 setFeedback(null);
               }
             }}
-            className="radar-transition-surface inline-flex h-8 items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            className="radar-transition-surface inline-flex h-8 items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Hủy
           </button>
           <button
             type="submit"
             disabled={!dirty || saving}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {saving ? (
               <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />

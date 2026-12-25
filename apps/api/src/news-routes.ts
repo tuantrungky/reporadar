@@ -1970,6 +1970,74 @@ export function createNewsRouter(
     }
   });
 
+  router.patch('/clusters/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => null);
+    const updateClusterSchema = z.object({
+      headline_vi: z.string().trim().min(1).max(300).optional(),
+      summary_vi: z.string().trim().min(1).max(1200).optional(),
+      detail_vi: z.string().max(15000).optional(),
+      takeaway_vi: z.string().max(600).optional(),
+      category: z.string().trim().min(1).max(80).optional(),
+      region: z.enum(['intl', 'vn']).optional(),
+      trust_level: z.enum(['official', 'multi_source', 'rumor']).optional(),
+      importance_score: z.number().int().min(0).max(100).optional(),
+      hero_image_url: z.union([z.string().trim().url().max(1000), z.literal(''), z.null()]).optional(),
+      video_embed_url: z.union([z.string().trim().url().max(1000), z.literal(''), z.null()]).optional(),
+      key_points: z.array(z.string().trim().min(1).max(400)).max(10).optional(),
+      opportunities: z.array(z.string().trim().min(1).max(400)).max(10).optional(),
+      is_interest: z.boolean().optional(),
+      status: z.enum(['published', 'pending', 'hidden']).optional(),
+    });
+    const parsed = updateClusterSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          error: parsed.error.issues.map((i) => i.message).join(', ') || 'Invalid cluster update payload',
+        },
+        400,
+      );
+    }
+
+    const d = parsed.data;
+    if (Object.keys(d).length === 0) {
+      return c.json({ ok: false, error: 'No fields to update' }, 400);
+    }
+
+    const existing = db.prepare('SELECT id FROM news_clusters WHERE id = ?').get(id);
+    if (!existing) {
+      return c.json({ ok: false, error: 'Cluster not found' }, 404);
+    }
+
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    const push = (col: string, val: unknown) => {
+      sets.push(`${col} = ?`);
+      params.push(val);
+    };
+
+    if (d.headline_vi !== undefined) push('headline_vi', d.headline_vi);
+    if (d.summary_vi !== undefined) push('summary_vi', d.summary_vi);
+    if (d.detail_vi !== undefined) push('detail_vi', d.detail_vi);
+    if (d.takeaway_vi !== undefined) push('takeaway_vi', d.takeaway_vi);
+    if (d.category !== undefined) push('category', d.category);
+    if (d.region !== undefined) push('region', d.region);
+    if (d.trust_level !== undefined) push('trust_level', d.trust_level);
+    if (d.importance_score !== undefined) push('importance_score', d.importance_score);
+    if (d.hero_image_url !== undefined) push('hero_image_url', d.hero_image_url ? d.hero_image_url : null);
+    if (d.video_embed_url !== undefined) push('video_embed_url', d.video_embed_url ? d.video_embed_url : null);
+    if (d.key_points !== undefined) push('key_points_json', JSON.stringify(d.key_points));
+    if (d.opportunities !== undefined) push('opportunities_json', JSON.stringify(d.opportunities));
+    if (d.is_interest !== undefined) push('is_interest', d.is_interest ? 1 : 0);
+    if (d.status !== undefined) push('status', d.status);
+    push('updated_at', new Date().toISOString());
+
+    db.prepare(`UPDATE news_clusters SET ${sets.join(', ')} WHERE id = ?`).run(...params, id);
+    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    return c.json({ ok: true, id, item: mapClusterRow(row) });
+  });
+
   router.patch('/clusters/:id/interest', async (c) => {
     const id = c.req.param('id');
     const body = await c.req.json().catch(() => null);

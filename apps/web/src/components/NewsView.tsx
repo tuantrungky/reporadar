@@ -1405,7 +1405,7 @@ export function NewsView({
               type="button"
               onClick={() => void handleIngestSubmit()}
               disabled={ingesting || !ingestUrl.trim()}
-              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {ingesting ? (
                 <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
@@ -2018,6 +2018,9 @@ export function NewsView({
         }}
         onModerate={(id, status) => void handleModerate(id, status)}
         onToggleInterest={(id, nextValue) => void handleToggleInterest(id, nextValue)}
+        onClusterUpdated={(updated) => {
+          setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+        }}
         onCommentsFetched={handleCommentsFetched}
         onDeepDive={(id) => void handleDeepDive(id)}
         onStopDeepDive={handleStopSingleDeepDive}

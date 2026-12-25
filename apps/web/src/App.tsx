@@ -486,6 +486,9 @@ export function App() {
               activeJob={activeJob?.repo_id === selectedId ? activeJob : null}
               onUpdateStatus={handleUpdateStatus}
               onTriggerDeepAnalyze={handleTriggerDeepAnalyze}
+              onRepoUpdated={async (repoId) => {
+                await Promise.all([loadDetail(repoId), loadRepos()]);
+              }}
             />
           </section>
         </main>

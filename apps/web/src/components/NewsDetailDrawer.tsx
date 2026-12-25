@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
@@ -14,14 +14,21 @@ import {
   EyeOff,
   Film,
   Loader2,
+  Pencil,
   Play,
   RefreshCw,
+  Save,
   Sparkles,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
-import { chatWithNewsCluster, exportNewsToObsidian, fetchNewsVideoBrief } from '../api';
+import {
+  chatWithNewsCluster,
+  exportNewsToObsidian,
+  fetchNewsVideoBrief,
+  updateNewsCluster,
+} from '../api';
 import type {
   CineticVideoBrief,
   NewsClusterItem,
@@ -29,6 +36,8 @@ import type {
   NewsComment,
   NewsCommentsDiscussion,
   NewsDeepAnalysis,
+  NewsRegion,
+  NewsTrustLevel,
 } from '../types';
 import {
   detectCommentsPlatform,
@@ -52,6 +61,7 @@ interface NewsDetailDrawerProps {
   onClose: () => void;
   onModerate: (id: string, nextStatus: NewsClusterStatus) => void;
   onToggleInterest?: (id: string, nextValue: boolean) => void;
+  onClusterUpdated?: (item: NewsClusterItem) => void;
   onCommentsFetched?: (payload: {
     clusterId: string;
     comments: NewsComment[];
@@ -391,6 +401,7 @@ export function NewsDetailDrawer({
   onClose,
   onModerate,
   onToggleInterest,
+  onClusterUpdated,
   onCommentsFetched,
   onDeepDive,
   onStopDeepDive,
@@ -417,6 +428,39 @@ export function NewsDetailDrawer({
   const [videoBriefError, setVideoBriefError] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
+  const [isEditing, setIsEditing] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  const [editHeadline, setEditHeadline] = useState('');
+  const [editSummary, setEditSummary] = useState('');
+  const [editTakeaway, setEditTakeaway] = useState('');
+  const [editDetail, setEditDetail] = useState('');
+  const [editKeyPoints, setEditKeyPoints] = useState('');
+  const [editOpportunities, setEditOpportunities] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+  const [editRegion, setEditRegion] = useState<NewsRegion>('intl');
+  const [editTrustLevel, setEditTrustLevel] = useState<NewsTrustLevel>('multi_source');
+  const [editImportance, setEditImportance] = useState<number>(50);
+  const [editHeroImageUrl, setEditHeroImageUrl] = useState('');
+  const [editVideoEmbedUrl, setEditVideoEmbedUrl] = useState('');
+
+  const populateEditForm = (c: NewsClusterItem) => {
+    setEditHeadline(c.headline_vi ?? '');
+    setEditSummary(c.summary_vi ?? '');
+    setEditTakeaway(c.takeaway_vi ?? '');
+    setEditDetail(c.detail_vi ?? '');
+    setEditKeyPoints((c.key_points ?? []).join('\n'));
+    setEditOpportunities((c.opportunities ?? []).join('\n'));
+    setEditCategory(c.category ?? '');
+    setEditRegion(c.region === 'vn' ? 'vn' : 'intl');
+    setEditTrustLevel(c.trust_level ?? 'multi_source');
+    setEditImportance(c.importance_score ?? 50);
+    setEditHeroImageUrl(c.hero_image_url ?? '');
+    setEditVideoEmbedUrl(c.video_embed_url ?? '');
+    setEditError(null);
+  };
+
   useEffect(() => {
     setExportingObsidian(false);
     setObsidianResult(null);
@@ -425,7 +469,64 @@ export function NewsDetailDrawer({
     setVideoBriefOpen(false);
     setVideoBriefError(null);
     setCopiedPrompt(false);
+    setIsEditing(false);
+    setEditSaving(false);
+    setEditError(null);
+    setEditSuccess(null);
   }, [cluster?.id]);
+
+  const parseLines = (raw: string): string[] =>
+    raw
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 10);
+
+  const normalizedImportance = Math.max(
+    0,
+    Math.min(100, Math.round(Number.isFinite(editImportance) ? editImportance : 0)),
+  );
+
+  const isEditDirty = useMemo(() => {
+    if (!cluster || !isEditing) return false;
+    const baseRegion: NewsRegion = cluster.region === 'vn' ? 'vn' : 'intl';
+    const baseKeyPoints = (cluster.key_points ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 10);
+    const baseOpps = (cluster.opportunities ?? []).map((s) => s.trim()).filter(Boolean).slice(0, 10);
+    return (
+      editHeadline.trim() !== (cluster.headline_vi ?? '').trim() ||
+      editSummary.trim() !== (cluster.summary_vi ?? '').trim() ||
+      editTakeaway.trim() !== (cluster.takeaway_vi ?? '').trim() ||
+      editDetail !== (cluster.detail_vi ?? '') ||
+      JSON.stringify(parseLines(editKeyPoints)) !== JSON.stringify(baseKeyPoints) ||
+      JSON.stringify(parseLines(editOpportunities)) !== JSON.stringify(baseOpps) ||
+      editCategory.trim() !== (cluster.category ?? '').trim() ||
+      editRegion !== baseRegion ||
+      editTrustLevel !== (cluster.trust_level ?? 'multi_source') ||
+      normalizedImportance !== cluster.importance_score ||
+      editHeroImageUrl.trim() !== (cluster.hero_image_url ?? '').trim() ||
+      editVideoEmbedUrl.trim() !== (cluster.video_embed_url ?? '').trim()
+    );
+  }, [
+    cluster,
+    isEditing,
+    editHeadline,
+    editSummary,
+    editTakeaway,
+    editDetail,
+    editKeyPoints,
+    editOpportunities,
+    editCategory,
+    editRegion,
+    editTrustLevel,
+    normalizedImportance,
+    editHeroImageUrl,
+    editVideoEmbedUrl,
+  ]);
+
+  const isEditDirtyRef = useRef(false);
+  isEditDirtyRef.current = isEditDirty;
+  const isEditingRef = useRef(false);
+  isEditingRef.current = isEditing;
 
   // Body scroll-lock preserving exact scroll position on mobile/desktop
   useEffect(() => {
@@ -465,6 +566,13 @@ export function NewsDetailDrawer({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (
+          isEditingRef.current &&
+          isEditDirtyRef.current &&
+          !window.confirm('Bạn có thay đổi chưa lưu. Hủy chỉnh sửa và đóng?')
+        ) {
+          return;
+        }
         const state = window.history.state as { radarNewsDrawer?: string } | null;
         if (state?.radarNewsDrawer) {
           window.history.back();
@@ -584,6 +692,13 @@ export function NewsDetailDrawer({
   };
 
   const requestClose = () => {
+    if (
+      isEditing &&
+      isEditDirty &&
+      !window.confirm('Bạn có thay đổi chưa lưu. Hủy chỉnh sửa và đóng?')
+    ) {
+      return;
+    }
     const state = window.history.state as { radarNewsDrawer?: string } | null;
     if (state?.radarNewsDrawer) {
       window.history.back();
@@ -591,6 +706,65 @@ export function NewsDetailDrawer({
       onCloseRef.current();
     }
   };
+
+  const handleStartEdit = () => {
+    populateEditForm(cluster);
+    setEditSuccess(null);
+    setIsEditing(true);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  };
+
+  const handleCancelEdit = () => {
+    if (isEditDirty && !window.confirm('Hủy các thay đổi chưa lưu trong bài viết?')) {
+      return;
+    }
+    populateEditForm(cluster);
+    setIsEditing(false);
+  };
+
+  const handleSaveEdit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!isEditDirty || editSaving) return;
+    if (!editHeadline.trim() || !editSummary.trim() || !editCategory.trim()) {
+      setEditError('Tiêu đề, tóm tắt và danh mục không được để trống.');
+      return;
+    }
+    setEditSaving(true);
+    setEditError(null);
+    setEditSuccess(null);
+    try {
+      const res = await updateNewsCluster(cluster.id, {
+        headline_vi: editHeadline.trim(),
+        summary_vi: editSummary.trim(),
+        takeaway_vi: editTakeaway.trim(),
+        detail_vi: editDetail,
+        key_points: parseLines(editKeyPoints),
+        opportunities: parseLines(editOpportunities),
+        category: editCategory.trim(),
+        region: editRegion,
+        trust_level: editTrustLevel,
+        importance_score: normalizedImportance,
+        hero_image_url: editHeroImageUrl.trim() || null,
+        video_embed_url: editVideoEmbedUrl.trim() || null,
+      });
+      onClusterUpdated?.(res.item);
+      setIsEditing(false);
+      setEditSuccess('Đã lưu thay đổi bài viết.');
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Không lưu được chỉnh sửa bài viết.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const canSaveEdit =
+    isEditDirty &&
+    !editSaving &&
+    Boolean(editHeadline.trim()) &&
+    Boolean(editSummary.trim()) &&
+    Boolean(editCategory.trim());
 
   const isVn = cluster.region === 'vn';
   const badge = resolveTrustBadgeMeta(cluster);
@@ -628,6 +802,21 @@ export function NewsDetailDrawer({
           </button>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy || deepDiving || resummarizing || editSaving}
+              onClick={() => (isEditing ? handleCancelEdit() : handleStartEdit())}
+              aria-pressed={isEditing}
+              className={`radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium disabled:opacity-50 ${
+                isEditing
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <Pencil size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <span>{isEditing ? 'Đang sửa' : 'Chỉnh sửa'}</span>
+            </button>
+
             <button
               type="button"
               onClick={scrollToChat}
@@ -807,6 +996,288 @@ export function NewsDetailDrawer({
           ref={scrollContainerRef}
           className="drawer-scroll min-w-0 max-w-full flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6"
         >
+          {editSuccess && (
+            <div
+              role="status"
+              className="flex items-start justify-between gap-2 rounded-[8px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-3.5 py-2.5 text-[12px] text-[var(--sem-positive)]"
+            >
+              <span>{editSuccess}</span>
+              <button
+                type="button"
+                aria-label="Đóng thông báo lưu chỉnh sửa"
+                onClick={() => setEditSuccess(null)}
+                className="shrink-0 opacity-75 hover:opacity-100"
+              >
+                <X size={14} strokeWidth={1.5} />
+              </button>
+            </div>
+          )}
+
+          {isEditing && (
+            <form
+              onSubmit={(e) => void handleSaveEdit(e)}
+              aria-label="Chỉnh sửa bài viết"
+              className="space-y-4 rounded-[10px] border border-[var(--accent-border)] bg-[var(--bg-card)] p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
+                <div className="flex items-center gap-2">
+                  <Pencil size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                  <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Chỉnh sửa bài viết
+                  </h2>
+                  {isEditDirty && (
+                    <span className="rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]">
+                      Có thay đổi chưa lưu
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={editSaving}
+                    onClick={handleCancelEdit}
+                    className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!canSaveEdit}
+                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {editSaving ? (
+                      <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+                    ) : (
+                      <Save size={14} strokeWidth={1.5} />
+                    )}
+                    <span>{editSaving ? 'Đang lưu…' : 'Lưu thay đổi'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {editError && (
+                <div
+                  role="alert"
+                  className="rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 py-2 text-[12px] text-[var(--sem-danger)]"
+                >
+                  {editError}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label htmlFor="edit-cluster-headline" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Tiêu đề (headline_vi)
+                </label>
+                <input
+                  id="edit-cluster-headline"
+                  type="text"
+                  maxLength={300}
+                  value={editHeadline}
+                  onChange={(e) => setEditHeadline(e.target.value)}
+                  className="h-10 sm:h-9 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="edit-cluster-summary" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Tóm tắt (summary_vi)
+                </label>
+                <textarea
+                  id="edit-cluster-summary"
+                  rows={3}
+                  maxLength={1200}
+                  value={editSummary}
+                  onChange={(e) => setEditSummary(e.target.value)}
+                  className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.55] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="edit-cluster-takeaway" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Điểm cần biết (takeaway_vi)
+                </label>
+                <input
+                  id="edit-cluster-takeaway"
+                  type="text"
+                  maxLength={600}
+                  value={editTakeaway}
+                  onChange={(e) => setEditTakeaway(e.target.value)}
+                  className="h-10 sm:h-9 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="edit-cluster-detail" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Nội dung chi tiết (detail_vi)
+                </label>
+                <textarea
+                  id="edit-cluster-detail"
+                  rows={7}
+                  maxLength={15000}
+                  value={editDetail}
+                  onChange={(e) => setEditDetail(e.target.value)}
+                  className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.6] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor="edit-cluster-keypoints" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Điểm chính (mỗi dòng 1 ý, tối đa 10)
+                  </label>
+                  <textarea
+                    id="edit-cluster-keypoints"
+                    rows={4}
+                    value={editKeyPoints}
+                    onChange={(e) => setEditKeyPoints(e.target.value)}
+                    placeholder="Mỗi dòng một điểm chính…"
+                    className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.5] text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="edit-cluster-opportunities" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Cơ hội ứng dụng (mỗi dòng 1 ý, tối đa 10)
+                  </label>
+                  <textarea
+                    id="edit-cluster-opportunities"
+                    rows={4}
+                    value={editOpportunities}
+                    onChange={(e) => setEditOpportunities(e.target.value)}
+                    placeholder="Mỗi dòng một cơ hội ứng dụng…"
+                    className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.5] text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <div className="space-y-1">
+                  <label htmlFor="edit-cluster-category" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Danh mục
+                  </label>
+                  <input
+                    id="edit-cluster-category"
+                    type="text"
+                    maxLength={80}
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value)}
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="edit-cluster-region" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Vùng
+                  </label>
+                  <select
+                    id="edit-cluster-region"
+                    value={editRegion}
+                    onChange={(e) => setEditRegion(e.target.value === 'vn' ? 'vn' : 'intl')}
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  >
+                    <option value="intl">Quốc tế (intl)</option>
+                    <option value="vn">Việt Nam (vn)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="edit-cluster-trust" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Độ tin cậy
+                  </label>
+                  <select
+                    id="edit-cluster-trust"
+                    value={editTrustLevel}
+                    onChange={(e) => setEditTrustLevel(e.target.value as NewsTrustLevel)}
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  >
+                    <option value="official">Chính thức (official)</option>
+                    <option value="multi_source">Nhiều nguồn (multi_source)</option>
+                    <option value="rumor">Tin đồn (rumor)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="edit-cluster-score" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Điểm (0–100)
+                  </label>
+                  <input
+                    id="edit-cluster-score"
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={editImportance}
+                    onChange={(e) => setEditImportance(Number(e.target.value))}
+                    className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor="edit-cluster-hero" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Ảnh minh họa URL (hero_image_url)
+                  </label>
+                  <input
+                    id="edit-cluster-hero"
+                    type="url"
+                    maxLength={1000}
+                    value={editHeroImageUrl}
+                    onChange={(e) => setEditHeroImageUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="edit-cluster-video" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Video embed URL (video_embed_url)
+                  </label>
+                  <input
+                    id="edit-cluster-video"
+                    type="url"
+                    maxLength={1000}
+                    value={editVideoEmbedUrl}
+                    onChange={(e) => setEditVideoEmbedUrl(e.target.value)}
+                    placeholder="https://www.youtube-nocookie.com/embed/..."
+                    className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
+                <span className="text-[12px] text-[var(--text-muted)]">
+                  {!editHeadline.trim() || !editSummary.trim() || !editCategory.trim()
+                    ? 'Tiêu đề, tóm tắt và danh mục là bắt buộc.'
+                    : isEditDirty
+                      ? 'Sẵn sàng lưu thay đổi.'
+                      : 'Chưa có thay đổi nào.'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={editSaving}
+                    onClick={handleCancelEdit}
+                    className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!canSaveEdit}
+                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {editSaving ? (
+                      <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+                    ) : (
+                      <Save size={14} strokeWidth={1.5} />
+                    )}
+                    <span>{editSaving ? 'Đang lưu…' : 'Lưu thay đổi'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
           {obsidianResult && (
             <div
               role="status"

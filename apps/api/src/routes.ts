@@ -383,6 +383,76 @@ export function createApiRouter(
     });
   });
 
+  api.patch('/repos/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => null);
+    const updateRepoSchema = z.object({
+      description: z.string().max(4000).optional(),
+      artifact_type: z.string().trim().min(1).max(80).optional(),
+      layer: z.string().trim().min(1).max(80).optional(),
+      category: z.string().trim().min(1).max(120).optional(),
+      country: z.string().trim().max(80).optional(),
+      license: z.string().trim().max(80).optional(),
+      tldr: z.string().max(2000).optional(),
+      markdown_vi: z.string().max(40000).optional(),
+      relevance_score: z.number().int().min(0).max(100).optional(),
+    });
+    const parsed = updateRepoSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { ok: false, error: parsed.error.issues.map((i) => i.message).join(', ') || 'Invalid repo payload' },
+        400,
+      );
+    }
+
+    const d = parsed.data;
+    if (Object.keys(d).length === 0) {
+      return c.json({ ok: false, error: 'No fields to update' }, 400);
+    }
+
+    const existing = db.prepare('SELECT id FROM repos WHERE id = ?').get(id);
+    if (!existing) {
+      return c.json({ ok: false, error: 'Repository not found' }, 404);
+    }
+
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      const repoSets: string[] = [];
+      const repoParams: unknown[] = [];
+      if (d.description !== undefined) { repoSets.push('description = ?'); repoParams.push(d.description); }
+      if (d.artifact_type !== undefined) { repoSets.push('artifact_type = ?'); repoParams.push(d.artifact_type); }
+      if (d.layer !== undefined) { repoSets.push('layer = ?'); repoParams.push(d.layer); }
+      if (d.category !== undefined) { repoSets.push('category = ?'); repoParams.push(d.category); }
+      if (d.country !== undefined) { repoSets.push('country = ?'); repoParams.push(d.country); }
+      if (d.license !== undefined) { repoSets.push('license = ?'); repoParams.push(d.license); }
+      if (repoSets.length > 0) {
+        repoSets.push('last_seen_at = ?');
+        repoParams.push(now);
+        db.prepare(`UPDATE repos SET ${repoSets.join(', ')} WHERE id = ?`).run(...repoParams, id);
+      }
+
+      if (d.tldr !== undefined || d.markdown_vi !== undefined || d.relevance_score !== undefined) {
+        const latest = db
+          .prepare('SELECT id FROM repo_analyses WHERE repo_id = ? ORDER BY created_at DESC LIMIT 1')
+          .get(id) as { id: string } | undefined;
+        if (latest) {
+          const aSets: string[] = [];
+          const aParams: unknown[] = [];
+          if (d.tldr !== undefined) { aSets.push('tldr = ?'); aParams.push(d.tldr); }
+          if (d.markdown_vi !== undefined) { aSets.push('markdown_vi = ?'); aParams.push(d.markdown_vi); }
+          if (d.relevance_score !== undefined) { aSets.push('relevance_score = ?'); aParams.push(d.relevance_score); }
+          db.prepare(`UPDATE repo_analyses SET ${aSets.join(', ')} WHERE id = ?`).run(...aParams, latest.id);
+        }
+      }
+    })();
+
+    const updatedRepo = db.prepare('SELECT * FROM repos WHERE id = ?').get(id);
+    const updatedAnalysis = db
+      .prepare('SELECT id, relevance_score, tldr, markdown_vi, created_at FROM repo_analyses WHERE repo_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get(id);
+    return c.json({ ok: true, id, repo: updatedRepo, latest_analysis: updatedAnalysis ?? null });
+  });
+
   api.patch('/repos/:id/status', async (c) => {
     const id = c.req.param('id');
     const body = await c.req.json().catch(() => null);

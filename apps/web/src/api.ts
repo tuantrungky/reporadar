@@ -21,6 +21,7 @@ import type {
   NewsSyncRun,
   NewsSyncStatus,
   NewsSyncSummary,
+  NewsTrustLevel,
   PublicSettingsResponse,
   RawNewsItemsResponse,
   RepoDetailResponse,
@@ -701,4 +702,64 @@ export function chatWithRepo(
   question?: string,
 ): Promise<DeepChatResponse> {
   return postDeepChat(`/api/repos/${encodeURIComponent(id)}/chat`, messages, question);
+}
+
+export interface UpdateNewsClusterPayload {
+  headline_vi?: string;
+  summary_vi?: string;
+  detail_vi?: string;
+  takeaway_vi?: string;
+  category?: string;
+  region?: NewsRegion;
+  trust_level?: NewsTrustLevel;
+  importance_score?: number;
+  hero_image_url?: string | null;
+  video_embed_url?: string | null;
+  key_points?: string[];
+  opportunities?: string[];
+  is_interest?: boolean;
+  status?: NewsClusterStatus;
+}
+
+export function updateNewsCluster(
+  id: string,
+  payload: UpdateNewsClusterPayload,
+): Promise<{ ok: boolean; id: string; item: NewsClusterItem }> {
+  return requestJson(`/api/news/clusters/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface UpdateRepoPayload {
+  description?: string;
+  artifact_type?: string;
+  layer?: string;
+  category?: string;
+  country?: string;
+  license?: string;
+  tldr?: string;
+  markdown_vi?: string;
+  relevance_score?: number;
+}
+
+export function updateRepo(
+  id: string,
+  payload: UpdateRepoPayload,
+): Promise<{
+  ok: boolean;
+  id: string;
+  repo: RepoDetailResponse['repo'];
+  latest_analysis: {
+    id: string;
+    relevance_score: number;
+    tldr: string;
+    markdown_vi: string;
+    created_at: string;
+  } | null;
+}> {
+  return requestJson(`/api/repos/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
 }

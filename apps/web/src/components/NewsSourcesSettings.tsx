@@ -6,9 +6,11 @@ import {
   GripVertical,
   Loader2,
   Newspaper,
+  Pencil,
   PlugZap,
   Plus,
   RefreshCw,
+  Save,
   Square,
   Trash2,
   X,
@@ -117,6 +119,107 @@ export function NewsSourcesSettings({
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [dragSourceId, setDragSourceId] = useState<string | null>(null);
   const [reordering, setReordering] = useState(false);
+
+  const [editingSourceId, setEditingSourceId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editKind, setEditKind] = useState<NewsSourceKind>('rss');
+  const [editRegion, setEditRegion] = useState<NewsRegion>('intl');
+  const [editUrl, setEditUrl] = useState('');
+  const [editChannelId, setEditChannelId] = useState('');
+  const [editWeight, setEditWeight] = useState<number>(1.0);
+  const [editMaxItems, setEditMaxItems] = useState<number>(10);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editSourceError, setEditSourceError] = useState<string | null>(null);
+
+  const editingSource = useMemo(
+    () => sources.find((s) => s.id === editingSourceId) ?? null,
+    [sources, editingSourceId],
+  );
+
+  const normalizedEditWeight = Math.max(
+    0.1,
+    Math.min(5, Number.isFinite(editWeight) ? editWeight : 1.0),
+  );
+  const normalizedEditMaxItems = Math.max(
+    0,
+    Math.min(50, Math.round(Number.isFinite(editMaxItems) ? editMaxItems : 10)),
+  );
+
+  const isSourceEditDirty = useMemo(() => {
+    if (!editingSource) return false;
+    return (
+      editName.trim() !== editingSource.name.trim() ||
+      editKind !== editingSource.kind ||
+      editRegion !== editingSource.region ||
+      editUrl.trim() !== editingSource.url.trim() ||
+      (editChannelId.trim() || null) !== (editingSource.channel_id?.trim() || null) ||
+      Math.round(normalizedEditWeight * 100) !== Math.round(editingSource.weight * 100) ||
+      normalizedEditMaxItems !== (editingSource.max_items_per_run ?? 10)
+    );
+  }, [
+    editingSource,
+    editName,
+    editKind,
+    editRegion,
+    editUrl,
+    editChannelId,
+    normalizedEditWeight,
+    normalizedEditMaxItems,
+  ]);
+
+  const startEditSource = (src: NewsSourceItem) => {
+    if (
+      editingSourceId &&
+      editingSourceId !== src.id &&
+      isSourceEditDirty &&
+      !window.confirm('Bạn có thay đổi chưa lưu ở nguồn tin khác. Hủy và chuyển sang nguồn này?')
+    ) {
+      return;
+    }
+    setEditingSourceId(src.id);
+    setEditName(src.name);
+    setEditKind(src.kind);
+    setEditRegion(src.region);
+    setEditUrl(src.url);
+    setEditChannelId(src.channel_id ?? '');
+    setEditWeight(src.weight);
+    setEditMaxItems(src.max_items_per_run ?? 10);
+    setEditSourceError(null);
+  };
+
+  const cancelEditSource = () => {
+    if (isSourceEditDirty && !window.confirm('Hủy các thay đổi chưa lưu cho nguồn tin này?')) {
+      return;
+    }
+    setEditingSourceId(null);
+    setEditSourceError(null);
+  };
+
+  const saveEditSource = async (src: NewsSourceItem) => {
+    const trimmedName = editName.trim();
+    const trimmedUrl = editUrl.trim();
+    if (!isSourceEditDirty || savingEdit || !trimmedName || !trimmedUrl) return;
+    setSavingEdit(true);
+    setEditSourceError(null);
+    setSourceError(null);
+    try {
+      const res = await updateNewsSource(src.id, {
+        name: trimmedName,
+        kind: editKind,
+        region: editRegion,
+        url: trimmedUrl,
+        channel_id: editChannelId.trim() || null,
+        weight: normalizedEditWeight,
+        max_items_per_run: normalizedEditMaxItems,
+      });
+      setSources((prev) => prev.map((item) => (item.id === src.id ? res.item : item)));
+      setEditingSourceId(null);
+    } catch (err) {
+      setEditSourceError(err instanceof Error ? err.message : 'Không cập nhật được nguồn tin.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const loadSources = useCallback(async () => {
     setLoading(true);
@@ -676,7 +779,7 @@ export function NewsSourcesSettings({
                 type="button"
                 onClick={handleAddSource}
                 disabled={adding || !newName.trim() || !newUrl.trim()}
-                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {adding ? (
                   <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
@@ -703,8 +806,9 @@ export function NewsSourcesSettings({
           <div className="divide-y divide-[var(--border-hairline)] rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             {filteredSources.map((src) => {
               const testRes = testResults[src.id];
-              const isBusy = busySourceId === src.id || reordering;
-              const dragDisabled = reordering || saving;
+              const isEditingRow = editingSourceId === src.id;
+              const isBusy = busySourceId === src.id || reordering || (isEditingRow && savingEdit);
+              const dragDisabled = reordering || saving || isEditingRow;
               const isTesting = testingSourceId === src.id;
               const globalIdx = sources.findIndex((s) => s.id === src.id);
               const canMoveUp = globalIdx > 0;
@@ -725,7 +829,7 @@ export function NewsSourcesSettings({
                     if (!dragDisabled) handleDropOnSource(src.id);
                   }}
                   onDragEnd={() => setDragSourceId(null)}
-                  className={`space-y-1.5 px-3 py-2.5 ${
+                  className={`space-y-2 px-3 py-2.5 ${
                     dragSourceId === src.id ? 'opacity-60' : ''
                   }`}
                 >
@@ -830,6 +934,22 @@ export function NewsSourcesSettings({
 
                       <button
                         type="button"
+                        onClick={() => (isEditingRow ? cancelEditSource() : startEditSource(src))}
+                        disabled={isBusy || isTesting}
+                        aria-label={`Sửa nguồn ${src.name}`}
+                        aria-pressed={isEditingRow}
+                        className={`radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11px] font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
+                          isEditingRow
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <Pencil size={12} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                        <span>Sửa</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => void handleTestSource(src)}
                         disabled={isTesting || isBusy}
                         className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
@@ -854,6 +974,177 @@ export function NewsSourcesSettings({
                       </button>
                     </div>
                   </div>
+
+                  {isEditingRow && (
+                    <div
+                      role="group"
+                      aria-label={`Chỉnh sửa nguồn ${src.name}`}
+                      className="space-y-3 rounded-[8px] border border-[var(--accent-border)] bg-[var(--bg-card)] p-3"
+                    >
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                        <div className="space-y-1 sm:col-span-2">
+                          <label
+                            htmlFor={`edit-src-name-${src.id}`}
+                            className="text-[12px] font-medium text-[var(--text-secondary)]"
+                          >
+                            Tên nguồn
+                          </label>
+                          <input
+                            id={`edit-src-name-${src.id}`}
+                            type="text"
+                            maxLength={120}
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`edit-src-kind-${src.id}`}
+                            className="text-[12px] font-medium text-[var(--text-secondary)]"
+                          >
+                            Loại
+                          </label>
+                          <select
+                            id={`edit-src-kind-${src.id}`}
+                            value={editKind}
+                            onChange={(e) => setEditKind(e.target.value as NewsSourceKind)}
+                            className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                          >
+                            <option value="rss">RSS / Atom</option>
+                            <option value="vn_rss">Báo VN RSS</option>
+                            <option value="reddit">Reddit (.rss)</option>
+                            <option value="youtube">YouTube Atom</option>
+                            <option value="hn">Hacker News</option>
+                            {src.kind === 'manual' && <option value="manual">Nạp tay</option>}
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`edit-src-region-${src.id}`}
+                            className="text-[12px] font-medium text-[var(--text-secondary)]"
+                          >
+                            Vùng
+                          </label>
+                          <select
+                            id={`edit-src-region-${src.id}`}
+                            value={editRegion}
+                            onChange={(e) => setEditRegion(e.target.value as NewsRegion)}
+                            className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                          >
+                            <option value="intl">Quốc tế</option>
+                            <option value="vn">Việt Nam</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+                        <div className="space-y-1 sm:col-span-3">
+                          <label
+                            htmlFor={`edit-src-url-${src.id}`}
+                            className="text-[12px] font-medium text-[var(--text-secondary)]"
+                          >
+                            URL
+                          </label>
+                          <input
+                            id={`edit-src-url-${src.id}`}
+                            type="text"
+                            maxLength={1000}
+                            value={editUrl}
+                            onChange={(e) => setEditUrl(e.target.value)}
+                            className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`edit-src-channel-${src.id}`}
+                            className="text-[12px] font-medium text-[var(--text-secondary)]"
+                          >
+                            Channel ID
+                          </label>
+                          <input
+                            id={`edit-src-channel-${src.id}`}
+                            type="text"
+                            maxLength={120}
+                            value={editChannelId}
+                            onChange={(e) => setEditChannelId(e.target.value)}
+                            placeholder="(tùy chọn)"
+                            className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`edit-src-weight-${src.id}`}
+                            className="text-[12px] font-medium text-[var(--text-secondary)]"
+                          >
+                            Trọng số
+                          </label>
+                          <input
+                            id={`edit-src-weight-${src.id}`}
+                            type="number"
+                            min={0.1}
+                            max={5}
+                            step={0.1}
+                            value={editWeight}
+                            onChange={(e) => setEditWeight(Number(e.target.value))}
+                            className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`edit-src-max-${src.id}`}
+                            className="text-[12px] font-medium text-[var(--text-secondary)]"
+                          >
+                            Max/lượt
+                          </label>
+                          <input
+                            id={`edit-src-max-${src.id}`}
+                            type="number"
+                            min={0}
+                            max={50}
+                            value={editMaxItems}
+                            onChange={(e) => setEditMaxItems(Number(e.target.value))}
+                            className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                          />
+                        </div>
+                      </div>
+
+                      {editSourceError && (
+                        <div className="text-[12px] text-[var(--sem-danger)]">{editSourceError}</div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={savingEdit}
+                          onClick={cancelEditSource}
+                          className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            !isSourceEditDirty || savingEdit || !editName.trim() || !editUrl.trim()
+                          }
+                          onClick={() => void saveEditSource(src)}
+                          className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          {savingEdit ? (
+                            <Loader2 size={13} strokeWidth={1.5} className="animate-spin" />
+                          ) : (
+                            <Save size={13} strokeWidth={1.5} />
+                          )}
+                          <span>{savingEdit ? 'Đang lưu…' : 'Lưu'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {src.last_error && !testRes && (
                     <div className="text-[11px] text-[var(--sem-danger)]">

@@ -11,12 +11,14 @@ import {
   EyeOff,
   History,
   Loader2,
+  Pencil,
+  Save,
   Star,
   Terminal,
   TriangleAlert,
   X,
 } from 'lucide-react';
-import { chatWithRepo, exportRepoToObsidian } from '../api';
+import { chatWithRepo, exportRepoToObsidian, updateRepo } from '../api';
 import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { AnalysisJob, RepoAnalysis, RepoDetailResponse, UserStatus } from '../types';
 import { formatDateTime } from '../utils/format';
@@ -30,6 +32,7 @@ interface RepoDetailProps {
   activeJob: AnalysisJob | null;
   onUpdateStatus: (repoId: string, status: UserStatus) => Promise<void> | void;
   onTriggerDeepAnalyze: (repoId: string) => Promise<void> | void;
+  onRepoUpdated?: (repoId: string) => Promise<void> | void;
 }
 
 function CopyButton({
@@ -96,6 +99,7 @@ export function RepoDetail({
   activeJob,
   onUpdateStatus,
   onTriggerDeepAnalyze,
+  onRepoUpdated,
 }: RepoDetailProps) {
   const [selectedAnalysisId, setSelectedAnalysisId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -108,7 +112,34 @@ export function RepoDetail({
     path?: string;
     error?: string;
   } | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  const [editDescription, setEditDescription] = useState('');
+  const [editArtifactType, setEditArtifactType] = useState('');
+  const [editLayer, setEditLayer] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+  const [editCountry, setEditCountry] = useState('');
+  const [editLicense, setEditLicense] = useState('');
+  const [editRelevanceScore, setEditRelevanceScore] = useState(0);
+  const [editTldr, setEditTldr] = useState('');
+  const [editMarkdownVi, setEditMarkdownVi] = useState('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const populateEditForm = (d: RepoDetailResponse) => {
+    setEditDescription(d.repo.description ?? '');
+    setEditArtifactType(d.repo.artifact_type ?? '');
+    setEditLayer(d.repo.layer ?? '');
+    setEditCategory(d.repo.category ?? '');
+    setEditCountry(d.repo.country ?? '');
+    setEditLicense(d.repo.license ?? '');
+    const latest = d.analyses[0];
+    setEditRelevanceScore(latest?.relevance_score ?? 0);
+    setEditTldr(latest?.tldr ?? '');
+    setEditMarkdownVi(latest?.markdown_vi ?? '');
+    setEditError(null);
+  };
 
   useEffect(() => {
     setSelectedAnalysisId(detail?.analyses[0]?.id ?? null);
@@ -118,6 +149,10 @@ export function RepoDetail({
     setStatusBusy(false);
     setSubmittingAnalyze(false);
     setObsidianResult(null);
+    setIsEditing(false);
+    setEditSaving(false);
+    setEditError(null);
+    setEditSuccess(null);
     if (scrollRef.current) {
       scrollRef.current.scrollTop = 0;
     }
@@ -138,6 +173,42 @@ export function RepoDetail({
   const isViewingOldAnalysis = Boolean(
     activeAnalysis && latestAnalysisId && activeAnalysis.id !== latestAnalysisId,
   );
+
+  const normalizedRelevance = Math.max(
+    0,
+    Math.min(100, Math.round(Number.isFinite(editRelevanceScore) ? editRelevanceScore : 0)),
+  );
+
+  const isEditDirty = useMemo(() => {
+    if (!detail || !isEditing) return false;
+    const latest = detail.analyses[0];
+    const repoDirty =
+      editDescription !== (detail.repo.description ?? '') ||
+      editArtifactType.trim() !== (detail.repo.artifact_type ?? '').trim() ||
+      editLayer.trim() !== (detail.repo.layer ?? '').trim() ||
+      editCategory.trim() !== (detail.repo.category ?? '').trim() ||
+      editCountry.trim() !== (detail.repo.country ?? '').trim() ||
+      editLicense.trim() !== (detail.repo.license ?? '').trim();
+    if (!latest) return repoDirty;
+    return (
+      repoDirty ||
+      normalizedRelevance !== latest.relevance_score ||
+      editTldr !== (latest.tldr ?? '') ||
+      editMarkdownVi !== (latest.markdown_vi ?? '')
+    );
+  }, [
+    detail,
+    isEditing,
+    editDescription,
+    editArtifactType,
+    editLayer,
+    editCategory,
+    editCountry,
+    editLicense,
+    normalizedRelevance,
+    editTldr,
+    editMarkdownVi,
+  ]);
 
   const safeHtml = useMemo(() => {
     if (!activeAnalysis) return '';
@@ -222,10 +293,307 @@ export function RepoDetail({
     }
   };
 
+  const handleStartEdit = () => {
+    populateEditForm(detail);
+    setEditSuccess(null);
+    setIsEditing(true);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  };
+
+  const handleCancelEdit = () => {
+    if (isEditDirty && !window.confirm('Hủy các thay đổi chưa lưu cho repository này?')) {
+      return;
+    }
+    populateEditForm(detail);
+    setIsEditing(false);
+  };
+
+  const canSaveEdit =
+    isEditDirty &&
+    !editSaving &&
+    Boolean(editArtifactType.trim()) &&
+    Boolean(editLayer.trim()) &&
+    Boolean(editCategory.trim());
+
+  const handleSaveEdit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!canSaveEdit) return;
+    setEditSaving(true);
+    setEditError(null);
+    setEditSuccess(null);
+    try {
+      await updateRepo(repo.id, {
+        description: editDescription,
+        artifact_type: editArtifactType.trim(),
+        layer: editLayer.trim(),
+        category: editCategory.trim(),
+        country: editCountry.trim(),
+        license: editLicense.trim(),
+        ...(analyses.length > 0
+          ? {
+              relevance_score: normalizedRelevance,
+              tldr: editTldr,
+              markdown_vi: editMarkdownVi,
+            }
+          : {}),
+      });
+      if (analyses[0]?.id) {
+        setSelectedAnalysisId(analyses[0].id);
+      }
+      await onRepoUpdated?.(repo.id);
+      setIsEditing(false);
+      setEditSuccess('Đã lưu thay đổi repository.');
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Không lưu được thay đổi repository.');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
   return (
     <div className="flex h-full w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-[var(--bg-surface)]">
       <div ref={scrollRef} className="min-w-0 max-w-full flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-7">
         <div className="mx-auto w-full min-w-0 max-w-[76ch] space-y-4">
+          {editSuccess && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-3.5 py-2.5 text-[12px] text-[var(--sem-positive)]"
+            >
+              <span>{editSuccess}</span>
+              <button
+                type="button"
+                aria-label="Đóng thông báo lưu"
+                onClick={() => setEditSuccess(null)}
+                className="shrink-0 opacity-75 hover:opacity-100"
+              >
+                <X size={14} strokeWidth={1.5} />
+              </button>
+            </div>
+          )}
+
+          {isEditing && (
+            <form
+              onSubmit={(e) => void handleSaveEdit(e)}
+              aria-label="Chỉnh sửa thông tin repository"
+              className="space-y-4 rounded-[10px] border border-[var(--accent-border)] bg-[var(--bg-card)] p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
+                <div className="flex items-center gap-2">
+                  <Pencil size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                  <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Chỉnh sửa {repo.full_name}
+                  </h2>
+                  {isEditDirty && (
+                    <span className="rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]">
+                      Có thay đổi chưa lưu
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={editSaving}
+                    onClick={handleCancelEdit}
+                    className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!canSaveEdit}
+                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {editSaving ? (
+                      <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+                    ) : (
+                      <Save size={14} strokeWidth={1.5} />
+                    )}
+                    <span>{editSaving ? 'Đang lưu…' : 'Lưu thay đổi'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {editError && (
+                <div
+                  role="alert"
+                  className="rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 py-2 text-[12px] text-[var(--sem-danger)]"
+                >
+                  {editError}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label htmlFor="edit-repo-desc" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Mô tả (description)
+                </label>
+                <textarea
+                  id="edit-repo-desc"
+                  rows={3}
+                  maxLength={4000}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <label htmlFor="edit-repo-artifact" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Artifact type
+                  </label>
+                  <input
+                    id="edit-repo-artifact"
+                    type="text"
+                    maxLength={80}
+                    value={editArtifactType}
+                    onChange={(e) => setEditArtifactType(e.target.value)}
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="edit-repo-layer" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Layer
+                  </label>
+                  <input
+                    id="edit-repo-layer"
+                    type="text"
+                    maxLength={80}
+                    value={editLayer}
+                    onChange={(e) => setEditLayer(e.target.value)}
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="edit-repo-category" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Category
+                  </label>
+                  <input
+                    id="edit-repo-category"
+                    type="text"
+                    maxLength={120}
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value)}
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor="edit-repo-country" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Country
+                  </label>
+                  <input
+                    id="edit-repo-country"
+                    type="text"
+                    maxLength={80}
+                    value={editCountry}
+                    onChange={(e) => setEditCountry(e.target.value)}
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="edit-repo-license" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    License
+                  </label>
+                  <input
+                    id="edit-repo-license"
+                    type="text"
+                    maxLength={80}
+                    value={editLicense}
+                    onChange={(e) => setEditLicense(e.target.value)}
+                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+
+              {analyses.length > 0 && (
+                <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                    <div className="space-y-1">
+                      <label htmlFor="edit-repo-score" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                        Độ phù hợp (0–100)
+                      </label>
+                      <input
+                        id="edit-repo-score"
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={editRelevanceScore}
+                        onChange={(e) => setEditRelevanceScore(Number(e.target.value))}
+                        className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                      />
+                    </div>
+
+                    <div className="space-y-1 sm:col-span-3">
+                      <label htmlFor="edit-repo-tldr" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                        TL;DR bản phân tích mới nhất
+                      </label>
+                      <input
+                        id="edit-repo-tldr"
+                        type="text"
+                        maxLength={2000}
+                        value={editTldr}
+                        onChange={(e) => setEditTldr(e.target.value)}
+                        className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label htmlFor="edit-repo-markdown" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      Nội dung báo cáo Markdown (markdown_vi)
+                    </label>
+                    <textarea
+                      id="edit-repo-markdown"
+                      rows={10}
+                      maxLength={40000}
+                      value={editMarkdownVi}
+                      onChange={(e) => setEditMarkdownVi(e.target.value)}
+                      className="type-code w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
+                <span className="text-[12px] text-[var(--text-muted)]">
+                  {!editArtifactType.trim() || !editLayer.trim() || !editCategory.trim()
+                    ? 'Artifact type, Layer và Category không được để trống.'
+                    : isEditDirty
+                      ? 'Sẵn sàng lưu thay đổi.'
+                      : 'Chưa có thay đổi nào.'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={editSaving}
+                    onClick={handleCancelEdit}
+                    className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!canSaveEdit}
+                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {editSaving ? (
+                      <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+                    ) : (
+                      <Save size={14} strokeWidth={1.5} />
+                    )}
+                    <span>{editSaving ? 'Đang lưu…' : 'Lưu thay đổi'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
           {/* Historical Analysis Guard */}
           {isViewingOldAnalysis && activeAnalysis && (
             <div
@@ -307,6 +675,20 @@ export function RepoDetail({
                 <span className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${recMeta.cls}`}>
                   {recMeta.label}
                 </span>
+                <button
+                  type="button"
+                  disabled={editSaving}
+                  onClick={() => (isEditing ? handleCancelEdit() : handleStartEdit())}
+                  aria-pressed={isEditing}
+                  className={`radar-transition-surface mt-1 inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11px] font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
+                    isEditing
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <Pencil size={12} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                  <span>{isEditing ? 'Đang sửa' : 'Chỉnh sửa'}</span>
+                </button>
               </div>
             </div>
 
@@ -823,6 +1205,21 @@ export function RepoDetail({
           )}
 
           {linuxCmd && <CopyButton text={linuxCmd} label="Linux CLI" />}
+
+          <button
+            type="button"
+            onClick={() => (isEditing ? handleCancelEdit() : handleStartEdit())}
+            disabled={editSaving}
+            aria-pressed={isEditing}
+            className={`radar-transition-surface inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2 text-[12px] font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
+              isEditing
+                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            <Pencil size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+            <span>{isEditing ? 'Đang sửa' : 'Chỉnh sửa'}</span>
+          </button>
 
           <button
             type="button"
