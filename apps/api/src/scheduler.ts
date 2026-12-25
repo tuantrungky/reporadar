@@ -783,6 +783,7 @@ export async function executeNewsSyncRun(
       ...options,
       fetchOptions: {
         rsshubBaseUrl: effective.rsshubBaseUrl,
+        youtubeApiKey: effective.youtubeApiKey || undefined,
         ...(options.fetchOptions ?? {}),
       },
       onProgress: (progress) => {

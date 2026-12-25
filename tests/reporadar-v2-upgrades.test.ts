@@ -647,4 +647,85 @@ describe('Telegram isolation from Intl/VN tabs & SPA web bookmark saving', () =>
       feedUrl: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC12345678901234567890ab',
     });
   });
+
+  it('resolves >2MB YouTube @handle HTML, supports Data API forHandle, and avoids raw maxBytes fallthrough', async () => {
+    const { fetchNewsSource, resolveYoutubeChannelFeedUrl } = await import(
+      '../worker/news/fetchers/index.js'
+    );
+
+    // 1. HTML larger than 2 MB (2,097,152 bytes) should still resolve UC... when caller passes maxBytes: 2MB
+    const bigHtml = `${'<!--pad-->'.repeat(230_000)}<link rel="canonical" href="https://www.youtube.com/channel/UCVatVoStudio1234567890" />`;
+    expect(bigHtml.length).toBeGreaterThan(2 * 1024 * 1024);
+
+    const resolvedBig = await resolveYoutubeChannelFeedUrl(
+      'https://www.youtube.com/@realvatvostudio',
+      null,
+      {
+        skipDnsCheck: true,
+        maxBytes: 2 * 1024 * 1024,
+        fetchImpl: (async () =>
+          new Response(bigHtml, { status: 200, headers: { 'content-type': 'text/html' } })) as typeof fetch,
+      },
+    );
+    expect(resolvedBig).toEqual({
+      channelId: 'UCVatVoStudio1234567890',
+      feedUrl: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCVatVoStudio1234567890',
+    });
+
+    // 2. YouTube Data API v3 forHandle fast path
+    const calls: string[] = [];
+    const resolvedApi = await resolveYoutubeChannelFeedUrl(
+      'https://www.youtube.com/@realvatvostudio',
+      null,
+      {
+        skipDnsCheck: true,
+        youtubeApiKey: 'test-yt-key',
+        fetchImpl: (async (input) => {
+          const url = String(input);
+          calls.push(url);
+          if (url.includes('googleapis.com/youtube/v3/channels')) {
+            return new Response(
+              JSON.stringify({ items: [{ id: 'UCFromApiHandle1234567890' }] }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          throw new Error(`Unexpected fetch: ${url}`);
+        }) as typeof fetch,
+      },
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('forHandle=realvatvostudio');
+    expect(resolvedApi).toEqual({
+      channelId: 'UCFromApiHandle1234567890',
+      feedUrl: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCFromApiHandle1234567890',
+    });
+
+    // 3. When unresolved, fetchNewsSource throws a clear Vietnamese error instead of fetching raw HTML
+    await expect(
+      fetchNewsSource(
+        {
+          id: 'src-yt-fail',
+          name: 'Vat Vo Studio',
+          kind: 'youtube',
+          url: 'https://www.youtube.com/@realvatvostudio',
+          channel_id: null,
+          weight: 1,
+          enabled: 1,
+          region: 'vn',
+          last_fetched_at: null,
+          last_error: null,
+          created_at: new Date().toISOString(),
+        },
+        {
+          skipDnsCheck: true,
+          maxBytes: 2 * 1024 * 1024,
+          fetchImpl: (async () =>
+            new Response('<html>no channel id here</html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html' },
+            })) as typeof fetch,
+        },
+      ),
+    ).rejects.toThrow(/Không giải được mã kênh YouTube/);
+  });
 });

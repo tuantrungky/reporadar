@@ -3,7 +3,9 @@ import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import {
+  extractYoutubeChannelId,
   fetchNewsSource,
+  isYoutubeHandlePageUrl,
   normalizeRedditTopOrHotUrl,
   resolveYoutubeChannelFeedUrl,
   type DispatchFetchOptions,
@@ -1767,9 +1769,11 @@ export function createNewsRouter(
     }
 
     if (data.kind === 'youtube') {
+      const effective = getEffectiveConfig(db, config);
       const resolved = await resolveYoutubeChannelFeedUrl(finalUrl, finalChannelId, {
         fetchImpl: deps.fetchImpl,
         dnsLookup: deps.dnsLookup,
+        youtubeApiKey: effective.youtubeApiKey || undefined,
       });
       finalUrl = resolved.feedUrl;
       finalChannelId = resolved.channelId ?? finalChannelId;
@@ -1859,9 +1863,11 @@ export function createNewsRouter(
           return c.json({ ok: false, error: errorMessage(err), code: urlErrorCode(err) }, 400);
         }
         if (nextKind === 'youtube') {
+          const effective = getEffectiveConfig(db, config);
           const resolved = await resolveYoutubeChannelFeedUrl(nextUrl, nextChannelId, {
             fetchImpl: deps.fetchImpl,
             dnsLookup: deps.dnsLookup,
+            youtubeApiKey: effective.youtubeApiKey || undefined,
           });
           nextUrl = resolved.feedUrl;
           nextChannelId = resolved.channelId ?? nextChannelId;
@@ -1948,16 +1954,37 @@ export function createNewsRouter(
         timeoutMs: 10000,
         maxBytes: 2 * 1024 * 1024,
         rsshubBaseUrl: effective.rsshubBaseUrl,
+        youtubeApiKey: effective.youtubeApiKey || undefined,
       };
       if (deps.fetchImpl) options.fetchImpl = deps.fetchImpl;
       if (deps.dnsLookup) options.dnsLookup = deps.dnsLookup;
 
-      const items = await fetchNewsSource(source, options);
+      let effectiveSource = source;
+      if (source.kind === 'youtube' && !extractYoutubeChannelId(source)) {
+        const resolved = await resolveYoutubeChannelFeedUrl(source.url, source.channel_id, options);
+        if (resolved.channelId) {
+          db.prepare('UPDATE news_sources SET url = ?, channel_id = ? WHERE id = ?').run(
+            resolved.feedUrl,
+            resolved.channelId,
+            source.id,
+          );
+          effectiveSource = { ...source, url: resolved.feedUrl, channel_id: resolved.channelId };
+        } else if (isYoutubeHandlePageUrl(source.url)) {
+          throw new Error(
+            `Không giải được mã kênh YouTube (UC...) từ URL ${source.url} — hãy thử nhập URL dạng /channel/UC... hoặc điền channel_id (UC...) thủ công.`,
+          );
+        }
+      }
+
+      const items = await fetchNewsSource(effectiveSource, options);
       return c.json({
         ok: true,
         count: items.length,
         sampleTitles: items.slice(0, 5).map((item) => item.title),
         latencyMs: Date.now() - start,
+        ...(effectiveSource.url !== source.url
+          ? { resolvedUrl: effectiveSource.url, channel_id: effectiveSource.channel_id }
+          : {}),
       });
     } catch (err) {
       return c.json({

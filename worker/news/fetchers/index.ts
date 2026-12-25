@@ -18,6 +18,8 @@ export interface DispatchFetchOptions extends SafeFetchOptions {
   maxHnItems?: number;
   /** Admin-configured internal RSSHub base URL (e.g. http://rsshub:1200). */
   rsshubBaseUrl?: string;
+  /** Optional YouTube Data API v3 key for fast, tiny-JSON @handle -> UC... resolution. */
+  youtubeApiKey?: string;
 }
 
 const FEED_KINDS: ReadonlySet<NewsSourceRecord['kind']> = new Set([
@@ -33,6 +35,8 @@ export const REDDIT_USER_AGENT = 'linux:reporadar:v1.0 (rss-aggregator)';
 const RSSHUB_TIMEOUT_MS = 15_000;
 const RSSHUB_MAX_BYTES = 2 * 1024 * 1024;
 const YOUTUBE_CHANNEL_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const YOUTUBE_HANDLE_PATH_RE = /^\/(@[^/?#]+|c\/[^/?#]+|user\/[^/?#]+)/i;
+const YOUTUBE_HTML_RESOLVE_MAX_BYTES = 6 * 1024 * 1024;
 const REDDIT_SUBREDDIT_RE = /\/r\/([A-Za-z0-9_]{2,40})(?:\/|\.rss|$)/i;
 
 function normalizeRsshubBaseUrl(raw: string | undefined | null): string | null {
@@ -88,10 +92,25 @@ export function extractYoutubeChannelIdFromHtml(html: string): string | null {
   return null;
 }
 
+export function isYoutubeHandlePageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(String(rawUrl ?? '').trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host !== 'youtube.com' && host !== 'm.youtube.com') return false;
+    return YOUTUBE_HANDLE_PATH_RE.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export interface ResolveYoutubeOptions extends SafeFetchOptions {
+  youtubeApiKey?: string;
+}
+
 export async function resolveYoutubeChannelFeedUrl(
   rawUrl: string,
   channelId: string | null | undefined,
-  options: SafeFetchOptions = {},
+  options: ResolveYoutubeOptions = {},
 ): Promise<{ channelId: string | null; feedUrl: string }> {
   const directId = extractYoutubeChannelId({ channel_id: channelId ?? null, url: rawUrl });
   if (directId) {
@@ -111,20 +130,52 @@ export async function resolveYoutubeChannelFeedUrl(
   if (host !== 'youtube.com' && host !== 'm.youtube.com') {
     return { channelId: null, feedUrl: rawUrl };
   }
-  if (!/^\/(?:@[^/?#]+|c\/[^/?#]+|user\/[^/?#]+)/i.test(parsed.pathname)) {
+  const pathMatch = YOUTUBE_HANDLE_PATH_RE.exec(parsed.pathname);
+  if (!pathMatch?.[1]) {
     return { channelId: null, feedUrl: rawUrl };
   }
 
+  // Fast path: if YouTube Data API v3 key is configured and URL is /@handle, resolve via tiny JSON.
+  const apiKey = typeof options.youtubeApiKey === 'string' ? options.youtubeApiKey.trim() : '';
+  if (apiKey && pathMatch[1].startsWith('@')) {
+    const handle = decodeURIComponent(pathMatch[1].slice(1)).trim();
+    if (handle) {
+      try {
+        const apiUrl = `https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=${encodeURIComponent(handle)}&key=${encodeURIComponent(apiKey)}`;
+        const apiRes = await safeFetchText(apiUrl, {
+          timeoutMs: Math.min(options.timeoutMs ?? 8_000, 8_000),
+          maxBytes: 256_000,
+          fetchImpl: options.fetchImpl,
+          dnsLookup: options.dnsLookup,
+          skipDnsCheck: options.skipDnsCheck,
+        });
+        const data = JSON.parse(apiRes.text) as { items?: Array<{ id?: unknown }> };
+        const id = typeof data.items?.[0]?.id === 'string' ? data.items[0].id.trim() : '';
+        if (id && YOUTUBE_CHANNEL_ID_RE.test(id)) {
+          return {
+            channelId: id,
+            feedUrl: `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(id)}`,
+          };
+        }
+      } catch {
+        // Fall through to HTML lookup without leaking API key in errors
+      }
+    }
+  }
+
+  // HTML fallback: YouTube channel pages routinely exceed 2 MB due to embedded ytInitialData/JS.
+  const channelPageUrl = `https://www.youtube.com/${pathMatch[1]}`;
   try {
-    const res = await safeFetchText(parsed.toString(), {
-      timeoutMs: options.timeoutMs ?? 8_000,
-      maxBytes: options.maxBytes ?? 1_500_000,
+    const res = await safeFetchText(channelPageUrl, {
+      timeoutMs: options.timeoutMs ?? 10_000,
+      maxBytes: Math.max(options.maxBytes ?? 0, YOUTUBE_HTML_RESOLVE_MAX_BYTES),
       fetchImpl: options.fetchImpl,
       dnsLookup: options.dnsLookup,
       skipDnsCheck: options.skipDnsCheck,
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; GoodAIListRadar/1.0)',
         Accept: 'text/html,application/xhtml+xml',
+        'Accept-Language': 'en-US,en;q=0.9',
         ...(options.headers ?? {}),
       },
     });
@@ -136,7 +187,7 @@ export async function resolveYoutubeChannelFeedUrl(
       };
     }
   } catch {
-    // Let caller surface clear feed error if unresolved
+    // Let caller surface a clear Vietnamese error instead of falling through to fetchText(htmlUrl)
   }
 
   return { channelId: null, feedUrl: rawUrl };
@@ -395,6 +446,10 @@ export async function fetchNewsSource(
         effectiveYoutubeUrl = resolved.feedUrl;
         if (!source.channel_id && resolved.channelId) {
           source = { ...source, channel_id: resolved.channelId, url: resolved.feedUrl };
+        } else if (!resolved.channelId && isYoutubeHandlePageUrl(effectiveYoutubeUrl)) {
+          throw new Error(
+            `Không giải được mã kênh YouTube (UC...) từ URL ${effectiveYoutubeUrl} — hãy thử nhập URL dạng /channel/UC... hoặc điền channel_id (UC...) thủ công.`,
+          );
         }
       }
 
