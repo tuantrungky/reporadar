@@ -456,7 +456,14 @@ export function buildFallbackVnSummary(cluster: NewsClusterDraft): NewsClusterSu
   const primary = cluster.items[0];
   const rawHeadline = (primary?.title || cluster.primary_title || 'Tin công nghệ Việt Nam').trim();
   const headline_vi = truncateAtWordBoundary(rawHeadline, MAX_VN_HEADLINE_LEN);
-  const detail_vi = buildVnRawDetailText(cluster);
+  const rawDetail = buildVnRawDetailText(cluster);
+  const detail_vi =
+    cluster.primary_media_type === 'video'
+      ? trimToWordLimitCleanly(
+          rawDetail.replace(/^\[Transcript YouTube[^\]]*\]\s*:?\s*/i, ''),
+          160,
+        )
+      : rawDetail;
   const rawSummary = trimToWordLimitCleanly(detail_vi || headline_vi, MAX_VN_SUMMARY_WORDS);
   const summary_vi = truncateAtWordBoundary(rawSummary || headline_vi, MAX_VN_SUMMARY_CHARS);
   return NewsClusterSummarySchema.parse({
@@ -596,9 +603,11 @@ export async function summarizeNewsClusterWithStrata(
 
   try {
     const isVn = cluster.region === 'vn';
+    const isVnVideo = isVn && cluster.primary_media_type === 'video';
+    const useCasualVn = isVn && !isVnVideo;
     const isManualBookmark = Boolean(cluster.has_manual_item && cluster.primary_media_type !== 'social_link');
     const primaryItem = cluster.items[0];
-    if (!isVn && !isManualBookmark && primaryItem) {
+    if (!useCasualVn && !isManualBookmark && primaryItem) {
       const check = isUnreadablePlaceholderContent(
         primaryItem.title || cluster.primary_title,
         primaryItem.summary_raw || '',
@@ -627,7 +636,7 @@ export async function summarizeNewsClusterWithStrata(
     // Optional multimodal vision: attach hero_image_url as base64 data URL so Strata can read charts/screenshots/text.
     // Automatically falls back to text-only if the model/server rejects image_url (HTTP 400/415/422).
     const visionImageDataUrl =
-      !isVn &&
+      !useCasualVn &&
       options.enableVision !== false &&
       draftImageCandidate(cluster)
         ? await fetchSafeImageAsDataUrl(draftImageCandidate(cluster)!, {
@@ -638,7 +647,7 @@ export async function summarizeNewsClusterWithStrata(
         : null;
 
     const callOnce = async (extraCorrection?: string, useVision = Boolean(visionImageDataUrl)): Promise<string> => {
-      const baseUserText = isVn ? buildVnNewsUserPrompt(cluster) : buildNewsClusterUserPrompt(cluster);
+      const baseUserText = useCasualVn ? buildVnNewsUserPrompt(cluster) : buildNewsClusterUserPrompt(cluster);
       type MsgContent =
         | string
         | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
@@ -653,7 +662,7 @@ export async function summarizeNewsClusterWithStrata(
       const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: MsgContent }> = [
         {
           role: 'system',
-          content: isVn
+          content: useCasualVn
             ? STATIC_VN_NEWS_SYSTEM_PROMPT
             : isManualBookmark
               ? STATIC_BOOKMARK_SYSTEM_PROMPT
@@ -721,7 +730,7 @@ export async function summarizeNewsClusterWithStrata(
     };
 
     let raw = await callOnce();
-    if (!isVn && hasCjkChars(raw)) {
+    if (!useCasualVn && hasCjkChars(raw)) {
       // One retry explicitly demanding Vietnamese-only JSON without CJK characters
       try {
         const retryRaw = await callOnce(
@@ -734,7 +743,7 @@ export async function summarizeNewsClusterWithStrata(
     }
 
     const parsed: unknown = JSON.parse(extractJsonBlock(raw));
-    if (cluster.region === 'vn') {
+    if (useCasualVn) {
       const vnSchema = z.object({
         summary_vi: z.string().min(1),
         safety_ok: z.unknown().optional().default(true),

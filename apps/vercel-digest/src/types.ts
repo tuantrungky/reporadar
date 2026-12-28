@@ -96,6 +96,7 @@ export interface PublicDigestRepoCard {
   engine: string | null;
   analyzed_date: string | null;
   created_at: string | null;
+  updated_at?: string | null;
   preview_image_url: string;
   is_hero_image: boolean;
   owner_avatar_url: string;

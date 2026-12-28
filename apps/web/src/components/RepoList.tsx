@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, Bookmark, Check, Minus, Star, TriangleAlert } from 'lucide-react';
 import type { RepoSummary } from '../types';
+import { formatDateOnly } from '../utils/format';
 
 interface RepoListProps {
   repos: RepoSummary[];
@@ -156,6 +157,18 @@ export function RepoList({ repos, selectedId, onSelect, loading }: RepoListProps
                   +{repo.stars_7d} (7d)
                 </span>
                 <span className="text-[var(--text-muted)]">{repo.artifact_type}</span>
+                {(repo.latest_analysis_at || repo.last_seen_at) && (
+                  <span
+                    className="num-tabular text-[11px] text-[var(--text-muted)]"
+                    title={
+                      repo.latest_analysis_at
+                        ? `Phân tích gần nhất: ${repo.latest_analysis_at}`
+                        : `Cập nhật gần nhất: ${repo.last_seen_at}`
+                    }
+                  >
+                    Cập nhật {formatDateOnly(repo.latest_analysis_at || repo.last_seen_at)}
+                  </span>
+                )}
               </div>
 
               <p className="mt-1.5 line-clamp-2 text-[13px] leading-[1.45] text-[var(--text-secondary)]">

@@ -41,6 +41,7 @@ import type {
   UserStatus,
 } from '../types';
 import { RepoThumbnail } from './RepoThumbnail';
+import { formatDateOnly } from '../utils/format';
 
 interface DigestFeedProps {
   onOpenInSplit: (repoId: string) => void;
@@ -790,6 +791,11 @@ export function DigestFeed({
                             {item.engine && (
                               <span className="num-tabular text-[11px]">{item.engine}</span>
                             )}
+                            {(item.updated_at || item.created_at || item.last_seen_at) && (
+                              <span className="num-tabular text-[11px]">
+                                Cập nhật {formatDateOnly(item.updated_at || item.created_at || item.last_seen_at)}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -996,6 +1002,11 @@ export function DigestFeed({
                             <span className="num-tabular">
                               +{item.stars_7d.toLocaleString('en-US')} (7d)
                             </span>
+                            {(item.updated_at || item.created_at || item.last_seen_at) && (
+                              <span className="num-tabular text-[11px]">
+                                Cập nhật {formatDateOnly(item.updated_at || item.created_at || item.last_seen_at)}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -1184,6 +1195,11 @@ export function DigestFeed({
                               +{item.stars_1d} (1d)
                             </span>
                             <span>{item.artifact_type}</span>
+                            {(item.updated_at || item.created_at || item.last_seen_at) && (
+                              <span className="num-tabular text-[11px]">
+                                Cập nhật {formatDateOnly(item.updated_at || item.created_at || item.last_seen_at)}
+                              </span>
+                            )}
                           </div>
                         </div>
 

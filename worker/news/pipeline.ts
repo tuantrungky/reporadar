@@ -3,7 +3,11 @@ import type Database from 'better-sqlite3';
 import { fetchAndExtractArticle } from './article-extract.js';
 import { extractYoutubeVideoIdFromUrl, isRedditUrl } from './comments.js';
 import { clusterNewsItems, type ClusterableNewsItem, type NewsClusterDraft } from './clustering.js';
-import { fetchNewsSource, type DispatchFetchOptions } from './fetchers/index.js';
+import {
+  extractRedditTopPeriod,
+  fetchNewsSource,
+  type DispatchFetchOptions,
+} from './fetchers/index.js';
 import { decideClusterStatus } from './publish-gate.js';
 import { fetchRedditPostEnrichment } from './reddit-media.js';
 import { SafeFetchError } from './safe-fetch.js';
@@ -648,11 +652,18 @@ export async function runNewsSyncPipeline(
         typeof source.max_items_per_run === 'number' && source.max_items_per_run > 0
           ? Math.floor(source.max_items_per_run)
           : Infinity;
+      let sourceMaxAgeHours = maxItemAgeHours;
+      if (source.kind === 'reddit') {
+        const period = extractRedditTopPeriod(source);
+        if (period === 'month') sourceMaxAgeHours = Math.max(maxItemAgeHours, 720);
+        else if (period === 'week') sourceMaxAgeHours = Math.max(maxItemAgeHours, 168);
+      }
+      const sourceCutoffMs = now.getTime() - sourceMaxAgeHours * 3_600_000;
       let keptForSource = 0;
       let skippedForSource = 0;
 
       const freshItems = fetched.filter((item) => {
-        if (isItemTooOld(item, itemCutoffMs)) {
+        if (isItemTooOld(item, sourceCutoffMs)) {
           skippedForSource += 1;
           return false;
         }
@@ -754,6 +765,9 @@ export async function runNewsSyncPipeline(
   emitProgress();
 
   const intlCutoffIso = new Date(itemCutoffMs).toISOString();
+  const redditCutoffIso = new Date(
+    now.getTime() - Math.max(maxItemAgeHours, 720) * 3_600_000,
+  ).toISOString();
   const vnCutoffIso = new Date(now.getTime() - vnWindowHours * 3_600_000).toISOString();
   const dbRows = db
     .prepare(`
@@ -765,17 +779,24 @@ export async function runNewsSyncPipeline(
         COALESCE(s.sort_order, 100) AS source_sort_order
       FROM news_items i
       LEFT JOIN news_sources s ON s.id = i.source_id
-      WHERE (
-        i.region != 'vn'
-        AND i.cluster_id IS NULL
-        AND (i.published_at IS NULL OR i.published_at >= ?)
-      )
-      OR (
-        i.region = 'vn'
-        AND (i.published_at IS NULL OR i.published_at >= ? OR i.fetched_at >= ?)
-      )
+      WHERE (i.is_manual = 1 OR COALESCE(s.enabled, 0) = 1)
+        AND (
+          (
+            i.region != 'vn'
+            AND i.cluster_id IS NULL
+            AND (
+              i.published_at IS NULL
+              OR i.published_at >= ?
+              OR (s.kind = 'reddit' AND i.published_at >= ?)
+            )
+          )
+          OR (
+            i.region = 'vn'
+            AND (i.published_at IS NULL OR i.published_at >= ? OR i.fetched_at >= ?)
+          )
+        )
     `)
-    .all(intlCutoffIso, vnCutoffIso, vnCutoffIso) as DbNewsItemWithSource[];
+    .all(intlCutoffIso, redditCutoffIso, vnCutoffIso, vnCutoffIso) as DbNewsItemWithSource[];
 
   let slopFilteredCount = 0;
   const clusterable: Array<ClusterableNewsItem & { cluster_id_present?: boolean }> = dbRows.map((row) => {
@@ -885,6 +906,7 @@ export async function runNewsSyncPipeline(
       has_manual_item: draft.has_manual_item,
       region: draft.region ?? 'intl',
       dang: summary.dang,
+      source_weight: draft.items[0]?.source_weight ?? 1.0,
     });
 
     db.transaction(() => {

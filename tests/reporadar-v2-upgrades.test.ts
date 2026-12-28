@@ -265,7 +265,7 @@ describe('Migration v9 & Telegram 5+5 unseen-only broadcast', () => {
       fetchImpl: fakeFetch,
     });
     expect(third.attempted).toBe(false);
-    expect(third.skippedReason).toBe('no_new_news');
+    expect(third.skippedReason).toBe('no_fresh_published_news');
 
     // Repo broadcast dedup across dates
     const baseCard = {

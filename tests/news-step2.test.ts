@@ -578,9 +578,9 @@ describe('Chặng 5A-lite Bước 2: End-to-End News Sync Pipeline', () => {
     // 8 intl articles + 4 non-slop videos + 1 standalone VN cluster summarized by Strata; +1 slop video saved directly as hidden
     expect(strataCalls).toBe(13);
     expect(res.clustersCreated).toBe(14);
-    // 8 official blog articles + 1 VN cluster -> published; 4 single-source YT videos stay 'pending' (anti-upgrade guard)
-    expect(res.publishedCount).toBe(9);
-    expect(res.pendingCount).toBe(4);
+    // 8 official blog articles + 1 VN cluster + 4 high-signal single-source YT videos (weight >= 1.0, score >= 65) -> published
+    expect(res.publishedCount).toBe(13);
+    expect(res.pendingCount).toBe(0);
     expect(res.hiddenCount).toBe(1);
 
     // Prompt injection tag escaped & wrapped inside <untrusted_content>

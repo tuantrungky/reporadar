@@ -535,6 +535,17 @@ export function App() {
 
                 {renderScoreButton(card, options.scopeKey)}
 
+                {(card.analyzed_date || card.updated_at || card.created_at) && (
+                  <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+                    Cập nhật{' '}
+                    {(card.analyzed_date || (card.updated_at ?? card.created_at ?? '').slice(0, 10))
+                      .slice(5)
+                      .split('-')
+                      .reverse()
+                      .join('/')}
+                  </span>
+                )}
+
                 {card.risk_flags.length > 0 && (
                   <button
                     type="button"
@@ -657,6 +668,17 @@ export function App() {
               <span className="num-tabular text-[var(--sem-positive)]">+{card.stars_1d}</span>
 
               {renderScoreButton(card, 'lead')}
+
+              {(card.analyzed_date || card.updated_at || card.created_at) && (
+                <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+                  Cập nhật{' '}
+                  {(card.analyzed_date || (card.updated_at ?? card.created_at ?? '').slice(0, 10))
+                    .slice(5)
+                    .split('-')
+                    .reverse()
+                    .join('/')}
+                </span>
+              )}
 
               {card.risk_flags.length > 0 && (
                 <button

@@ -12,6 +12,101 @@ export interface SeedNewsSourceInput {
   region: NewsRegion;
 }
 
+export const EXTRA_TECH_NEWS_SOURCES_V12: readonly SeedNewsSourceInput[] = [
+  // International general tech media
+  {
+    id: 'src-the-verge',
+    name: 'The Verge',
+    kind: 'rss',
+    url: 'https://www.theverge.com/rss/index.xml',
+    channel_id: null,
+    weight: 1.2,
+    enabled: 1,
+    region: 'intl',
+  },
+  {
+    id: 'src-arstechnica',
+    name: 'Ars Technica',
+    kind: 'rss',
+    url: 'https://feeds.arstechnica.com/arstechnica/technology-lab',
+    channel_id: null,
+    weight: 1.2,
+    enabled: 1,
+    region: 'intl',
+  },
+  {
+    id: 'src-techcrunch-ai',
+    name: 'TechCrunch AI',
+    kind: 'rss',
+    url: 'https://techcrunch.com/category/artificial-intelligence/feed/',
+    channel_id: null,
+    weight: 1.2,
+    enabled: 1,
+    region: 'intl',
+  },
+  {
+    id: 'src-mit-tech-review',
+    name: 'MIT Technology Review',
+    kind: 'rss',
+    url: 'https://www.technologyreview.com/feed/',
+    channel_id: null,
+    weight: 1.2,
+    enabled: 1,
+    region: 'intl',
+  },
+  {
+    id: 'src-wired-ai',
+    name: 'WIRED AI',
+    kind: 'rss',
+    url: 'https://www.wired.com/feed/tag/ai/latest/rss',
+    channel_id: null,
+    weight: 1.1,
+    enabled: 1,
+    region: 'intl',
+  },
+  // Vietnamese general tech media
+  {
+    id: 'src-vn-vtv-congnghe',
+    name: 'VTV Công nghệ',
+    kind: 'vn_rss',
+    url: 'https://vtv.vn/cong-nghe.rss',
+    channel_id: null,
+    weight: 1.1,
+    enabled: 1,
+    region: 'vn',
+  },
+  {
+    id: 'src-vn-dantri-sms',
+    name: 'Dân trí Sức mạnh số',
+    kind: 'vn_rss',
+    url: 'https://dantri.com.vn/rss/suc-manh-so.rss',
+    channel_id: null,
+    weight: 1.0,
+    enabled: 1,
+    region: 'vn',
+  },
+  {
+    id: 'src-vn-tuoitre-congnghe',
+    name: 'Tuổi Trẻ Công nghệ',
+    kind: 'vn_rss',
+    url: 'https://tuoitre.vn/rss/nhip-song-so.rss',
+    channel_id: null,
+    weight: 1.0,
+    enabled: 1,
+    region: 'vn',
+  },
+  {
+    id: 'src-vn-thanhnien-congnghe',
+    name: 'Thanh Niên Công nghệ',
+    kind: 'vn_rss',
+    url: 'https://thanhnien.vn/rss/cong-nghe.rss',
+    channel_id: null,
+    weight: 1.0,
+    enabled: 1,
+    region: 'vn',
+  },
+];
+
 /**
  * Curated Tier-1 public RSS/Atom/API sources (zero scraping of Facebook/X).
  * YouTube entries fetch Atom metadata only (`youtube.com/feeds/videos.xml`).
@@ -337,6 +432,9 @@ export const DEFAULT_NEWS_SOURCES: readonly SeedNewsSourceInput[] = [
     enabled: 1,
     region: 'vn',
   },
+
+  // Extra curated Tech News sources (v12)
+  ...EXTRA_TECH_NEWS_SOURCES_V12,
 ];
 
 /**

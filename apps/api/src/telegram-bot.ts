@@ -12,10 +12,22 @@ import {
 } from '../../../worker/publish/news.js';
 import { scrubBotToken } from '../../../worker/telegram-broadcast.js';
 import type { AppConfig } from './config.js';
+import {
+  executeNewsSyncRun,
+  executeSyncRun,
+  getNewsSyncStatus,
+  isRepoSyncRunning,
+} from './scheduler.js';
 import { getEffectiveConfig } from './settings.js';
 
-const START_HELP_TEXT =
-  'RepoRadar Ingest Bot sẵn sàng.\nGửi bất kỳ link (YouTube, Reddit, blog, FB/X kèm đoạn trích) để nạp vào mục Chờ duyệt trên NAS.';
+const START_HELP_TEXT = [
+  'RepoRadar Bot sẵn sàng:',
+  '• Gửi link bất kỳ (YouTube, Reddit, blog, FB/X kèm đoạn trích) → lưu vào mục Quan tâm',
+  '• /quet — Quét Tin tức AI mới ngay trên NAS',
+  '• /sync — Đồng bộ Repo (GoodAIList + GitHub)',
+  '• /status — Xem trạng thái hệ thống & số tin hiện có',
+  '• /help — Xem hướng dẫn lệnh',
+].join('\n');
 const NO_URL_TEXT =
   'Không tìm thấy URL hợp lệ trong tin nhắn. Gửi link http/https (có thể kèm đoạn trích cho FB/X).';
 const SSRF_TEXT = 'Liên kết bị từ chối vì không hợp lệ hoặc thuộc mạng nội bộ (SSRF).';
@@ -51,6 +63,13 @@ export interface TelegramBotDeps {
   fetchImpl?: typeof fetch;
   ingestFn?: typeof ingestManualNewsLink;
   ingestDeps?: ManualIngestDeps;
+  triggerNewsSyncFn?: () => Promise<{
+    publishedCount: number;
+    pendingCount: number;
+    clustersCreated: number;
+    sourcesFailed: number;
+  }>;
+  triggerRepoSyncFn?: () => Promise<unknown>;
 }
 
 export interface ProcessUpdateResult {
@@ -141,8 +160,78 @@ export async function processTelegramUpdate(
       ? sendTelegramPlainReply(botToken, chatId, text, fetchImpl)
       : false;
 
-  if (rawText === '/start' || rawText === '/help') {
+  const cmd = /^\/([a-z0-9_]+)(?:@[a-z0-9_]+)?(?:\s|$)/i.exec(rawText)?.[1]?.toLowerCase() ?? null;
+
+  if (cmd === 'start' || cmd === 'help') {
     await reply(START_HELP_TEXT);
+    return { handled: true };
+  }
+
+  if (cmd === 'status') {
+    const nowIso = new Date().toISOString();
+    const newsStatus = getNewsSyncStatus();
+    const repoRunning = isRepoSyncRunning();
+    const countRow = (region: 'intl' | 'vn', status: 'published' | 'pending'): number => {
+      try {
+        const r = db
+          .prepare(
+            `SELECT COUNT(*) AS c FROM news_clusters
+             WHERE COALESCE(region, 'intl') = ? AND status = ? AND COALESCE(is_interest, 0) = 0
+               AND (expires_at IS NULL OR expires_at >= ?)`,
+          )
+          .get(region, status, nowIso) as { c: number };
+        return Number(r?.c ?? 0);
+      } catch {
+        return 0;
+      }
+    };
+    const lines = [
+      'Trạng thái RepoRadar NAS:',
+      `• Quét tin: ${newsStatus.running ? `Đang chạy (${newsStatus.phase})` : 'Đang nghỉ'}`,
+      `• Sync repo: ${repoRunning ? 'Đang chạy' : 'Đang nghỉ'}`,
+      `• Quốc tế: ${countRow('intl', 'published')} đã đăng · ${countRow('intl', 'pending')} chờ duyệt`,
+      `• Việt Nam: ${countRow('vn', 'published')} đã đăng · ${countRow('vn', 'pending')} chờ duyệt`,
+    ];
+    await reply(lines.join('\n'));
+    return { handled: true };
+  }
+
+  if (cmd === 'quet') {
+    if (getNewsSyncStatus().running) {
+      await reply('Đang có lượt quét Tin tức AI khác đang chạy trên NAS.');
+      return { handled: true };
+    }
+    await reply('Đang bắt đầu quét Tin tức AI trên NAS… Tôi sẽ báo khi xong.');
+    const runNews =
+      deps.triggerNewsSyncFn ??
+      (() => executeNewsSyncRun(db, baseConfig, { trigger: 'manual' }));
+    void runNews()
+      .then((res) =>
+        reply(
+          `Quét tin hoàn tất: ${res.clustersCreated} cụm (${res.publishedCount} đã đăng, ${res.pendingCount} chờ duyệt, ${res.sourcesFailed} nguồn lỗi).`,
+        ),
+      )
+      .catch((err) => {
+        const safeErr = truncate(scrubBotToken(errText(err), botToken), MAX_ERROR_LEN);
+        return reply(`Quét tin gặp lỗi: ${safeErr}`);
+      });
+    return { handled: true };
+  }
+
+  if (cmd === 'sync') {
+    if (isRepoSyncRunning()) {
+      await reply('Đang có lượt đồng bộ Repo khác đang chạy trên NAS.');
+      return { handled: true };
+    }
+    await reply('Đang bắt đầu đồng bộ Repo (GoodAIList + GitHub) trên NAS…');
+    const runRepo =
+      deps.triggerRepoSyncFn ?? (() => executeSyncRun(db, baseConfig, 'manual'));
+    void runRepo()
+      .then(() => reply('Đồng bộ Repo đã hoàn tất trên NAS.'))
+      .catch((err) => {
+        const safeErr = truncate(scrubBotToken(errText(err), botToken), MAX_ERROR_LEN);
+        return reply(`Đồng bộ Repo gặp lỗi: ${safeErr}`);
+      });
     return { handled: true };
   }
 

@@ -303,6 +303,15 @@ export function ArticleDrawer({
                 <Star size={12} strokeWidth={1.5} />
                 {card.stars.toLocaleString('en-US')} (+{card.stars_1d})
               </span>
+              {(card.analyzed_date || card.updated_at || card.created_at) && (
+                <span className="num-tabular">
+                  Cập nhật{' '}
+                  {(card.analyzed_date || (card.updated_at ?? card.created_at ?? '').slice(0, 10))
+                    .split('-')
+                    .reverse()
+                    .join('/')}
+                </span>
+              )}
               <span className="num-tabular">~{readingMinutes} phút đọc</span>
             </div>
 

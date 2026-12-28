@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
+import { EXTRA_TECH_NEWS_SOURCES_V12 } from '../../../worker/news/seed-sources.js';
 
 export interface Migration {
   version: number;
@@ -403,6 +404,39 @@ const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX IF NOT EXISTS idx_news_sync_runs_started ON news_sync_runs(started_at DESC);
     `,
+  },
+  {
+    version: 12,
+    name: '012_tech_news_sources',
+    sql: '',
+    run: (db) => {
+      const existingCount = (
+        db.prepare('SELECT COUNT(*) AS cnt FROM news_sources').get() as { cnt: number }
+      ).cnt;
+      // On fresh empty DBs, seedDefaultNewsSources() inserts all DEFAULT_NEWS_SOURCES (including v12).
+      // Only patch existing production DBs that already have sources configured.
+      if (existingCount === 0) return;
+
+      const now = new Date().toISOString();
+      const insert = db.prepare(`
+        INSERT OR IGNORE INTO news_sources (
+          id, name, kind, url, channel_id, weight, enabled, region, last_fetched_at, last_error, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+      `);
+      for (const src of EXTRA_TECH_NEWS_SOURCES_V12) {
+        insert.run(
+          src.id,
+          src.name,
+          src.kind,
+          src.url,
+          src.channel_id,
+          src.weight,
+          src.enabled,
+          src.region,
+          now,
+        );
+      }
+    },
   },
 ];
 

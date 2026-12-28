@@ -255,6 +255,7 @@ export function buildPublicDigestSnapshot(
       engine: row.engine ? String(row.engine) : null,
       analyzed_date: analyzedDate,
       created_at: (row.created_at as string | null) ?? null,
+      updated_at: (row.created_at as string | null) ?? (row.last_seen_at as string | null) ?? null,
       preview_image_url: img.preview_image_url,
       is_hero_image: img.is_hero_image,
       owner_avatar_url: getOwnerAvatarUrl(fullName),
@@ -271,7 +272,7 @@ export function buildPublicDigestSnapshot(
       SELECT
         r.id AS repo_id, r.full_name, r.owner, r.name, r.github_url, r.description,
         r.artifact_type, r.layer, r.category, r.rank, r.stars, r.stars_1d, r.stars_7d, r.forks,
-        r.release_status, r.latest_release_tag, r.user_status, r.first_seen_at,
+        r.release_status, r.latest_release_tag, r.user_status, r.first_seen_at, r.last_seen_at,
         c.preview_image_url AS cached_preview_image_url,
         c.is_hero_image AS cached_is_hero_image,
         a.relevance_score, a.tldr, a.compatibility_tags_json, a.risk_flags_json,
@@ -292,7 +293,7 @@ export function buildPublicDigestSnapshot(
     .prepare(`
       SELECT
         c.*,
-        r.id AS repo_id, r.release_status, r.latest_release_tag, r.user_status, r.first_seen_at,
+        r.id AS repo_id, r.release_status, r.latest_release_tag, r.user_status, r.first_seen_at, r.last_seen_at,
         a.relevance_score, a.tldr, a.compatibility_tags_json, a.risk_flags_json,
         a.structured_json, a.markdown_vi, a.engine, a.created_at
       FROM goodailist_cache c
@@ -312,7 +313,7 @@ export function buildPublicDigestSnapshot(
       SELECT
         r.id AS repo_id, r.full_name, r.owner, r.name, r.github_url, r.description,
         r.artifact_type, r.layer, r.category, r.rank, r.stars, r.stars_1d, r.stars_7d, r.forks,
-        r.release_status, r.latest_release_tag, r.user_status, r.first_seen_at,
+        r.release_status, r.latest_release_tag, r.user_status, r.first_seen_at, r.last_seen_at,
         c.preview_image_url AS cached_preview_image_url,
         c.is_hero_image AS cached_is_hero_image,
         a.relevance_score, a.tldr, a.compatibility_tags_json, a.risk_flags_json,

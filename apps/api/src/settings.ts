@@ -989,7 +989,7 @@ export async function maybeSendTelegramBroadcast(
 export async function maybeSendTelegramNewsBroadcast(
   db: Database.Database,
   effective: AppConfig,
-  options: { limitPerRegion?: number; fetchImpl?: typeof fetch; now?: Date } = {},
+  options: { limitPerRegion?: number; maxAgeHours?: number; fetchImpl?: typeof fetch; now?: Date } = {},
 ): Promise<{
   attempted: boolean;
   ok: boolean;
@@ -1005,8 +1005,10 @@ export async function maybeSendTelegramNewsBroadcast(
   }
 
   const limit = Math.max(1, Math.min(10, options.limitPerRegion ?? 5));
+  const maxAgeHours = Math.max(1, options.maxAgeHours ?? 36);
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
+  const recentCutoffIso = new Date(now.getTime() - maxAgeHours * 3_600_000).toISOString();
   const editionDate = (() => {
     try {
       const parts = new Intl.DateTimeFormat('en-CA', {
@@ -1032,13 +1034,14 @@ export async function maybeSendTelegramNewsBroadcast(
           AND safety_ok = 1
           AND is_ai_slop_media = 0
           AND expires_at >= ?
+          AND created_at >= ?
           AND NOT EXISTS (
             SELECT 1 FROM telegram_sent_items t WHERE t.item_key = 'news:' || news_clusters.id
           )
         ORDER BY importance_score DESC, updated_at DESC
         LIMIT ?
       `)
-      .all(region, nowIso, limit) as Array<{
+      .all(region, nowIso, recentCutoffIso, limit) as Array<{
       id: string;
       region: string;
       headline_vi: string;
@@ -1074,7 +1077,13 @@ export async function maybeSendTelegramNewsBroadcast(
   const vnItems = loadUnseen('vn');
 
   if (intlItems.length === 0 && vnItems.length === 0) {
-    return { attempted: false, ok: true, intlSent: 0, vnSent: 0, skippedReason: 'no_new_news' };
+    return {
+      attempted: false,
+      ok: true,
+      intlSent: 0,
+      vnSent: 0,
+      skippedReason: 'no_fresh_published_news',
+    };
   }
 
   const recordSent = db.prepare(`

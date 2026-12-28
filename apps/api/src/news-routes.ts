@@ -1647,6 +1647,7 @@ export function createNewsRouter(
              FROM news_items ni
              LEFT JOIN news_sources ns ON ns.id = ni.source_id
             WHERE ni.cluster_id IS NULL
+              AND (ni.is_manual = 1 OR COALESCE(ns.enabled, 0) = 1)
             GROUP BY ni.source_id, ns.name, ns.kind, ni.region
             ORDER BY COALESCE(ns.sort_order, 100) ASC, count DESC`,
         )
@@ -1658,7 +1659,10 @@ export function createNewsRouter(
         count: number;
       }>;
 
-      const where: string[] = ['ni.cluster_id IS NULL'];
+      const where: string[] = [
+        'ni.cluster_id IS NULL',
+        '(ni.is_manual = 1 OR COALESCE(ns.enabled, 0) = 1)',
+      ];
       const params: unknown[] = [];
       if (sourceId && sourceId !== 'all') {
         where.push('ni.source_id = ?');

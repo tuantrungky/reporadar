@@ -665,6 +665,11 @@ export function RepoDetail({
                   <span>{repo.license || 'Chưa rõ license'}</span>
                   <span>{repo.artifact_type}</span>
                   <span>{repo.layer}</span>
+                  {(activeAnalysis?.created_at || repo.last_seen_at) && (
+                    <span className="num-tabular text-[var(--text-secondary)]">
+                      Cập nhật: {formatDateTime(activeAnalysis?.created_at || repo.last_seen_at)}
+                    </span>
+                  )}
                 </div>
               </div>
 

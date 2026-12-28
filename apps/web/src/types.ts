@@ -397,6 +397,8 @@ export interface DigestWatchlistItem {
   risk_flags: string[];
   engine: string | null;
   created_at: string | null;
+  last_seen_at?: string | null;
+  updated_at?: string | null;
   preview_image_url: string;
   is_hero_image: boolean;
   owner_avatar_url: string;
@@ -427,6 +429,8 @@ export interface DigestFeaturedItem {
   risk_flags: string[];
   engine: string;
   created_at: string;
+  last_seen_at?: string | null;
+  updated_at?: string | null;
   preview_image_url: string;
   is_hero_image: boolean;
   owner_avatar_url: string;
@@ -460,6 +464,8 @@ export interface DigestTop10Item {
   risk_flags: string[];
   engine: string | null;
   created_at: string | null;
+  last_seen_at?: string | null;
+  updated_at?: string | null;
   preview_image_url: string;
   is_hero_image: boolean;
   owner_avatar_url: string;

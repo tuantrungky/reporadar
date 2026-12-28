@@ -56,6 +56,7 @@ export const PublicDigestRepoCardSchema = z.object({
   engine: z.string().nullable(),
   analyzed_date: z.string().nullable(),
   created_at: z.string().nullable(),
+  updated_at: z.string().nullable().optional(),
   preview_image_url: z.string(),
   is_hero_image: z.boolean(),
   owner_avatar_url: z.string(),

@@ -8,10 +8,12 @@ export interface PublishGateInput {
   has_manual_item: boolean;
   region?: 'intl' | 'vn';
   dang?: boolean;
+  source_weight?: number;
 }
 
 const PUBLISH_IMPORTANCE_THRESHOLD = 60;
 const VN_PUBLISH_IMPORTANCE_THRESHOLD = 50;
+const SINGLE_SOURCE_PUBLISH_THRESHOLD = 65;
 
 export function decideClusterStatus(input: PublishGateInput): NewsClusterStatus {
   if (!input.safety_ok || input.is_ai_slop_media || input.dang === false) {
@@ -27,6 +29,9 @@ export function decideClusterStatus(input: PublishGateInput): NewsClusterStatus 
   }
 
   if (input.trust_level === 'rumor') {
+    if ((input.source_weight ?? 0) >= 1.0 && input.importance_score >= SINGLE_SOURCE_PUBLISH_THRESHOLD) {
+      return 'published';
+    }
     return 'pending';
   }
 

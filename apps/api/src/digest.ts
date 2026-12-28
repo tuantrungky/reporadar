@@ -29,6 +29,8 @@ export interface DigestWatchlistItem {
   risk_flags: string[];
   engine: string | null;
   created_at: string | null;
+  last_seen_at?: string | null;
+  updated_at?: string | null;
   preview_image_url: string;
   is_hero_image: boolean;
   owner_avatar_url: string;
@@ -59,6 +61,8 @@ export interface DigestFeaturedItem {
   risk_flags: string[];
   engine: string;
   created_at: string;
+  last_seen_at?: string | null;
+  updated_at?: string | null;
   preview_image_url: string;
   is_hero_image: boolean;
   owner_avatar_url: string;
@@ -92,6 +96,8 @@ export interface DigestTop10Item {
   risk_flags: string[];
   engine: string | null;
   created_at: string | null;
+  last_seen_at?: string | null;
+  updated_at?: string | null;
   preview_image_url: string;
   is_hero_image: boolean;
   owner_avatar_url: string;
@@ -185,6 +191,7 @@ export function getDigestPayload(db: Database.Database, baseConfig?: AppConfig) 
         r.release_status,
         r.latest_release_tag,
         r.user_status,
+        r.last_seen_at,
         c.preview_image_url AS cached_preview_image_url,
         c.is_hero_image AS cached_is_hero_image,
         a.relevance_score,
@@ -242,6 +249,8 @@ export function getDigestPayload(db: Database.Database, baseConfig?: AppConfig) 
       risk_flags: safeJsonArray(row.risk_flags_json as string | null),
       engine: (row.engine as string | null) ?? null,
       created_at: (row.created_at as string | null) ?? null,
+      last_seen_at: (row.last_seen_at as string | null) ?? null,
+      updated_at: (row.created_at as string | null) ?? (row.last_seen_at as string | null) ?? null,
       preview_image_url: img.preview_image_url,
       is_hero_image: img.is_hero_image,
       owner_avatar_url: ownerAvatar,
@@ -268,6 +277,7 @@ export function getDigestPayload(db: Database.Database, baseConfig?: AppConfig) 
         r.release_status,
         r.latest_release_tag,
         r.user_status,
+        r.last_seen_at,
         c.preview_image_url AS cached_preview_image_url,
         c.is_hero_image AS cached_is_hero_image,
         a.id AS analysis_id,
@@ -325,6 +335,8 @@ export function getDigestPayload(db: Database.Database, baseConfig?: AppConfig) 
       risk_flags: safeJsonArray(row.risk_flags_json as string | null),
       engine: String(row.engine ?? 'strata'),
       created_at: String(row.created_at),
+      last_seen_at: (row.last_seen_at as string | null) ?? null,
+      updated_at: String(row.created_at || row.last_seen_at || ''),
       preview_image_url: img.preview_image_url,
       is_hero_image: img.is_hero_image,
       owner_avatar_url: ownerAvatar,
@@ -339,6 +351,7 @@ export function getDigestPayload(db: Database.Database, baseConfig?: AppConfig) 
         r.release_status,
         r.latest_release_tag,
         r.user_status,
+        r.last_seen_at,
         a.relevance_score,
         a.tldr,
         a.compatibility_tags_json,
@@ -397,6 +410,8 @@ export function getDigestPayload(db: Database.Database, baseConfig?: AppConfig) 
       risk_flags: safeJsonArray(row.risk_flags_json as string | null),
       engine: (row.engine as string | null) ?? null,
       created_at: (row.created_at as string | null) ?? null,
+      last_seen_at: (row.last_seen_at as string | null) ?? null,
+      updated_at: (row.created_at as string | null) ?? (row.last_seen_at as string | null) ?? null,
       preview_image_url: img.preview_image_url,
       is_hero_image: img.is_hero_image,
       owner_avatar_url: ownerAvatar,
