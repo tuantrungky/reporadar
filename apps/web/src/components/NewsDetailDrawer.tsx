@@ -29,7 +29,9 @@ import {
   chatWithNewsCluster,
   exportNewsToObsidian,
   fetchNewsVideoBrief,
+  fetchRelatedNewsClusters,
   updateNewsCluster,
+  type RelatedNewsItem,
 } from '../api';
 import type {
   CineticVideoBrief,
@@ -75,6 +77,8 @@ interface NewsDetailDrawerProps {
   onResummarize?: (id: string) => void;
   onStopResummarize?: () => void;
   onDelete?: (id: string) => void;
+  onSelectCluster?: (id: string) => void;
+  onFilterByTag?: (tag: string) => void;
 }
 
 function formatUpdatedAtVi(iso: string): string {
@@ -410,6 +414,8 @@ export function NewsDetailDrawer({
   onResummarize,
   onStopResummarize,
   onDelete,
+  onSelectCluster,
+  onFilterByTag,
 }: NewsDetailDrawerProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -446,6 +452,15 @@ export function NewsDetailDrawer({
   const [editImportance, setEditImportance] = useState<number>(50);
   const [editHeroImageUrl, setEditHeroImageUrl] = useState('');
   const [editVideoEmbedUrl, setEditVideoEmbedUrl] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [relatedItems, setRelatedItems] = useState<RelatedNewsItem[]>([]);
+
+  const parseTagsInput = (raw: string): string[] =>
+    raw
+      .split(',')
+      .map((s) => s.trim().toLowerCase().replace(/^#+/, ''))
+      .filter(Boolean)
+      .slice(0, 8);
 
   const populateEditForm = (c: NewsClusterItem) => {
     setEditHeadline(c.headline_vi ?? '');
@@ -460,6 +475,7 @@ export function NewsDetailDrawer({
     setEditImportance(c.importance_score ?? 50);
     setEditHeroImageUrl(c.hero_image_url ?? '');
     setEditVideoEmbedUrl(c.video_embed_url ?? '');
+    setEditTags((c.tags ?? []).join(', '));
     setEditError(null);
   };
 
@@ -475,6 +491,19 @@ export function NewsDetailDrawer({
     setEditSaving(false);
     setEditError(null);
     setEditSuccess(null);
+    setRelatedItems([]);
+    if (!cluster?.id) return;
+    let alive = true;
+    fetchRelatedNewsClusters(cluster.id)
+      .then((res) => {
+        if (alive) setRelatedItems(res.items ?? []);
+      })
+      .catch(() => {
+        if (alive) setRelatedItems([]);
+      });
+    return () => {
+      alive = false;
+    };
   }, [cluster?.id]);
 
   const parseLines = (raw: string): string[] =>
@@ -506,7 +535,9 @@ export function NewsDetailDrawer({
       editTrustLevel !== (cluster.trust_level ?? 'multi_source') ||
       normalizedImportance !== cluster.importance_score ||
       editHeroImageUrl.trim() !== (cluster.hero_image_url ?? '').trim() ||
-      editVideoEmbedUrl.trim() !== (cluster.video_embed_url ?? '').trim()
+      editVideoEmbedUrl.trim() !== (cluster.video_embed_url ?? '').trim() ||
+      JSON.stringify(parseTagsInput(editTags)) !==
+        JSON.stringify((cluster.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 8))
     );
   }, [
     cluster,
@@ -523,6 +554,7 @@ export function NewsDetailDrawer({
     normalizedImportance,
     editHeroImageUrl,
     editVideoEmbedUrl,
+    editTags,
   ]);
 
   const isEditDirtyRef = useRef(false);
@@ -750,6 +782,7 @@ export function NewsDetailDrawer({
         importance_score: normalizedImportance,
         hero_image_url: editHeroImageUrl.trim() || null,
         video_embed_url: editVideoEmbedUrl.trim() || null,
+        tags: parseTagsInput(editTags),
       });
       onClusterUpdated?.(res.item);
       setIsEditing(false);
@@ -1225,6 +1258,21 @@ export function NewsDetailDrawer({
                   />
                 </div>
               </div>
+
+              <div className="space-y-1">
+                <label htmlFor="edit-cluster-tags" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Tags chủ đề (cách nhau bởi dấu phẩy)
+                </label>
+                <input
+                  id="edit-cluster-tags"
+                  type="text"
+                  maxLength={240}
+                  value={editTags}
+                  onChange={(e) => setEditTags(e.target.value)}
+                  placeholder="llm, agent, mcp, open-source"
+                  className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
             </form>
           )}
 
@@ -1489,6 +1537,84 @@ export function NewsDetailDrawer({
             </section>
           )}
 
+          {cluster.tags && cluster.tags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {cluster.tags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => onFilterByTag?.(tag)}
+                  className="rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+                >
+                  #{tag}
+                </button>
+              ))}
+              {cluster.editorial_profile && (
+                <span className="rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+                  profile: {cluster.editorial_profile}
+                </span>
+              )}
+            </div>
+          )}
+
+          {(() => {
+            const gallery = (cluster.media_images ?? []).filter(
+              (u) => isSafeHttpsUrl(u) && u !== cluster.hero_image_url,
+            );
+            if (gallery.length === 0) return null;
+            return (
+              <section aria-label="Thư viện ảnh trong bài" className="space-y-2">
+                <h3 className="type-small font-semibold text-[var(--text-secondary)]">
+                  Hình ảnh đính kèm ({gallery.length})
+                </h3>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {gallery.slice(0, 9).map((url) => (
+                    <a
+                      key={url}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] hover:border-[var(--accent-border)]"
+                    >
+                      <img
+                        src={url}
+                        alt={cluster.headline_vi}
+                        loading="lazy"
+                        className="h-32 w-full object-cover"
+                      />
+                    </a>
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
+
+          {cluster.media_videos && cluster.media_videos.length > (hasVideo ? 1 : 0) && (
+            <section aria-label="Danh sách video liên quan trong bài" className="space-y-1.5">
+              <h3 className="type-small font-semibold text-[var(--text-secondary)]">
+                Video đính kèm ({cluster.media_videos.length})
+              </h3>
+              <ul className="space-y-1 text-[13px]">
+                {cluster.media_videos.map((vid) => (
+                  <li key={vid.url}>
+                    <a
+                      href={vid.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[var(--accent-text)] hover:underline"
+                    >
+                      <ExternalLink size={13} strokeWidth={1.5} className="shrink-0" />
+                      <span>
+                        {vid.platform ? `[${vid.platform}] ` : ''}
+                        {vid.title || vid.url}
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section
             aria-label={isVn ? 'Nội dung gốc từ RSS/Web' : 'Nội dung tóm tắt chi tiết'}
             className="type-body min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 text-[var(--text-primary)]"
@@ -1597,6 +1723,40 @@ export function NewsDetailDrawer({
               onSend={(messages, question) => chatWithNewsCluster(cluster.id, messages, question)}
             />
           </div>
+
+          {relatedItems.length > 0 && (
+            <section
+              aria-label="Tin liên quan"
+              className="space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-3.5"
+            >
+              <h3 className="type-small font-semibold text-[var(--text-primary)]">
+                Tin liên quan ({relatedItems.length})
+              </h3>
+              <ul className="divide-y divide-[var(--border-hairline)]">
+                {relatedItems.map((rel) => (
+                  <li key={rel.id} className="py-2 first:pt-0 last:pb-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectCluster?.(rel.id)}
+                      className="w-full text-left hover:text-[var(--accent-text)]"
+                    >
+                      <div className="text-[13px] font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)]">
+                        {rel.headline_vi}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                        <span>{rel.category}</span>
+                        <span>{rel.region === 'vn' ? 'Việt Nam' : 'Quốc tế'}</span>
+                        <span className="num-tabular">{formatUpdatedAtVi(rel.updated_at)}</span>
+                        {rel.tags.slice(0, 3).map((t) => (
+                          <span key={t}>#{t}</span>
+                        ))}
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <footer className="flex flex-wrap items-center justify-between gap-2 pb-4 text-[12px] text-[var(--text-muted)]">
             <span>

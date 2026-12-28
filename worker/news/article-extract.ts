@@ -8,9 +8,17 @@ import { detectUrlPlatform } from './ingest.js';
 import { safeFetchText, type SafeFetchOptions } from './safe-fetch.js';
 import { decodeXmlEntities } from './fetchers/rss.js';
 
+export interface ExtractedVideoLink {
+  url: string;
+  title?: string;
+  platform?: string;
+}
+
 export interface ExtractedArticleData {
   url: string;
   imageUrl: string | null;
+  imageUrls?: string[];
+  videoLinks?: ExtractedVideoLink[];
   text: string;
   chars: number;
 }
@@ -127,6 +135,143 @@ function capAtWordBoundary(text: string, maxChars: number): string {
   return cut.replace(/[\s,;:\-]+$/, '').trim();
 }
 
+const IMG_TAG_RE = /<img\b[^>]*>/gi;
+const IFRAME_TAG_RE = /<iframe\b[^>]*>/gi;
+const VIDEO_SOURCE_TAG_RE = /<(?:video|source)\b[^>]*>/gi;
+const ANCHOR_TAG_RE = /<a\b[^>]*>/gi;
+const NOISE_IMG_RE = /(?:avatar|icon|logo|emoji|sprite|1x1|pixel|badge|spinner|placeholder|gravatar)/i;
+const MAX_EXTRACTED_IMAGES = 12;
+const MAX_EXTRACTED_VIDEOS = 8;
+
+function extractAllImages(
+  containerHtml: string,
+  coverImage: string | null,
+  pageUrl: string,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string | undefined) => {
+    if (!raw || out.length >= MAX_EXTRACTED_IMAGES) return;
+    const first = raw.includes(',') && !raw.includes('http') ? raw : raw;
+    const resolved = resolveHttpImageUrl(first, pageUrl);
+    if (!resolved) return;
+    if (NOISE_IMG_RE.test(resolved)) return;
+    const key = resolved.split('#')[0]!.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(resolved);
+  };
+
+  if (coverImage) push(coverImage);
+
+  IMG_TAG_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = IMG_TAG_RE.exec(containerHtml)) !== null && out.length < MAX_EXTRACTED_IMAGES) {
+    const attrs = parseAttrs(m[0]);
+    const widthAttr = Number(attrs['width'] ?? 0);
+    const heightAttr = Number(attrs['height'] ?? 0);
+    if (
+      (widthAttr > 0 && widthAttr < 120) ||
+      (heightAttr > 0 && heightAttr < 80)
+    ) {
+      continue;
+    }
+    const srcsetFirst = (attrs['srcset'] ?? '').split(',')[0]?.trim().split(/\s+/)[0];
+    const candidate = attrs['data-src'] || attrs['data-original'] || attrs['src'] || srcsetFirst;
+    push(candidate);
+  }
+  return out;
+}
+
+function normalizeVideoLink(rawUrl: string, pageUrl: string, title?: string): ExtractedVideoLink | null {
+  const trimmed = decodeXmlEntities(String(rawUrl ?? '')).trim();
+  if (!trimmed || /^data:|^javascript:/i.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed, pageUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+
+  if (
+    host === 'youtube.com' ||
+    host === 'm.youtube.com' ||
+    host === 'youtube-nocookie.com' ||
+    host === 'youtu.be'
+  ) {
+    let vid = '';
+    if (host === 'youtu.be') {
+      vid = parsed.pathname.split('/').filter(Boolean)[0] ?? '';
+    } else {
+      vid =
+        parsed.searchParams.get('v') ??
+        (/^\/(?:embed|shorts|live|v)\/([A-Za-z0-9_-]{6,24})/i.exec(parsed.pathname)?.[1] ?? '');
+    }
+    if (vid && /^[A-Za-z0-9_-]{6,24}$/.test(vid)) {
+      return {
+        url: `https://www.youtube.com/watch?v=${vid}`,
+        title: title?.trim() || undefined,
+        platform: 'youtube',
+      };
+    }
+    return null;
+  }
+
+  if (host === 'vimeo.com' || host === 'player.vimeo.com') {
+    const m = /\/(?:video\/)?(\d{5,15})/.exec(parsed.pathname);
+    if (m?.[1]) {
+      return {
+        url: `https://vimeo.com/${m[1]}`,
+        title: title?.trim() || undefined,
+        platform: 'vimeo',
+      };
+    }
+    return null;
+  }
+
+  if (/\.(?:mp4|webm|m3u8)(?:$|\?)/i.test(parsed.pathname)) {
+    return {
+      url: parsed.toString(),
+      title: title?.trim() || undefined,
+      platform: 'video',
+    };
+  }
+  return null;
+}
+
+function extractAllVideoLinks(containerHtml: string, pageUrl: string): ExtractedVideoLink[] {
+  const out: ExtractedVideoLink[] = [];
+  const seen = new Set<string>();
+  const push = (link: ExtractedVideoLink | null) => {
+    if (!link || out.length >= MAX_EXTRACTED_VIDEOS) return;
+    const key = link.url.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(link);
+  };
+
+  for (const re of [IFRAME_TAG_RE, VIDEO_SOURCE_TAG_RE]) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(containerHtml)) !== null && out.length < MAX_EXTRACTED_VIDEOS) {
+      const attrs = parseAttrs(m[0]);
+      push(normalizeVideoLink(attrs['src'] || attrs['data-src'] || '', pageUrl, attrs['title']));
+    }
+  }
+
+  ANCHOR_TAG_RE.lastIndex = 0;
+  let am: RegExpExecArray | null;
+  while ((am = ANCHOR_TAG_RE.exec(containerHtml)) !== null && out.length < MAX_EXTRACTED_VIDEOS) {
+    const attrs = parseAttrs(am[0]);
+    if (attrs['href']) {
+      push(normalizeVideoLink(attrs['href'], pageUrl, attrs['title']));
+    }
+  }
+  return out;
+}
+
 export function extractArticleFromHtml(
   html: string,
   pageUrl: string,
@@ -140,7 +285,10 @@ export function extractArticleFromHtml(
     ARTICLE_CONTAINER_RE.exec(cleanedDoc) ??
     MAIN_CONTAINER_RE.exec(cleanedDoc) ??
     BODY_CONTAINER_RE.exec(cleanedDoc);
-  const container = (containerMatch?.[1] ?? cleanedDoc).replace(BLOCK_STRIP_RE, ' ');
+  const rawContainer = containerMatch?.[1] ?? cleanedDoc;
+  const imageUrls = extractAllImages(rawContainer, imageUrl, pageUrl);
+  const videoLinks = extractAllVideoLinks(rawContainer, pageUrl);
+  const container = rawContainer.replace(BLOCK_STRIP_RE, ' ');
 
   const blocks: string[] = [];
   const seen = new Set<string>();
@@ -179,6 +327,8 @@ export function extractArticleFromHtml(
   return {
     url: pageUrl,
     imageUrl,
+    imageUrls,
+    videoLinks,
     text: capped,
     chars: capped.length,
   };

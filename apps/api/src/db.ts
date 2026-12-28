@@ -438,6 +438,30 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 13,
+    name: '013_news_tags_media_profiles',
+    sql: '',
+    run: (db) => {
+      const cols = new Set(
+        (db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>).map(
+          (c) => c.name,
+        ),
+      );
+      if (!cols.has('tags_json')) {
+        db.exec(`ALTER TABLE news_clusters ADD COLUMN tags_json TEXT;`);
+      }
+      if (!cols.has('media_images_json')) {
+        db.exec(`ALTER TABLE news_clusters ADD COLUMN media_images_json TEXT;`);
+      }
+      if (!cols.has('media_videos_json')) {
+        db.exec(`ALTER TABLE news_clusters ADD COLUMN media_videos_json TEXT;`);
+      }
+      if (!cols.has('editorial_profile')) {
+        db.exec(`ALTER TABLE news_clusters ADD COLUMN editorial_profile TEXT;`);
+      }
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

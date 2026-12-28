@@ -27,6 +27,8 @@ interface NewsDetailDrawerProps {
   viewParam?: 'news' | 'vn' | 'interests';
   isSaved?: boolean;
   onToggleSave?: (id: string) => void;
+  onSelectCluster?: (id: string) => void;
+  onFilterByTag?: (tag: string) => void;
   onClose: () => void;
 }
 
@@ -411,6 +413,8 @@ export function NewsDetailDrawer({
   viewParam = 'news',
   isSaved = false,
   onToggleSave,
+  onSelectCluster,
+  onFilterByTag,
   onClose,
 }: NewsDetailDrawerProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -607,6 +611,79 @@ export function NewsDetailDrawer({
             </section>
           )}
 
+          {cluster.tags && cluster.tags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {cluster.tags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => onFilterByTag?.(tag)}
+                  className="rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {(() => {
+            const gallery = (cluster.media_images ?? []).filter(
+              (u) => isSafeHttpsUrl(u) && u !== cluster.hero_image_url,
+            );
+            if (gallery.length === 0) return null;
+            return (
+              <section aria-label="Thư viện ảnh trong bài" className="space-y-2">
+                <h3 className="type-small font-semibold text-[var(--text-secondary)]">
+                  Hình ảnh đính kèm ({gallery.length})
+                </h3>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {gallery.slice(0, 9).map((url) => (
+                    <a
+                      key={url}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)]"
+                    >
+                      <img
+                        src={url}
+                        alt={cluster.headline_vi}
+                        loading="lazy"
+                        className="h-32 w-full object-cover"
+                      />
+                    </a>
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
+
+          {cluster.media_videos && cluster.media_videos.length > (hasVideo ? 1 : 0) && (
+            <section aria-label="Video đính kèm" className="space-y-1.5">
+              <h3 className="type-small font-semibold text-[var(--text-secondary)]">
+                Video đính kèm ({cluster.media_videos.length})
+              </h3>
+              <ul className="space-y-1 text-[13px]">
+                {cluster.media_videos.map((vid) => (
+                  <li key={vid.url}>
+                    <a
+                      href={vid.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[var(--accent-text)] hover:underline"
+                    >
+                      <ExternalLink size={13} strokeWidth={1.5} className="shrink-0" />
+                      <span>
+                        {vid.platform ? `[${vid.platform}] ` : ''}
+                        {vid.title || vid.url}
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {keyPoints.length > 0 && (
             <section
               aria-label="Điểm chính"
@@ -701,6 +778,40 @@ export function NewsDetailDrawer({
           )}
 
           {!isVn && cluster.deep_analysis && <NewsDeepAnalysisSection da={cluster.deep_analysis} />}
+
+          {cluster.related_articles && cluster.related_articles.length > 0 && (
+            <section
+              aria-label="Tin liên quan"
+              className="space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-3.5"
+            >
+              <h3 className="type-small font-semibold text-[var(--text-primary)]">
+                Tin liên quan ({cluster.related_articles.length})
+              </h3>
+              <ul className="divide-y divide-[var(--border-hairline)]">
+                {cluster.related_articles.map((rel) => (
+                  <li key={rel.id} className="py-2 first:pt-0 last:pb-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectCluster?.(rel.id)}
+                      className="w-full text-left"
+                    >
+                      <div className="text-[13px] font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)]">
+                        {rel.headline_vi}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                        <span>{rel.category}</span>
+                        <span>{rel.region === 'vn' ? 'Việt Nam' : 'Quốc tế'}</span>
+                        <span className="num-tabular">{formatUpdatedTimeVi(rel.updated_at)}</span>
+                        {(rel.tags ?? []).slice(0, 3).map((t) => (
+                          <span key={t}>#{t}</span>
+                        ))}
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <footer className="flex flex-wrap items-center justify-between gap-2 pb-4 text-[12px] text-[var(--text-muted)]">
             <span>

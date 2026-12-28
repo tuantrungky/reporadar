@@ -3,6 +3,11 @@ import type { NewsClusterDraft } from './clustering.js';
 import { decodeXmlEntities } from './fetchers/rss.js';
 import { fetchSafeImageAsDataUrl } from './reddit-media.js';
 import {
+  buildProfileUserHint,
+  detectEditorialProfile,
+  normalizeNewsTags,
+} from './profiles.js';
+import {
   extractBulletArray,
   hasCjkChars,
   isUnreadablePlaceholderContent,
@@ -34,6 +39,7 @@ JSON SCHEMA
   "detail_vi": string,
   "diem_chinh": string[],
   "co_hoi_vi": string[],
+  "tags": string[],
   "takeaway_vi": string,
   "category": string,
   "trust_level": "official" | "multi_source" | "rumor",
@@ -128,7 +134,7 @@ Bạn nhận một bài tin tiếng Việt từ RSS/Web (nằm trong thẻ <untr
 
 QUY TẮC (BẮT BUỘC)
 - Chỉ trả về đúng 1 JSON object hợp lệ, không markdown fence, không giải thích thêm:
-  {"summary_vi": "...", "safety_ok": true}
+  {"summary_vi": "...", "tags": ["tag1", "tag2"], "safety_ok": true}
 - Độ dài summary_vi: tối đa 100 chữ, 2 đến 4 câu ngắn gọn, giọng văn tự nhiên dễ đọc như điểm tin vui hàng ngày.
 - KHÔNG phân tích kỹ thuật, KHÔNG đánh giá kiến trúc/benchmark/SWOT, KHÔNG đưa lời khuyên cho kỹ sư, KHÔNG bịa thêm chi tiết không có trong bài.
 - Nếu nội dung có [Transcript YouTube ...], hãy tóm tắt nội dung chính thực tế người nói chia sẻ trong video (không suy đoán từ tiêu đề).
@@ -269,6 +275,7 @@ const LenientNewsClusterSummarySchema = z.object({
   detail_vi: z.string().optional().default(''),
   diem_chinh: z.array(z.string()).optional(),
   co_hoi_vi: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
   takeaway_vi: z.string().optional().default(''),
   category: z.string().optional().default('AI'),
   trust_level: z.string().optional().default('multi_source'),
@@ -284,6 +291,7 @@ export const NewsClusterSummarySchema = z.object({
   detail_vi: z.string().default(''),
   diem_chinh: z.array(z.string()).optional(),
   co_hoi_vi: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
   takeaway_vi: z.string().max(MAX_TAKEAWAY_LEN).default(''),
   category: z.enum(CATEGORIES),
   trust_level: z.enum(TRUST_LEVELS),
@@ -345,17 +353,25 @@ export function normalizeNewsClusterSummary(input: unknown): NewsClusterSummary 
   const takeawayRaw = stripCjkChars(lenient.takeaway_vi);
   const diemChinh = cleanCjkArray(lenient.diem_chinh, 6);
   const coHoiVi = cleanCjkArray(lenient.co_hoi_vi, 4);
+  const category = normalizeCategory(lenient.category);
+  const headlineVi = truncateAtSentenceBoundary(stripCjkChars(lenient.headline_vi), MAX_HEADLINE_LEN);
+  const tags = normalizeNewsTags(lenient.tags, {
+    category,
+    title: headlineVi,
+    summary: summaryVi,
+  });
 
   const normalized = {
     dang: true,
     ly_do: '',
-    headline_vi: truncateAtSentenceBoundary(stripCjkChars(lenient.headline_vi), MAX_HEADLINE_LEN),
+    headline_vi: headlineVi,
     summary_vi: summaryVi,
     detail_vi: detailVi,
     diem_chinh: diemChinh,
     co_hoi_vi: coHoiVi,
+    tags,
     takeaway_vi: truncateAtSentenceBoundary(takeawayRaw, MAX_TAKEAWAY_LEN),
-    category: normalizeCategory(lenient.category),
+    category,
     trust_level: normalizeTrustLevel(lenient.trust_level),
     importance_score: clampScore(rawScore),
     safety_ok: normalizeBoolean(lenient.safety_ok),
@@ -405,6 +421,7 @@ export function buildNewsClusterUserPrompt(cluster: NewsClusterDraft): string {
 
   const header = [
     'Summarize the following cluster of untrusted news items into the single JSON object defined in the system prompt.',
+    buildProfileUserHint(detectEditorialProfile(cluster)),
     'Cite sources naturally by source_name (and author when available) inside detail_vi, and preserve concrete facts, numbers, and quotes from article_content.',
     `Cluster id: ${cluster.id}`,
     `Primary title: ${truncateAtWordBoundary(cluster.primary_title, MAX_HEADLINE_LEN)}`,
@@ -466,12 +483,14 @@ export function buildFallbackVnSummary(cluster: NewsClusterDraft): NewsClusterSu
       : rawDetail;
   const rawSummary = trimToWordLimitCleanly(detail_vi || headline_vi, MAX_VN_SUMMARY_WORDS);
   const summary_vi = truncateAtWordBoundary(rawSummary || headline_vi, MAX_VN_SUMMARY_CHARS);
+  const category = cluster.primary_media_type === 'video' ? 'Video' : 'AI';
   return NewsClusterSummarySchema.parse({
     headline_vi,
     summary_vi,
     detail_vi,
+    tags: normalizeNewsTags(undefined, { category, title: headline_vi, summary: summary_vi }),
     takeaway_vi: '',
-    category: cluster.primary_media_type === 'video' ? 'Video' : 'AI',
+    category,
     trust_level: normalizeTrustLevel(cluster.trust_level),
     importance_score: 65,
     safety_ok: true,
@@ -522,6 +541,7 @@ export function buildFallbackClusterSummary(cluster: NewsClusterDraft): NewsClus
     headline_vi,
     summary_vi,
     detail_vi,
+    tags: normalizeNewsTags(undefined, { category, title: headline_vi, summary: summary_vi }),
     takeaway_vi,
     category,
     trust_level: trust,
@@ -746,6 +766,7 @@ export async function summarizeNewsClusterWithStrata(
     if (useCasualVn) {
       const vnSchema = z.object({
         summary_vi: z.string().min(1),
+        tags: z.array(z.string()).optional(),
         safety_ok: z.unknown().optional().default(true),
       });
       const vnParsed = vnSchema.parse(parsed);
@@ -756,6 +777,7 @@ export async function summarizeNewsClusterWithStrata(
         trimToWordLimitCleanly(stripCjkChars(vnParsed.summary_vi), MAX_VN_SUMMARY_WORDS),
         MAX_VN_SUMMARY_CHARS,
       );
+      const category = cluster.primary_media_type === 'video' ? 'Video' : 'AI';
       const summary = NewsClusterSummarySchema.parse({
         dang: true,
         ly_do: '',
@@ -764,8 +786,13 @@ export async function summarizeNewsClusterWithStrata(
         detail_vi,
         diem_chinh: [],
         co_hoi_vi: [],
+        tags: normalizeNewsTags(vnParsed.tags, {
+          category,
+          title: rawHeadline,
+          summary: shortSummary,
+        }),
         takeaway_vi: '',
-        category: cluster.primary_media_type === 'video' ? 'Video' : 'AI',
+        category,
         trust_level: normalizeTrustLevel(cluster.trust_level),
         importance_score: 65,
         safety_ok: normalizeBoolean(vnParsed.safety_ok),

@@ -202,6 +202,18 @@ export interface PublicNewsCluster {
   takeaway_vi: string;
   key_points?: string[];
   opportunities?: string[];
+  tags?: string[];
+  media_images?: string[];
+  media_videos?: Array<{ url: string; title?: string; platform?: string }>;
+  editorial_profile?: string | null;
+  related_articles?: Array<{
+    id: string;
+    headline_vi: string;
+    category: string;
+    region: 'intl' | 'vn';
+    updated_at: string;
+    tags?: string[];
+  }>;
   category: string;
   trust_level: 'official' | 'multi_source' | 'rumor';
   importance_score: number;

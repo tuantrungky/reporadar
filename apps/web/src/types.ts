@@ -687,6 +687,10 @@ export interface NewsClusterItem {
   detail_vi?: string;
   key_points?: string[];
   opportunities?: string[];
+  tags?: string[];
+  media_images?: string[];
+  media_videos?: Array<{ url: string; title?: string; platform?: string }>;
+  editorial_profile?: string | null;
   takeaway_vi: string;
   category: string;
   trust_level: NewsTrustLevel;

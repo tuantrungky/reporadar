@@ -154,6 +154,7 @@ export function NewsTab({
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   const [kindFilter, setKindFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [tagFilter, setTagFilter] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
@@ -289,8 +290,11 @@ export function NewsTab({
       if (mediaFilter !== 'all' && c.primary_media_type !== mediaFilter) return false;
       if (kindFilter !== 'all' && !c.source_links.some((s) => s.kind === kindFilter)) return false;
       if (sourceFilter !== 'all' && !c.source_links.some((s) => s.source_id === sourceFilter)) return false;
+      if (tagFilter && !(c.tags ?? []).some((t) => t.toLowerCase() === tagFilter.toLowerCase())) {
+        return false;
+      }
       if (q) {
-        const hay = `${c.headline_vi} ${c.summary_vi} ${c.takeaway_vi} ${c.category}`.toLowerCase();
+        const hay = `${c.headline_vi} ${c.summary_vi} ${c.takeaway_vi} ${c.category} ${(c.tags ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -302,7 +306,7 @@ export function NewsTab({
       if (Number.isFinite(tb) && Number.isFinite(ta) && tb !== ta) return tb - ta;
       return b.importance_score - a.importance_score;
     });
-  }, [regionClusters, mediaFilter, kindFilter, sourceFilter, searchQuery]);
+  }, [regionClusters, mediaFilter, kindFilter, sourceFilter, tagFilter, searchQuery]);
 
   const focusedCluster = useMemo(() => {
     if (!initialFocusId || !snapshot) return null;
@@ -557,6 +561,19 @@ export function NewsTab({
         </div>
       )}
 
+      {tagFilter && (
+        <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3 py-2 text-[12px] text-[var(--accent-text)]">
+          <span>Đang lọc theo tag: <strong>#{tagFilter}</strong></span>
+          <button
+            type="button"
+            onClick={() => setTagFilter('')}
+            className="shrink-0 font-medium underline"
+          >
+            Xóa lọc tag
+          </button>
+        </div>
+      )}
+
       {/* Clusters List */}
       {filteredClusters.length === 0 ? (
         <div className="py-8 text-[13px] text-[var(--text-muted)]">
@@ -607,6 +624,28 @@ export function NewsTab({
                     {cluster.summary_vi}
                   </p>
 
+                  {cluster.tags && cluster.tags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {cluster.tags.slice(0, 4).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setTagFilter((prev) => (prev === tag ? '' : tag));
+                          }}
+                          className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+                            tagFilter === tag
+                              ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          #{tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {hasVideo && cluster.video_embed_url && (
                     <div className="max-w-xl pt-1">
                       <YoutubeLitePlayer
@@ -651,6 +690,16 @@ export function NewsTab({
         viewParam={interestOnly ? 'interests' : region === 'vn' ? 'vn' : 'news'}
         isSaved={drawerCluster ? activeSavedNewsIds.has(drawerCluster.id) : false}
         onToggleSave={handleToggleSaveNews}
+        onSelectCluster={(nextId) => {
+          const found = snapshot?.clusters.find((c) => c.id === nextId) ?? null;
+          if (found) {
+            handleOpenCluster(found);
+          }
+        }}
+        onFilterByTag={(tag) => {
+          setTagFilter(tag);
+          handleCloseDrawer();
+        }}
         onClose={handleCloseDrawer}
       />
     </div>

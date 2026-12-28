@@ -32,6 +32,8 @@ import {
   buildNewsObsidianNote,
   putObsidianVaultNote,
 } from '../../../worker/obsidian/export.js';
+import { detectEditorialProfile, normalizeNewsTags } from '../../../worker/news/profiles.js';
+import { findRelatedNewsClusters } from '../../../worker/news/related.js';
 import { buildCineticNewsBrief } from '../../../worker/video/cinetic-brief.js';
 import {
   enrichClusterDraftFromWeb,
@@ -276,6 +278,12 @@ function mapClusterRow(row: Row | undefined) {
     detail_vi: decodeXmlEntities(String(row.detail_vi ?? '')),
     key_points: parseSafeJsonArray<string>(row.key_points_json).map((s) => String(s)),
     opportunities: parseSafeJsonArray<string>(row.opportunities_json).map((s) => String(s)),
+    tags: parseSafeJsonArray<string>(row.tags_json).map((s) => String(s)),
+    media_images: parseSafeJsonArray<string>(row.media_images_json).map((s) => String(s)),
+    media_videos: parseSafeJsonArray<{ url: string; title?: string; platform?: string }>(
+      row.media_videos_json,
+    ).filter((v) => Boolean(v && typeof v.url === 'string')),
+    editorial_profile: row.editorial_profile ? String(row.editorial_profile) : null,
     takeaway_vi: decodeXmlEntities(String(row.takeaway_vi ?? '')),
     category: String(row.category ?? 'AI'),
     trust_level: (row.trust_level ?? 'multi_source') as NewsTrustLevel,
@@ -424,6 +432,7 @@ export function createNewsRouter(
       const interestOnly = c.req.query('interest') === 'true';
       const sourceIdParam = (c.req.query('source_id') ?? '').trim();
       const sourceKindParam = (c.req.query('kind') ?? '').trim();
+      const tagParam = (c.req.query('tag') ?? '').trim().toLowerCase().replace(/^#+/, '');
       const q = (c.req.query('q') ?? '').trim();
       const sortParam = c.req.query('sort') ?? 'recent';
       const includeExpired = c.req.query('include_expired') === 'true';
@@ -504,6 +513,10 @@ export function createNewsRouter(
       if (sourceKindParam && sourceKindParam !== 'all') {
         where.push('source_links_json LIKE ?');
         params.push(`%"kind":"${sourceKindParam.replace(/[%_\\"]/g, '')}"%`);
+      }
+      if (tagParam) {
+        where.push("LOWER(COALESCE(tags_json, '')) LIKE ?");
+        params.push(`%"${tagParam.replace(/[%_\\"]/g, '')}"%`);
       }
       if (q) {
         where.push(
@@ -959,6 +972,10 @@ export function createNewsRouter(
            source_links_json = ?,
            key_points_json = COALESCE(?, key_points_json),
            opportunities_json = COALESCE(?, opportunities_json),
+           tags_json = COALESCE(?, tags_json),
+           media_images_json = COALESCE(?, media_images_json),
+           media_videos_json = COALESCE(?, media_videos_json),
+           editorial_profile = COALESCE(?, editorial_profile),
            updated_at = ?
        WHERE id = ?`,
     ).run(
@@ -977,6 +994,10 @@ export function createNewsRouter(
       JSON.stringify(enrichedLinks),
       summary.diem_chinh?.length ? JSON.stringify(summary.diem_chinh) : null,
       summary.co_hoi_vi?.length ? JSON.stringify(summary.co_hoi_vi) : null,
+      summary.tags?.length ? JSON.stringify(summary.tags) : null,
+      draft.media_images?.length ? JSON.stringify(draft.media_images) : null,
+      draft.media_videos?.length ? JSON.stringify(draft.media_videos) : null,
+      detectEditorialProfile(draft),
       nowIso,
       id,
     );
@@ -2265,6 +2286,7 @@ export function createNewsRouter(
       video_embed_url: z.union([z.string().trim().url().max(1000), z.literal(''), z.null()]).optional(),
       key_points: z.array(z.string().trim().min(1).max(400)).max(10).optional(),
       opportunities: z.array(z.string().trim().min(1).max(400)).max(10).optional(),
+      tags: z.array(z.string().trim().min(1).max(32)).max(8).optional(),
       is_interest: z.boolean().optional(),
       status: z.enum(['published', 'pending', 'hidden']).optional(),
     });
@@ -2308,6 +2330,9 @@ export function createNewsRouter(
     if (d.video_embed_url !== undefined) push('video_embed_url', d.video_embed_url ? d.video_embed_url : null);
     if (d.key_points !== undefined) push('key_points_json', JSON.stringify(d.key_points));
     if (d.opportunities !== undefined) push('opportunities_json', JSON.stringify(d.opportunities));
+    if (d.tags !== undefined) {
+      push('tags_json', JSON.stringify(normalizeNewsTags(d.tags)));
+    }
     if (d.is_interest !== undefined) push('is_interest', d.is_interest ? 1 : 0);
     if (d.status !== undefined) push('status', d.status);
     push('updated_at', new Date().toISOString());
@@ -2315,6 +2340,46 @@ export function createNewsRouter(
     db.prepare(`UPDATE news_clusters SET ${sets.join(', ')} WHERE id = ?`).run(...params, id);
     const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
     return c.json({ ok: true, id, item: mapClusterRow(row) });
+  });
+
+  router.get('/clusters/:id/related', (c) => {
+    const id = c.req.param('id');
+    const targetRow = db
+      .prepare(
+        `SELECT id, headline_vi, category, region, status, updated_at, tags_json
+           FROM news_clusters WHERE id = ?`,
+      )
+      .get(id) as Row | undefined;
+    if (!targetRow) {
+      return c.json({ ok: false, error: 'Cluster not found', items: [] }, 404);
+    }
+
+    const candidateRows = db
+      .prepare(
+        `SELECT id, headline_vi, category, region, status, updated_at, tags_json
+           FROM news_clusters
+          WHERE status != 'hidden' AND id != ?
+          ORDER BY updated_at DESC
+          LIMIT 250`,
+      )
+      .all(id) as Row[];
+
+    const toCandidate = (r: Row) => ({
+      id: String(r.id),
+      headline_vi: decodeXmlEntities(String(r.headline_vi ?? '')),
+      category: String(r.category ?? 'AI'),
+      region: (r.region === 'vn' ? 'vn' : 'intl') as NewsRegion,
+      status: String(r.status ?? 'published'),
+      updated_at: String(r.updated_at ?? ''),
+      tags: parseSafeJsonArray<string>(r.tags_json).map(String),
+    });
+
+    const items = findRelatedNewsClusters(
+      toCandidate(targetRow),
+      candidateRows.map(toCandidate),
+      5,
+    );
+    return c.json({ ok: true, items });
   });
 
   router.patch('/clusters/:id/interest', async (c) => {

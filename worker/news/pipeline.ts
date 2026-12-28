@@ -13,6 +13,7 @@ import { fetchRedditPostEnrichment } from './reddit-media.js';
 import { SafeFetchError } from './safe-fetch.js';
 import { evaluateAiSlopMedia } from './slop-filter.js';
 import { fetchYoutubeTranscript } from './youtube-transcript.js';
+import { detectEditorialProfile } from './profiles.js';
 import {
   buildFallbackClusterSummary,
   summarizeNewsClusterWithStrata,
@@ -292,6 +293,30 @@ export async function enrichClusterDraftFromWeb(
   let foundHeroImage = false;
   let youtubeTranscriptFound = false;
 
+  const collectedImages: string[] = [...(draft.media_images ?? [])];
+  const seenImages = new Set(collectedImages.map((u) => u.toLowerCase()));
+  const pushImage = (url: string | null | undefined) => {
+    const clean = (url ?? '').trim();
+    if (!clean || !/^https?:\/\//i.test(clean) || collectedImages.length >= 12) return;
+    const key = clean.split('#')[0]!.toLowerCase();
+    if (seenImages.has(key)) return;
+    seenImages.add(key);
+    collectedImages.push(clean);
+  };
+  if (draft.hero_image_url) pushImage(draft.hero_image_url);
+
+  const collectedVideos: Array<{ url: string; title?: string; platform?: string }> = [
+    ...(draft.media_videos ?? []),
+  ];
+  const seenVideos = new Set(collectedVideos.map((v) => v.url.toLowerCase()));
+  const pushVideo = (v: { url: string; title?: string; platform?: string } | null | undefined) => {
+    if (!v || !v.url || !/^https?:\/\//i.test(v.url) || collectedVideos.length >= 8) return;
+    const key = v.url.toLowerCase();
+    if (seenVideos.has(key)) return;
+    seenVideos.add(key);
+    collectedVideos.push(v);
+  };
+
   const updateItemStmt = db.prepare(`
     UPDATE news_items
     SET summary_raw = CASE WHEN LENGTH(?) > LENGTH(COALESCE(summary_raw, '')) THEN ? ELSE summary_raw END,
@@ -330,6 +355,8 @@ export async function enrichClusterDraftFromWeb(
           draft.hero_image_url = yt.thumbnailUrl;
           foundHeroImage = true;
         }
+        pushImage(yt.thumbnailUrl);
+        pushVideo({ url: yt.videoUrl, title: yt.title ?? item.title, platform: 'youtube' });
 
         const shouldReplaceSummary =
           Boolean(yt.transcript) ||
@@ -375,6 +402,8 @@ export async function enrichClusterDraftFromWeb(
           draft.hero_image_url = redditData.imageUrl;
           foundHeroImage = true;
         }
+        for (const img of redditData.imageUrls ?? []) pushImage(img);
+        for (const vid of redditData.videoLinks ?? []) pushVideo(vid);
         if (redditData.youtubeEmbedUrl && !draft.video_embed_url) {
           item.embed_url = redditData.youtubeEmbedUrl;
           draft.video_embed_url = redditData.youtubeEmbedUrl;
@@ -392,6 +421,8 @@ export async function enrichClusterDraftFromWeb(
           if (extArticle?.text) {
             combinedText = `${combinedText}\n\nNội dung bài gốc (${redditData.externalUrl}):\n${extArticle.text}`.slice(0, 4500);
           }
+          for (const img of extArticle?.imageUrls ?? []) pushImage(img);
+          for (const vid of extArticle?.videoLinks ?? []) pushVideo(vid);
           if (!draft.hero_image_url && extArticle?.imageUrl) {
             item.thumbnail_url = extArticle.imageUrl;
             draft.hero_image_url = extArticle.imageUrl;
@@ -455,6 +486,8 @@ export async function enrichClusterDraftFromWeb(
         foundHeroImage = true;
       }
     }
+    for (const img of extracted.imageUrls ?? []) pushImage(img);
+    for (const vid of extracted.videoLinks ?? []) pushVideo(vid);
     if (item.id && (nextText || extracted.imageUrl)) {
       try {
         updateItemStmt.run(nextText, nextText, extracted.imageUrl, item.id);
@@ -464,6 +497,8 @@ export async function enrichClusterDraftFromWeb(
     }
   }
 
+  if (collectedImages.length > 0) draft.media_images = collectedImages;
+  if (collectedVideos.length > 0) draft.media_videos = collectedVideos;
   return { enrichedTextCount, foundHeroImage, youtubeTranscriptFound };
 }
 
@@ -867,9 +902,9 @@ export async function runNewsSyncPipeline(
       id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
       importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
       primary_media_type, hero_image_url, video_embed_url, source_links_json,
-      key_points_json, opportunities_json,
+      key_points_json, opportunities_json, tags_json, media_images_json, media_videos_json, editorial_profile,
       status, expires_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       region = excluded.region,
       headline_vi = excluded.headline_vi,
@@ -887,6 +922,10 @@ export async function runNewsSyncPipeline(
       source_links_json = excluded.source_links_json,
       key_points_json = COALESCE(excluded.key_points_json, news_clusters.key_points_json),
       opportunities_json = COALESCE(excluded.opportunities_json, news_clusters.opportunities_json),
+      tags_json = COALESCE(excluded.tags_json, news_clusters.tags_json),
+      media_images_json = COALESCE(excluded.media_images_json, news_clusters.media_images_json),
+      media_videos_json = COALESCE(excluded.media_videos_json, news_clusters.media_videos_json),
+      editorial_profile = COALESCE(excluded.editorial_profile, news_clusters.editorial_profile),
       status = excluded.status,
       expires_at = excluded.expires_at,
       updated_at = excluded.updated_at
@@ -929,6 +968,10 @@ export async function runNewsSyncPipeline(
         JSON.stringify(draft.source_links),
         summary.diem_chinh?.length ? JSON.stringify(summary.diem_chinh) : null,
         summary.co_hoi_vi?.length ? JSON.stringify(summary.co_hoi_vi) : null,
+        summary.tags?.length ? JSON.stringify(summary.tags) : null,
+        draft.media_images?.length ? JSON.stringify(draft.media_images) : null,
+        draft.media_videos?.length ? JSON.stringify(draft.media_videos) : null,
+        detectEditorialProfile(draft),
         status,
         expiresAtIso,
         nowIso,

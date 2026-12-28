@@ -33,6 +33,8 @@ export interface NewsClusterDraft {
   primary_media_type: NewsMediaType;
   hero_image_url: string | null;
   video_embed_url: string | null;
+  media_images?: string[];
+  media_videos?: Array<{ url: string; title?: string; platform?: string }>;
   items: ClusterableNewsItem[];
   vn_matches: ClusterableNewsItem[];
   vn_match_count: number;

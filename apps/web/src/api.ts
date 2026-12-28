@@ -484,6 +484,7 @@ export function fetchNewsClusters(params: {
   trust?: 'all' | 'official' | 'multi_source' | 'rumor';
   source_id?: string;
   kind?: 'all' | NewsSourceKind;
+  tag?: string;
   q?: string;
   sort?: 'vn_gap' | 'importance' | 'recent';
 }): Promise<NewsClustersResponse> {
@@ -495,6 +496,7 @@ export function fetchNewsClusters(params: {
   if (params.trust) qs.set('trust', params.trust);
   if (params.source_id && params.source_id !== 'all') qs.set('source_id', params.source_id);
   if (params.kind && params.kind !== 'all') qs.set('kind', params.kind);
+  if (params.tag) qs.set('tag', params.tag);
   if (params.q) qs.set('q', params.q);
   if (params.sort) qs.set('sort', params.sort);
   return requestJson<NewsClustersResponse>(`/api/news/clusters?${qs.toString()}`);
@@ -738,8 +740,27 @@ export interface UpdateNewsClusterPayload {
   video_embed_url?: string | null;
   key_points?: string[];
   opportunities?: string[];
+  tags?: string[];
   is_interest?: boolean;
   status?: NewsClusterStatus;
+}
+
+export interface RelatedNewsItem {
+  id: string;
+  headline_vi: string;
+  category: string;
+  region: NewsRegion;
+  updated_at: string;
+  tags: string[];
+  score: number;
+}
+
+export function fetchRelatedNewsClusters(
+  id: string,
+): Promise<{ ok: boolean; items: RelatedNewsItem[] }> {
+  return requestJson<{ ok: boolean; items: RelatedNewsItem[] }>(
+    `/api/news/clusters/${encodeURIComponent(id)}/related`,
+  );
 }
 
 export function updateNewsCluster(

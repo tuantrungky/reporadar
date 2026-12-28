@@ -13,7 +13,9 @@ export interface RedditPostEnrichment {
   postUrl: string;
   externalUrl: string | null;
   imageUrl: string | null;
+  imageUrls: string[];
   videoUrl: string | null;
+  videoLinks: Array<{ url: string; title?: string; platform?: string }>;
   youtubeEmbedUrl: string | null;
   isVideo: boolean;
   selftext: string;
@@ -133,6 +135,66 @@ function pickHighResRedditImage(post: Record<string, unknown>): string | null {
   return null;
 }
 
+function pickAllRedditImages(post: Record<string, unknown>, primary: string | null): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string | null | undefined) => {
+    if (!raw || out.length >= 12) return;
+    const clean = unescapeRedditUrl(raw);
+    if (!clean) return;
+    const key = clean.split('#')[0]!.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+
+  const dest = unescapeRedditUrl(
+    typeof post.url_overridden_by_dest === 'string' ? post.url_overridden_by_dest : null,
+  );
+  if (dest) {
+    try {
+      const h = new URL(dest).hostname.toLowerCase();
+      if (h === 'i.redd.it' || DIRECT_IMAGE_EXT_RE.test(dest)) push(dest);
+    } catch {
+      // ignore
+    }
+  }
+
+  // Gallery items preserve exact Reddit carousel order (push BEFORE fallback primary!)
+  const gallery = post.gallery_data as { items?: Array<{ media_id?: string }> } | undefined;
+  const mediaMeta = post.media_metadata as Record<
+    string,
+    { status?: string; s?: { u?: string; gif?: string } }
+  > | undefined;
+  if (gallery?.items && Array.isArray(gallery.items) && mediaMeta && typeof mediaMeta === 'object') {
+    for (const item of gallery.items) {
+      const mid = item?.media_id;
+      if (!mid) continue;
+      const entry = mediaMeta[mid];
+      if (entry && entry.status === 'valid') {
+        push(entry.s?.u ?? entry.s?.gif);
+      }
+    }
+  }
+  if (primary) push(primary);
+  if (mediaMeta && typeof mediaMeta === 'object') {
+    for (const entry of Object.values(mediaMeta)) {
+      if (entry && entry.status === 'valid') {
+        push(entry.s?.u ?? entry.s?.gif);
+      }
+    }
+  }
+
+  const preview = post.preview as { images?: Array<{ source?: { url?: string } }> } | undefined;
+  if (Array.isArray(preview?.images)) {
+    for (const img of preview.images) {
+      push(img?.source?.url);
+    }
+  }
+
+  return out;
+}
+
 export async function fetchRedditPostEnrichment(
   postUrl: string,
   options: {
@@ -180,6 +242,7 @@ export async function fetchRedditPostEnrichment(
       );
       const externalUrl = rawDest && !isRedditUrl(rawDest) ? rawDest : null;
       const imageUrl = pickHighResRedditImage(post);
+      const imageUrls = pickAllRedditImages(post, imageUrl);
 
       const secureMedia = post.secure_media as { reddit_video?: { fallback_url?: string } } | undefined;
       const media = post.media as { reddit_video?: { fallback_url?: string } } | undefined;
@@ -189,6 +252,13 @@ export async function fetchRedditPostEnrichment(
       const youtubeEmbedUrl = extractYoutubeEmbed(externalUrl);
       const isVideo = Boolean(post.is_video || nativeVideoUrl || youtubeEmbedUrl);
       const videoUrl = nativeVideoUrl ?? (youtubeEmbedUrl ? externalUrl : null);
+      const videoLinks: Array<{ url: string; title?: string; platform?: string }> = [];
+      if (nativeVideoUrl) {
+        videoLinks.push({ url: nativeVideoUrl, title: 'Video Reddit', platform: 'reddit' });
+      }
+      if (youtubeEmbedUrl && externalUrl) {
+        videoLinks.push({ url: externalUrl, title: 'Video YouTube đính kèm', platform: 'youtube' });
+      }
 
       const flair = typeof post.link_flair_text === 'string' && post.link_flair_text.trim()
         ? post.link_flair_text.trim()
@@ -240,7 +310,9 @@ export async function fetchRedditPostEnrichment(
         postUrl,
         externalUrl,
         imageUrl,
+        imageUrls,
         videoUrl,
+        videoLinks,
         youtubeEmbedUrl,
         isVideo,
         selftext,

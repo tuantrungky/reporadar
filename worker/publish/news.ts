@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { NewsDeepAnalysisSchema, type NewsDeepAnalysis } from '../news/deep-dive.js';
 import { decodeXmlEntities } from '../news/fetchers/rss.js';
+import { findRelatedNewsClusters } from '../news/related.js';
 import { scrubPublicText } from './exporter.js';
 import { escapeXml } from './rss.js';
 
@@ -28,6 +29,30 @@ export const PublicNewsClusterSchema = z.object({
   detail_vi: z.string().optional().default(''),
   key_points: z.array(z.string()).optional(),
   opportunities: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
+  media_images: z.array(z.string()).optional(),
+  media_videos: z
+    .array(
+      z.object({
+        url: z.string(),
+        title: z.string().optional(),
+        platform: z.string().optional(),
+      }),
+    )
+    .optional(),
+  editorial_profile: z.string().nullable().optional(),
+  related_articles: z
+    .array(
+      z.object({
+        id: z.string(),
+        headline_vi: z.string(),
+        category: z.string(),
+        region: z.enum(['intl', 'vn']),
+        updated_at: z.string(),
+        tags: z.array(z.string()).optional(),
+      }),
+    )
+    .optional(),
   takeaway_vi: z.string(),
   category: z.string(),
   trust_level: z.enum(['official', 'multi_source', 'rumor']),
@@ -175,6 +200,10 @@ interface NewsClusterRow {
   detail_vi: string | null;
   key_points_json?: string | null;
   opportunities_json?: string | null;
+  tags_json?: string | null;
+  media_images_json?: string | null;
+  media_videos_json?: string | null;
+  editorial_profile?: string | null;
   takeaway_vi: string | null;
   category: string | null;
   trust_level: string | null;
@@ -322,7 +351,8 @@ export function buildPublicNewsSnapshot(
   const rows = db
     .prepare(
       `SELECT id, region, is_interest, submitted_via, headline_vi, summary_vi, detail_vi,
-              key_points_json, opportunities_json, takeaway_vi, category, trust_level,
+              key_points_json, opportunities_json, tags_json, media_images_json,
+              media_videos_json, editorial_profile, takeaway_vi, category, trust_level,
               importance_score, vn_gap_estimate, primary_media_type,
               hero_image_url, video_embed_url, source_links_json, deep_analysis_json,
               updated_at, expires_at
@@ -373,6 +403,53 @@ export function buildPublicNewsSnapshot(
       }
     };
 
+    const parseMediaImages = (raw: string | null | undefined): string[] => {
+      if (!raw || !raw.trim()) return [];
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const out: string[] = [];
+        for (const item of parsed) {
+          const safe = safeHttpsUrl(typeof item === 'string' ? item : null);
+          if (safe && !out.includes(safe)) out.push(safe);
+          if (out.length >= 12) break;
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    };
+
+    const parseMediaVideos = (
+      raw: string | null | undefined,
+    ): Array<{ url: string; title?: string; platform?: string }> => {
+      if (!raw || !raw.trim()) return [];
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const out: Array<{ url: string; title?: string; platform?: string }> = [];
+        for (const entry of parsed) {
+          if (!entry || typeof entry !== 'object') continue;
+          const rec = entry as Record<string, unknown>;
+          const safeUrl = safeHttpsUrl(typeof rec.url === 'string' ? rec.url : null);
+          if (!safeUrl) continue;
+          out.push({
+            url: safeUrl,
+            ...(typeof rec.title === 'string' && rec.title.trim()
+              ? { title: scrubPublicText(rec.title.trim(), extraSecrets).slice(0, 140) }
+              : {}),
+            ...(typeof rec.platform === 'string' && rec.platform.trim()
+              ? { platform: rec.platform.trim().slice(0, 32) }
+              : {}),
+          });
+          if (out.length >= 8) break;
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    };
+
     clusters.push({
       id,
       region: row.region === 'vn' ? 'vn' : 'intl',
@@ -383,6 +460,10 @@ export function buildPublicNewsSnapshot(
       detail_vi: detail.slice(0, 12000),
       key_points: parseStringList(row.key_points_json),
       opportunities: parseStringList(row.opportunities_json),
+      tags: parseStringList(row.tags_json),
+      media_images: parseMediaImages(row.media_images_json),
+      media_videos: parseMediaVideos(row.media_videos_json),
+      editorial_profile: row.editorial_profile ? String(row.editorial_profile) : null,
       takeaway_vi: takeaway.slice(0, 600),
       category: category.slice(0, 80),
       trust_level: trustLevel,
@@ -401,18 +482,40 @@ export function buildPublicNewsSnapshot(
     });
   }
 
+  // Compute related articles (top 4) across published snapshot clusters — zero LLM tokens
+  const candidates = clusters.map((c) => ({
+    id: c.id,
+    headline_vi: c.headline_vi,
+    category: c.category,
+    region: c.region ?? 'intl',
+    status: 'published',
+    updated_at: c.updated_at,
+    tags: c.tags ?? [],
+  }));
+  const clustersWithRelated = clusters.map((c, idx) => ({
+    ...c,
+    related_articles: findRelatedNewsClusters(candidates[idx]!, candidates, 4).map((r) => ({
+      id: r.id,
+      headline_vi: r.headline_vi,
+      category: r.category,
+      region: r.region,
+      updated_at: r.updated_at,
+      tags: r.tags,
+    })),
+  }));
+
   return PublicNewsSnapshotSchema.parse({
     schema_version: NEWS_SCHEMA_VERSION,
     edition_date: formatEditionDate(now, tz),
     published_at: nowIso,
     schedule_times: scheduleTimes,
     stats: {
-      total: clusters.length,
+      total: clustersWithRelated.length,
       articles,
       videos,
       official_count: officialCount,
     },
-    clusters,
+    clusters: clustersWithRelated,
   });
 }
 

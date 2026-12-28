@@ -192,6 +192,7 @@ export function NewsView({
   const [trustFilter, setTrustFilter] = useState<TrustFilterKey>('all');
   const [kindFilter, setKindFilter] = useState<'all' | NewsSourceKind>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [tagFilter, setTagFilter] = useState<string>('');
   const [allSources, setAllSources] = useState<NewsSourceItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>(
@@ -289,6 +290,7 @@ export function NewsView({
         trust: trustFilter,
         kind: kindFilter,
         source_id: sourceFilter,
+        tag: tagFilter || undefined,
         q: searchQuery.trim(),
         sort: sortBy,
       });
@@ -311,7 +313,7 @@ export function NewsView({
     } finally {
       setLoading(false);
     }
-  }, [statusTab, region, interestOnly, mediaFilter, trustFilter, kindFilter, sourceFilter, searchQuery, sortBy]);
+  }, [statusTab, region, interestOnly, mediaFilter, trustFilter, kindFilter, sourceFilter, tagFilter, searchQuery, sortBy]);
 
   useEffect(() => {
     void loadClusters();
@@ -1714,6 +1716,17 @@ export function NewsView({
                 <TriangleAlert size={12} strokeWidth={1.5} />
                 <span>Lọc: Cần làm lại ({items.filter(needsRefresh).length})</span>
               </button>
+
+              {tagFilter && (
+                <button
+                  type="button"
+                  onClick={() => setTagFilter('')}
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2 text-[12px] font-medium text-[var(--accent-text)] hover:opacity-90"
+                >
+                  <span>Tag: #{tagFilter}</span>
+                  <X size={12} strokeWidth={1.5} />
+                </button>
+              )}
             </div>
 
             {selectedVisibleCount > 0 && (
@@ -1880,6 +1893,28 @@ export function NewsView({
                       <p className="type-body text-[var(--text-secondary)]">
                         {item.summary_vi}
                       </p>
+
+                      {item.tags && item.tags.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {item.tags.slice(0, 4).map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setTagFilter((prev) => (prev === tag ? '' : tag));
+                              }}
+                              className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+                                tagFilter === tag
+                                  ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              #{tag}
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       {item.region !== 'vn' && item.takeaway_vi && (
                         <p className="type-small text-[var(--text-primary)]">
@@ -2133,6 +2168,15 @@ export function NewsView({
         deepDiveError={deepDiveError}
         initialScrollTarget={drawerInitialScroll}
         onClearInitialScroll={() => setDrawerInitialScroll(null)}
+        onSelectCluster={(nextId) => {
+          setDeepDiveError(null);
+          setDrawerInitialScroll(null);
+          setDrawerClusterId(nextId);
+        }}
+        onFilterByTag={(tag) => {
+          setTagFilter(tag);
+          setDrawerClusterId(null);
+        }}
         onClose={() => {
           setDeepDiveError(null);
           setDrawerInitialScroll(null);

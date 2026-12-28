@@ -7,26 +7,47 @@ import {
 } from '../../../worker/news/ingest.js';
 import { assertPublicHttpUrl, SafeFetchError } from '../../../worker/news/safe-fetch.js';
 import {
+  buildNewsObsidianNote,
+  putObsidianVaultNote,
+} from '../../../worker/obsidian/export.js';
+import {
+  buildPublicDigestSnapshot,
+  publishSnapshotToVercel,
+} from '../../../worker/publish/exporter.js';
+import {
   buildPublicNewsSnapshot,
   publishNewsSnapshotToVercel,
 } from '../../../worker/publish/news.js';
 import { scrubBotToken } from '../../../worker/telegram-broadcast.js';
 import type { AppConfig } from './config.js';
+import { getNewsBulkTaskStatus, requestNewsBulkTaskStop } from './news-routes.js';
+import { cancelAllActiveJobs } from './queue.js';
 import {
   executeNewsSyncRun,
   executeSyncRun,
   getNewsSyncStatus,
   isRepoSyncRunning,
+  requestNewsSyncStop,
+  requestRepoSyncStop,
 } from './scheduler.js';
-import { getEffectiveConfig } from './settings.js';
+import { formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
 
 const START_HELP_TEXT = [
-  'RepoRadar Bot sẵn sàng:',
-  '• Gửi link bất kỳ (YouTube, Reddit, blog, FB/X kèm đoạn trích) → lưu vào mục Quan tâm',
+  'RepoRadar Bot — Danh sách toàn bộ lệnh "/":',
+  '• /help — Liệt kê toàn bộ lệnh "/" và hướng dẫn sử dụng',
+  '• /start — Mở hướng dẫn nhanh',
+  '• /status — Xem trạng thái NAS (quét tin, sync repo, hàng loạt, số tin)',
   '• /quet — Quét Tin tức AI mới ngay trên NAS',
   '• /sync — Đồng bộ Repo (GoodAIList + GitHub)',
-  '• /status — Xem trạng thái hệ thống & số tin hiện có',
-  '• /help — Xem hướng dẫn lệnh',
+  '• /publish — Đẩy snapshot Tin tức & Repo mới nhất lên Vercel',
+  '• /stop — Dừng quét tin, sync repo, tác vụ hàng loạt & hủy hàng đợi phân tích',
+  '• /duyet — Xem 5 tin chờ duyệt gần nhất (kèm mã id ngắn)',
+  '• /duyet <id> — Duyệt & đăng tin chờ duyệt (nhận id đầy đủ hoặc tiền/hậu tố)',
+  '• /an <id> — Ẩn tin theo id (nhận id đầy đủ hoặc tiền/hậu tố)',
+  '• /top — Xem top 5 tin đã đăng & top 5 repo mới nhất',
+  '• /tim <từ khóa> — Tìm kiếm nhanh trong Tin tức & Repo trên NAS',
+  '• /obsidian — Đồng bộ tối đa 20 tin đã đăng gần nhất sang Obsidian',
+  '• Gửi link http/https bất kỳ (YouTube, Reddit, blog, FB/X kèm đoạn trích) → lưu vào mục Quan tâm',
 ].join('\n');
 const NO_URL_TEXT =
   'Không tìm thấy URL hợp lệ trong tin nhắn. Gửi link http/https (có thể kèm đoạn trích cho FB/X).';
@@ -70,6 +91,16 @@ export interface TelegramBotDeps {
     sourcesFailed: number;
   }>;
   triggerRepoSyncFn?: () => Promise<unknown>;
+  publishAllFn?: () => Promise<{
+    news?: { ok: boolean; error?: string };
+    repos?: { ok: boolean; error?: string };
+  }>;
+  syncObsidianFn?: () => Promise<{
+    total: number;
+    synced: number;
+    failed: number;
+    error?: string;
+  }>;
 }
 
 export interface ProcessUpdateResult {
@@ -90,6 +121,84 @@ function errText(err: unknown): string {
 
 function truncate(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+function escapeLike(raw: string): string {
+  return raw.replace(/[\\%_]/g, '\\$&');
+}
+
+function scrubSecrets(text: string, secrets: string[]): string {
+  let out = text;
+  for (const s of secrets) {
+    if (s && s.trim()) {
+      out = scrubBotToken(out, s.trim());
+    }
+  }
+  return out;
+}
+
+function safeJsonArray<T>(raw: unknown): T[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function safeJsonObject<T extends Record<string, unknown>>(raw: unknown): T | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function shortClusterId(id: string): string {
+  return id.length <= 12 ? id : id.slice(-8);
+}
+
+interface MatchedCluster {
+  id: string;
+  headline_vi: string;
+  status: string;
+}
+
+function resolveClusterByIdOrShortId(
+  db: Database.Database,
+  rawId: string,
+): { cluster: MatchedCluster | null; error?: string } {
+  const token = rawId.trim().split(/\s+/)[0] ?? '';
+  if (!token) {
+    return { cluster: null, error: 'Vui lòng nhập mã id bài viết.' };
+  }
+  const exact = db
+    .prepare('SELECT id, headline_vi, status FROM news_clusters WHERE id = ?')
+    .get(token) as MatchedCluster | undefined;
+  if (exact) return { cluster: exact };
+
+  if (token.length < 4) {
+    return { cluster: null, error: `Mã id quá ngắn ("${token}"). Vui lòng nhập tối thiểu 4 ký tự.` };
+  }
+
+  const escaped = escapeLike(token);
+  const matches = db
+    .prepare(
+      `SELECT id, headline_vi, status FROM news_clusters
+       WHERE id LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\'
+       ORDER BY updated_at DESC
+       LIMIT 2`,
+    )
+    .all(`${escaped}%`, `%${escaped}`) as MatchedCluster[];
+
+  if (matches.length === 1) return { cluster: matches[0] };
+  if (matches.length > 1) {
+    return { cluster: null, error: `Mã "${token}" khớp nhiều bài viết. Vui lòng nhập id dài hơn.` };
+  }
+  return { cluster: null, error: `Không tìm thấy bài viết với id "${token}".` };
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -160,7 +269,9 @@ export async function processTelegramUpdate(
       ? sendTelegramPlainReply(botToken, chatId, text, fetchImpl)
       : false;
 
-  const cmd = /^\/([a-z0-9_]+)(?:@[a-z0-9_]+)?(?:\s|$)/i.exec(rawText)?.[1]?.toLowerCase() ?? null;
+  const cmdMatch = /^\/([a-z0-9_]+)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i.exec(rawText);
+  const cmd = cmdMatch?.[1]?.toLowerCase() ?? null;
+  const cmdArg = (cmdMatch?.[2] ?? '').trim();
 
   if (cmd === 'start' || cmd === 'help') {
     await reply(START_HELP_TEXT);
@@ -171,6 +282,7 @@ export async function processTelegramUpdate(
     const nowIso = new Date().toISOString();
     const newsStatus = getNewsSyncStatus();
     const repoRunning = isRepoSyncRunning();
+    const bulkStatus = getNewsBulkTaskStatus();
     const countRow = (region: 'intl' | 'vn', status: 'published' | 'pending'): number => {
       try {
         const r = db
@@ -185,10 +297,30 @@ export async function processTelegramUpdate(
         return 0;
       }
     };
+    let queuedJobs = 0;
+    let runningJobs = 0;
+    try {
+      const qRow = db
+        .prepare(`SELECT COUNT(*) AS c FROM analysis_jobs WHERE status = 'queued'`)
+        .get() as { c: number };
+      const rRow = db
+        .prepare(`SELECT COUNT(*) AS c FROM analysis_jobs WHERE status = 'running'`)
+        .get() as { c: number };
+      queuedJobs = Number(qRow?.c ?? 0);
+      runningJobs = Number(rRow?.c ?? 0);
+    } catch {
+      // Ignore if legacy DB lacks analysis_jobs
+    }
     const lines = [
       'Trạng thái RepoRadar NAS:',
       `• Quét tin: ${newsStatus.running ? `Đang chạy (${newsStatus.phase})` : 'Đang nghỉ'}`,
       `• Sync repo: ${repoRunning ? 'Đang chạy' : 'Đang nghỉ'}`,
+      `• Tác vụ hàng loạt: ${
+        bulkStatus.running
+          ? `Đang chạy (${bulkStatus.kind} ${bulkStatus.currentIndex}/${bulkStatus.total})`
+          : 'Đang nghỉ'
+      }`,
+      `• Hàng đợi repo: ${queuedJobs} chờ · ${runningJobs} đang chạy`,
       `• Quốc tế: ${countRow('intl', 'published')} đã đăng · ${countRow('intl', 'pending')} chờ duyệt`,
       `• Việt Nam: ${countRow('vn', 'published')} đã đăng · ${countRow('vn', 'pending')} chờ duyệt`,
     ];
@@ -232,6 +364,417 @@ export async function processTelegramUpdate(
         const safeErr = truncate(scrubBotToken(errText(err), botToken), MAX_ERROR_LEN);
         return reply(`Đồng bộ Repo gặp lỗi: ${safeErr}`);
       });
+    return { handled: true };
+  }
+
+  if (cmd === 'publish') {
+    const effective = getEffectiveConfig(db, baseConfig);
+    const secrets = [botToken, effective.vercelPublishToken, effective.telegramBotToken ?? ''];
+
+    if (deps.publishAllFn) {
+      try {
+        const res = await deps.publishAllFn();
+        const newsLine = res.news
+          ? res.news.ok
+            ? '• Tin tức: OK'
+            : `• Tin tức: Lỗi (${truncate(scrubSecrets(res.news.error ?? 'lỗi', secrets), 140)})`
+          : '• Tin tức: Bỏ qua';
+        const repoLine = res.repos
+          ? res.repos.ok
+            ? '• Repo: OK'
+            : `• Repo: Lỗi (${truncate(scrubSecrets(res.repos.error ?? 'lỗi', secrets), 140)})`
+          : '• Repo: Bỏ qua';
+        await reply(['Kết quả xuất bản Vercel:', newsLine, repoLine].join('\n'));
+      } catch (err) {
+        const safeErr = truncate(scrubSecrets(errText(err), secrets), MAX_ERROR_LEN);
+        await reply(`Xuất bản Vercel gặp lỗi: ${safeErr}`);
+      }
+      return { handled: true };
+    }
+
+    const publishUrl = (effective.vercelPublishUrl ?? '').trim();
+    const publishToken = (effective.vercelPublishToken ?? '').trim();
+    if (!publishUrl || !publishToken) {
+      await reply('Chưa cấu hình VERCEL_PUBLISH_URL hoặc VERCEL_PUBLISH_TOKEN trên NAS.');
+      return { handled: true };
+    }
+
+    const extraSecrets = [
+      effective.githubToken,
+      effective.agentBridgeToken,
+      effective.webhookUrl,
+      effective.authPass,
+      publishToken,
+      effective.telegramBotToken ?? '',
+    ];
+
+    let newsLine = '• Tin tức: Lỗi';
+    try {
+      const newsSnap = buildPublicNewsSnapshot(db, {
+        tz: effective.tz,
+        scheduleTimes: formatCronScheduleTimes(effective.newsCron ?? ''),
+        extraSecrets,
+      });
+      const newsRes = await publishNewsSnapshotToVercel(
+        newsSnap,
+        publishUrl,
+        publishToken,
+        fetchImpl,
+      );
+      newsLine = newsRes.ok
+        ? '• Tin tức: Đã xuất bản lên Vercel'
+        : `• Tin tức: Lỗi (${truncate(scrubSecrets(newsRes.error ?? 'lỗi', secrets), 140)})`;
+    } catch (err) {
+      newsLine = `• Tin tức: Lỗi (${truncate(scrubSecrets(errText(err), secrets), 140)})`;
+    }
+
+    let repoLine = '• Repo: Lỗi';
+    try {
+      const repoSnap = buildPublicDigestSnapshot(db, {
+        tz: effective.tz,
+        scheduleTimes: formatCronScheduleTimes(effective.syncCron),
+        extraSecrets,
+      });
+      const repoRes = await publishSnapshotToVercel(
+        repoSnap,
+        publishUrl,
+        publishToken,
+        fetchImpl,
+      );
+      repoLine = repoRes.ok
+        ? '• Repo: Đã xuất bản lên Vercel'
+        : `• Repo: Lỗi (${truncate(scrubSecrets(repoRes.error ?? 'lỗi', secrets), 140)})`;
+    } catch (err) {
+      repoLine = `• Repo: Lỗi (${truncate(scrubSecrets(errText(err), secrets), 140)})`;
+    }
+
+    await reply(['Kết quả xuất bản Vercel:', newsLine, repoLine].join('\n'));
+    return { handled: true };
+  }
+
+  if (cmd === 'stop') {
+    const newsStop = requestNewsSyncStop();
+    const repoStop = requestRepoSyncStop();
+    const bulkStop = requestNewsBulkTaskStop();
+    let cancelledJobs = 0;
+    try {
+      cancelledJobs = cancelAllActiveJobs(db).cancelled;
+    } catch {
+      cancelledJobs = 0;
+    }
+
+    const stopped: string[] = [];
+    if (newsStop.wasRunning) stopped.push('quét tin AI');
+    if (repoStop.wasRunning) stopped.push('đồng bộ repo');
+    if (bulkStop.wasRunning) stopped.push('tác vụ hàng loạt');
+    if (cancelledJobs > 0) stopped.push(`${cancelledJobs} job hàng đợi repo`);
+
+    if (stopped.length === 0) {
+      await reply('Hiện không có tác vụ nào đang chạy hoặc trong hàng đợi để dừng.');
+    } else {
+      await reply(`Đã gửi yêu cầu dừng: ${stopped.join(', ')}.`);
+    }
+    return { handled: true };
+  }
+
+  if (cmd === 'duyet') {
+    if (!cmdArg) {
+      const nowIso = new Date().toISOString();
+      const rows = db
+        .prepare(
+          `SELECT id, region, importance_score, headline_vi
+           FROM news_clusters
+           WHERE status = 'pending' AND (expires_at IS NULL OR expires_at >= ?)
+           ORDER BY importance_score DESC, updated_at DESC
+           LIMIT 5`,
+        )
+        .all(nowIso) as Array<{
+        id: string;
+        region: string;
+        importance_score: number;
+        headline_vi: string;
+      }>;
+
+      if (rows.length === 0) {
+        await reply('Hiện không có tin nào đang chờ duyệt.');
+        return { handled: true };
+      }
+
+      const lines = [
+        `Tin đang chờ duyệt (top ${rows.length}):`,
+        ...rows.map((r) => {
+          const regionTag = r.region === 'vn' ? 'VN' : 'QT';
+          const score = Math.round(Number(r.importance_score ?? 0));
+          return `• [${shortClusterId(r.id)}] (${regionTag} · ${score}) ${truncate(r.headline_vi, 90)}`;
+        }),
+        'Dùng /duyet <id> để đăng hoặc /an <id> để ẩn.',
+      ];
+      await reply(truncate(lines.join('\n'), 3800));
+      return { handled: true };
+    }
+
+    const { cluster, error } = resolveClusterByIdOrShortId(db, cmdArg);
+    if (!cluster) {
+      await reply(error ?? 'Không tìm thấy bài viết.');
+      return { handled: true };
+    }
+    if (cluster.status === 'published') {
+      await reply(`Tin này đã ở trạng thái đã đăng: ${truncate(cluster.headline_vi, 120)}`);
+      return { handled: true, clusterId: cluster.id };
+    }
+    db.prepare(`UPDATE news_clusters SET status = 'published', updated_at = ? WHERE id = ?`).run(
+      new Date().toISOString(),
+      cluster.id,
+    );
+    await reply(
+      `Đã duyệt & đăng [${shortClusterId(cluster.id)}]: ${truncate(cluster.headline_vi, 140)}\nDùng /publish để đẩy lên Vercel.`,
+    );
+    return { handled: true, clusterId: cluster.id };
+  }
+
+  if (cmd === 'an') {
+    if (!cmdArg) {
+      await reply('Cú pháp: /an <id> (xem mã id bằng /duyet hoặc /top).');
+      return { handled: true };
+    }
+    const { cluster, error } = resolveClusterByIdOrShortId(db, cmdArg);
+    if (!cluster) {
+      await reply(error ?? 'Không tìm thấy bài viết.');
+      return { handled: true };
+    }
+    db.prepare(`UPDATE news_clusters SET status = 'hidden', updated_at = ? WHERE id = ?`).run(
+      new Date().toISOString(),
+      cluster.id,
+    );
+    await reply(`Đã ẩn tin [${shortClusterId(cluster.id)}]: ${truncate(cluster.headline_vi, 140)}`);
+    return { handled: true, clusterId: cluster.id };
+  }
+
+  if (cmd === 'top') {
+    const nowIso = new Date().toISOString();
+    const newsRows = db
+      .prepare(
+        `SELECT id, region, importance_score, headline_vi
+         FROM news_clusters
+         WHERE status = 'published' AND COALESCE(is_interest, 0) = 0
+           AND (expires_at IS NULL OR expires_at >= ?)
+         ORDER BY created_at DESC, importance_score DESC
+         LIMIT 5`,
+      )
+      .all(nowIso) as Array<{
+      id: string;
+      region: string;
+      importance_score: number;
+      headline_vi: string;
+    }>;
+
+    const repoRows = db
+      .prepare(
+        `SELECT full_name, stars, stars_1d, latest_release_tag
+         FROM repos
+         ORDER BY last_seen_at DESC, stars_1d DESC, stars DESC
+         LIMIT 5`,
+      )
+      .all() as Array<{
+      full_name: string;
+      stars: number;
+      stars_1d: number;
+      latest_release_tag: string | null;
+    }>;
+
+    const lines: string[] = ['Top Tin tức đã đăng mới nhất:'];
+    if (newsRows.length === 0) {
+      lines.push('• (Chưa có tin đã đăng)');
+    } else {
+      for (const r of newsRows) {
+        const regionTag = r.region === 'vn' ? 'VN' : 'QT';
+        const score = Math.round(Number(r.importance_score ?? 0));
+        lines.push(
+          `• [${shortClusterId(r.id)}] (${regionTag} · ${score}) ${truncate(r.headline_vi, 90)}`,
+        );
+      }
+    }
+
+    lines.push('', 'Top Repo cập nhật gần nhất:');
+    if (repoRows.length === 0) {
+      lines.push('• (Chưa có repo nào)');
+    } else {
+      for (const r of repoRows) {
+        const rel = r.latest_release_tag ? ` · ${r.latest_release_tag}` : '';
+        const gain = r.stars_1d > 0 ? ` (+${r.stars_1d})` : '';
+        lines.push(`• ${r.full_name} — ${r.stars}★${gain}${rel}`);
+      }
+    }
+
+    await reply(truncate(lines.join('\n'), 3800));
+    return { handled: true };
+  }
+
+  if (cmd === 'tim') {
+    if (!cmdArg) {
+      await reply('Cú pháp: /tim <từ khóa> (ví dụ: /tim qwen)');
+      return { handled: true };
+    }
+    const pattern = `%${escapeLike(cmdArg)}%`;
+    const newsRows = db
+      .prepare(
+        `SELECT id, region, status, headline_vi
+         FROM news_clusters
+         WHERE status != 'hidden'
+           AND (headline_vi LIKE ? ESCAPE '\\' OR summary_vi LIKE ? ESCAPE '\\' OR COALESCE(tags_json, '') LIKE ? ESCAPE '\\')
+         ORDER BY updated_at DESC
+         LIMIT 5`,
+      )
+      .all(pattern, pattern, pattern) as Array<{
+      id: string;
+      region: string;
+      status: string;
+      headline_vi: string;
+    }>;
+
+    const repoRows = db
+      .prepare(
+        `SELECT full_name, stars, category
+         FROM repos
+         WHERE full_name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\'
+         ORDER BY stars DESC
+         LIMIT 5`,
+      )
+      .all(pattern, pattern, pattern) as Array<{
+      full_name: string;
+      stars: number;
+      category: string;
+    }>;
+
+    if (newsRows.length === 0 && repoRows.length === 0) {
+      await reply(`Không tìm thấy tin hoặc repo nào khớp "${truncate(cmdArg, 60)}".`);
+      return { handled: true };
+    }
+
+    const lines: string[] = [`Kết quả tìm "${truncate(cmdArg, 40)}":`];
+    if (newsRows.length > 0) {
+      lines.push('Tin tức:');
+      for (const r of newsRows) {
+        const tag = r.region === 'vn' ? 'VN' : 'QT';
+        const st = r.status === 'pending' ? 'chờ' : 'đăng';
+        lines.push(`• [${shortClusterId(r.id)}] (${tag} · ${st}) ${truncate(r.headline_vi, 90)}`);
+      }
+    }
+    if (repoRows.length > 0) {
+      if (newsRows.length > 0) lines.push('');
+      lines.push('Repo:');
+      for (const r of repoRows) {
+        lines.push(`• ${r.full_name} — ${r.stars}★ (${r.category})`);
+      }
+    }
+    await reply(truncate(lines.join('\n'), 3800));
+    return { handled: true };
+  }
+
+  if (cmd === 'obsidian') {
+    const effective = getEffectiveConfig(db, baseConfig);
+    const secrets = [botToken, effective.obsidianApiKey ?? ''];
+
+    if (deps.syncObsidianFn) {
+      try {
+        const res = await deps.syncObsidianFn();
+        const errPart = res.error
+          ? `\nLỗi gần nhất: ${truncate(scrubSecrets(res.error, secrets), 160)}`
+          : '';
+        await reply(
+          `Đồng bộ Obsidian: ${res.synced}/${res.total} bài thành công${res.failed > 0 ? `, ${res.failed} lỗi` : ''}.${errPart}`,
+        );
+      } catch (err) {
+        await reply(
+          `Đồng bộ Obsidian gặp lỗi: ${truncate(scrubSecrets(errText(err), secrets), MAX_ERROR_LEN)}`,
+        );
+      }
+      return { handled: true };
+    }
+
+    const apiUrl = (effective.obsidianApiUrl ?? '').trim();
+    const apiKey = (effective.obsidianApiKey ?? '').trim();
+    const vaultFolder = effective.obsidianVaultFolder ?? 'RepoRadar';
+    if (!apiUrl || !apiKey) {
+      await reply('Chưa cấu hình OBSIDIAN_API_URL hoặc OBSIDIAN_API_KEY trong Cài đặt NAS.');
+      return { handled: true };
+    }
+
+    const rows = db
+      .prepare(
+        `SELECT * FROM news_clusters
+         WHERE status = 'published'
+         ORDER BY updated_at DESC
+         LIMIT 20`,
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    if (rows.length === 0) {
+      await reply('Không có tin đã đăng nào để đồng bộ sang Obsidian.');
+      return { handled: true };
+    }
+
+    let synced = 0;
+    let failed = 0;
+    let firstError = '';
+    for (const row of rows) {
+      const id = String(row.id);
+      const note = buildNewsObsidianNote(
+        {
+          id,
+          region: row.region === 'vn' ? 'vn' : 'intl',
+          is_interest: Number(row.is_interest ?? 0) !== 0,
+          submitted_via: row.submitted_via ? String(row.submitted_via) : null,
+          headline_vi: String(row.headline_vi ?? ''),
+          summary_vi: String(row.summary_vi ?? ''),
+          detail_vi: String(row.detail_vi ?? ''),
+          key_points: safeJsonArray<string>(row.key_points_json).map(String),
+          opportunities: safeJsonArray<string>(row.opportunities_json).map(String),
+          takeaway_vi: String(row.takeaway_vi ?? ''),
+          category: String(row.category ?? 'AI'),
+          trust_level: String(row.trust_level ?? 'multi_source'),
+          importance_score: Number(row.importance_score ?? 0),
+          source_links: safeJsonArray<{
+            title: string;
+            url: string;
+            source_name?: string;
+            kind?: string;
+          }>(row.source_links_json),
+          comments_discussion: safeJsonObject(row.comments_discussion_json) as {
+            tom_tat_y_kien?: string;
+            dong_thuan?: string[];
+            phan_bien?: string[];
+            meo_thuc_te?: string[];
+          } | null,
+          created_at: row.created_at ? String(row.created_at) : undefined,
+          updated_at: row.updated_at ? String(row.updated_at) : undefined,
+        },
+        vaultFolder,
+      );
+      const putRes = await putObsidianVaultNote(
+        { apiUrl, apiKey, vaultFolder, fetchImpl },
+        note.path,
+        note.markdown,
+      );
+      if (putRes.ok) {
+        synced += 1;
+      } else {
+        failed += 1;
+        if (!firstError && putRes.error) firstError = putRes.error;
+      }
+    }
+
+    const errPart = firstError
+      ? `\nLỗi gần nhất: ${truncate(scrubSecrets(firstError, secrets), 160)}`
+      : '';
+    await reply(
+      `Đồng bộ Obsidian: ${synced}/${rows.length} bài thành công${failed > 0 ? `, ${failed} lỗi` : ''}.${errPart}`,
+    );
+    return { handled: true };
+  }
+
+  if (cmd !== null) {
+    await reply(`Lệnh không hợp lệ: /${cmd}. Gửi /help để xem toàn bộ danh sách lệnh.`);
     return { handled: true };
   }
 
@@ -326,6 +869,44 @@ export async function processTelegramUpdate(
   }
 }
 
+export const TELEGRAM_BOT_COMMANDS: ReadonlyArray<{ command: string; description: string }> = [
+  { command: 'help', description: 'Liệt kê toàn bộ lệnh "/" và hướng dẫn' },
+  { command: 'status', description: 'Trạng thái NAS, hàng đợi và số tin hiện có' },
+  { command: 'quet', description: 'Quét Tin tức AI mới ngay trên NAS' },
+  { command: 'sync', description: 'Đồng bộ Repo (GoodAIList + GitHub)' },
+  { command: 'publish', description: 'Đẩy snapshot Tin tức & Repo lên Vercel' },
+  { command: 'stop', description: 'Dừng quét tin, sync repo, bulk & hàng đợi' },
+  { command: 'duyet', description: 'Xem tin chờ duyệt hoặc duyệt nhanh /duyet <id>' },
+  { command: 'an', description: 'Ẩn tin theo id (/an <id>)' },
+  { command: 'top', description: 'Top 5 tin đã đăng & top 5 repo mới nhất' },
+  { command: 'tim', description: 'Tìm nhanh Tin tức & Repo (/tim <từ khóa>)' },
+  { command: 'obsidian', description: 'Đồng bộ tối đa 20 tin đã đăng sang Obsidian' },
+];
+
+export async function registerTelegramBotCommands(
+  botToken: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const token = typeof botToken === 'string' ? botToken.trim() : '';
+  if (!token) return false;
+  try {
+    const res = await fetchImpl(`https://api.telegram.org/bot${token}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ commands: TELEGRAM_BOT_COMMANDS }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      console.warn(`[telegram-bot] setMyCommands HTTP ${res.status}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn(`[telegram-bot] setMyCommands lỗi: ${scrubBotToken(errText(err), token)}`);
+    return false;
+  }
+}
+
 export class TelegramIngestBot {
   private readonly db: Database.Database;
   private readonly baseConfig: AppConfig;
@@ -372,6 +953,7 @@ export class TelegramIngestBot {
     this.running = true;
     const ac = new AbortController();
     this.abortController = ac;
+    void registerTelegramBotCommands(this.botToken, this.deps.fetchImpl);
     void this.pollLoop(ac);
     return true;
   }
