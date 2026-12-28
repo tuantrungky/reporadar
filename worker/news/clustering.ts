@@ -636,3 +636,39 @@ export function clusterVnNewsItems(
 
   return drafts;
 }
+
+export function estimateRawItemHeatScore(
+  item: {
+    region: 'intl' | 'vn';
+    source_kind: NewsSourceKind;
+    source_weight: number;
+    engagement_score: number;
+    published_at: string | null;
+  },
+  nowMs = Date.now(),
+): number {
+  const minimal: ClusterableNewsItem = {
+    source_id: '',
+    source_kind: item.source_kind,
+    source_weight: Number.isFinite(item.source_weight) ? item.source_weight : 1,
+    external_id: null,
+    url: '',
+    canonical_url: '',
+    title: '',
+    summary_raw: '',
+    media_type: 'article',
+    thumbnail_url: null,
+    embed_url: null,
+    engagement_score: Number.isFinite(item.engagement_score) ? item.engagement_score : 0,
+    region: item.region,
+    published_at: item.published_at,
+  };
+
+  if (item.region === 'vn') {
+    const recencyScore = computeRecencyScore([minimal], nowMs);
+    const weight = Math.max(0, minimal.source_weight || 1);
+    return clamp(Math.round(40 + weight * 14 + recencyScore * 12), 0, 100);
+  }
+
+  return computeIntlHeatScore([minimal], 1, nowMs);
+}

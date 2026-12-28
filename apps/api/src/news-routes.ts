@@ -49,7 +49,11 @@ import {
   summarizeNewsClusterWithStrata,
   type NewsClusterSummary,
 } from '../../../worker/news/summarizer.js';
-import type { NewsClusterDraft } from '../../../worker/news/clustering.js';
+import {
+  estimateRawItemHeatScore,
+  type NewsClusterDraft,
+} from '../../../worker/news/clustering.js';
+import { evaluateAiSlopMedia } from '../../../worker/news/slop-filter.js';
 import type {
   NewsClusterStatus,
   NewsMediaType,
@@ -1654,9 +1658,21 @@ export function createNewsRouter(
       const sourceId = (c.req.query('source_id') ?? '').trim();
       const regionParam = (c.req.query('region') ?? 'all').trim();
       const kindParam = (c.req.query('kind') ?? 'all').trim();
+      const mediaParam = (c.req.query('media_type') ?? 'all').trim();
+      const sortParamRaw = (c.req.query('sort') ?? 'newest').trim();
+      const sortParam: 'newest' | 'heat' | 'engagement' =
+        sortParamRaw === 'heat' || sortParamRaw === 'engagement' ? sortParamRaw : 'newest';
+      const reasonParamRaw = (c.req.query('reason') ?? 'all').trim();
+      const reasonParam: 'all' | 'cap_waiting' | 'expired_window' | 'ai_slop' =
+        reasonParamRaw === 'cap_waiting' ||
+        reasonParamRaw === 'expired_window' ||
+        reasonParamRaw === 'ai_slop'
+          ? reasonParamRaw
+          : 'all';
       const q = (c.req.query('q') ?? '').trim().toLowerCase();
       const limitRaw = Number.parseInt(c.req.query('limit') ?? '120', 10);
       const limit = Number.isFinite(limitRaw) ? Math.min(300, Math.max(1, limitRaw)) : 120;
+      const fetchLimit = Math.max(limit, 300);
 
       const sourceCounts = db
         .prepare(
@@ -1694,8 +1710,12 @@ export function createNewsRouter(
         params.push(regionParam);
       }
       if (kindParam && kindParam !== 'all') {
-        where.push('COALESCE(ns.kind, \'rss\') = ?');
+        where.push("COALESCE(ns.kind, 'rss') = ?");
         params.push(kindParam);
+      }
+      if (mediaParam === 'article' || mediaParam === 'video') {
+        where.push('ni.media_type = ?');
+        params.push(mediaParam);
       }
       if (q) {
         where.push("(LOWER(ni.title) LIKE ? OR LOWER(COALESCE(ni.summary_raw, '')) LIKE ?)");
@@ -1703,10 +1723,12 @@ export function createNewsRouter(
         params.push(like, like);
       }
 
-      const items = db
+      const rawRows = db
         .prepare(
           `SELECT ni.id, ni.source_id, COALESCE(ns.name, ni.source_id) AS source_name,
-                  COALESCE(ns.kind, 'rss') AS source_kind, ni.region, ni.title, ni.summary_raw,
+                  COALESCE(ns.kind, 'rss') AS source_kind,
+                  COALESCE(ns.weight, 1.0) AS source_weight,
+                  ni.region, ni.title, ni.summary_raw,
                   ni.author, ni.url, ni.media_type, ni.thumbnail_url, ni.engagement_score,
                   ni.published_at, ni.fetched_at
              FROM news_items ni
@@ -1715,8 +1737,106 @@ export function createNewsRouter(
             ORDER BY COALESCE(ni.published_at, ni.fetched_at) DESC
             LIMIT ?`,
         )
-        .all(...params, limit) as Row[];
+        .all(...params, fetchLimit) as Row[];
 
+      const nowMs = Date.now();
+      const annotated = rawRows.map((row) => {
+        const region: 'intl' | 'vn' = row.region === 'vn' ? 'vn' : 'intl';
+        const sourceKind = String(row.source_kind ?? 'rss') as NewsSourceKind;
+        const sourceWeight = Number.isFinite(Number(row.source_weight))
+          ? Number(row.source_weight)
+          : 1.0;
+        const engagementScore = Number.isFinite(Number(row.engagement_score))
+          ? Number(row.engagement_score)
+          : 0;
+        const publishedAt =
+          typeof row.published_at === 'string' && row.published_at.trim()
+            ? row.published_at
+            : null;
+        const fetchedAt = String(row.fetched_at ?? '');
+        const title = String(row.title ?? '');
+        const summaryRaw = String(row.summary_raw ?? '');
+        const heatScore = estimateRawItemHeatScore(
+          {
+            region,
+            source_kind: sourceKind,
+            source_weight: sourceWeight,
+            engagement_score: engagementScore,
+            published_at: publishedAt,
+          },
+          nowMs,
+        );
+
+        let rawReason: 'cap_waiting' | 'expired_window' | 'ai_slop' = 'cap_waiting';
+        if (
+          region !== 'vn' &&
+          evaluateAiSlopMedia({
+            source_id: String(row.source_id ?? ''),
+            external_id: null,
+            url: String(row.url ?? ''),
+            canonical_url: String(row.url ?? ''),
+            title,
+            summary_raw: summaryRaw,
+            media_type: String(row.media_type ?? 'article') as NewsMediaType,
+            thumbnail_url: typeof row.thumbnail_url === 'string' ? row.thumbnail_url : null,
+            embed_url: null,
+            engagement_score: engagementScore,
+            region,
+            published_at: publishedAt,
+          }).isAiSlop
+        ) {
+          rawReason = 'ai_slop';
+        } else if (publishedAt) {
+          const pubMs = Date.parse(publishedAt);
+          const windowHours = sourceKind === 'reddit' ? 720 : 72;
+          if (Number.isFinite(pubMs) && nowMs - pubMs > windowHours * 3_600_000) {
+            rawReason = 'expired_window';
+          }
+        }
+
+        const rawReasonLabel =
+          rawReason === 'ai_slop'
+            ? 'Nghi AI slop'
+            : rawReason === 'expired_window'
+              ? 'Quá hạn'
+              : 'Chờ suất';
+
+        const sortTime = Date.parse(publishedAt ?? fetchedAt);
+        return {
+          row: {
+            ...row,
+            source_weight: sourceWeight,
+            engagement_score: engagementScore,
+            heat_score: heatScore,
+            raw_reason: rawReason,
+            raw_reason_label: rawReasonLabel,
+          },
+          heatScore,
+          engagementScore,
+          sortTime: Number.isFinite(sortTime) ? sortTime : 0,
+        };
+      });
+
+      const filtered =
+        reasonParam === 'all'
+          ? annotated
+          : annotated.filter((entry) => entry.row.raw_reason === reasonParam);
+
+      filtered.sort((a, b) => {
+        if (sortParam === 'heat') {
+          if (b.heatScore !== a.heatScore) return b.heatScore - a.heatScore;
+          if (b.engagementScore !== a.engagementScore) return b.engagementScore - a.engagementScore;
+          return b.sortTime - a.sortTime;
+        }
+        if (sortParam === 'engagement') {
+          if (b.engagementScore !== a.engagementScore) return b.engagementScore - a.engagementScore;
+          if (b.heatScore !== a.heatScore) return b.heatScore - a.heatScore;
+          return b.sortTime - a.sortTime;
+        }
+        return b.sortTime - a.sortTime;
+      });
+
+      const items = filtered.slice(0, limit).map((entry) => entry.row);
       const total = sourceCounts.reduce((acc, row) => acc + Number(row.count ?? 0), 0);
       return c.json({ items, source_counts: sourceCounts, total });
     } catch (err) {

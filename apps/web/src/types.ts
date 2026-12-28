@@ -509,11 +509,17 @@ export interface NewsSourceItem {
   item_count?: number;
 }
 
+export type RawItemReason = 'cap_waiting' | 'expired_window' | 'ai_slop';
+
 export interface RawNewsItem {
   id: string;
   source_id: string;
   source_name: string;
   source_kind: NewsSourceKind;
+  source_weight?: number;
+  heat_score?: number;
+  raw_reason?: RawItemReason;
+  raw_reason_label?: string;
   region: NewsRegion;
   title: string;
   summary_raw: string;

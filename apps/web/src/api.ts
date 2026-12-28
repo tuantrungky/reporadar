@@ -405,6 +405,9 @@ export function fetchRawNewsItems(params: {
   source_id?: string;
   region?: 'all' | NewsRegion;
   kind?: 'all' | NewsSourceKind;
+  media_type?: 'all' | 'article' | 'video';
+  sort?: 'heat' | 'newest' | 'engagement';
+  reason?: 'all' | 'cap_waiting' | 'expired_window' | 'ai_slop';
   q?: string;
   limit?: number;
 } = {}): Promise<RawNewsItemsResponse> {
@@ -412,6 +415,9 @@ export function fetchRawNewsItems(params: {
   if (params.source_id) qs.set('source_id', params.source_id);
   if (params.region) qs.set('region', params.region);
   if (params.kind) qs.set('kind', params.kind);
+  if (params.media_type && params.media_type !== 'all') qs.set('media_type', params.media_type);
+  if (params.sort) qs.set('sort', params.sort);
+  if (params.reason && params.reason !== 'all') qs.set('reason', params.reason);
   if (params.q) qs.set('q', params.q);
   if (params.limit) qs.set('limit', String(params.limit));
   return requestJson<RawNewsItemsResponse>(`/api/news/raw-items?${qs.toString()}`);

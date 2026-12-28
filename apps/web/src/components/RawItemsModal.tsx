@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ExternalLink, Loader2, Search, Square, X } from 'lucide-react';
+import { Check, ExternalLink, Loader2, RefreshCw, Search, Square, X } from 'lucide-react';
 import { fetchRawNewsItems } from '../api';
-import type { NewsRegion, RawNewsItem, RawNewsItemsResponse } from '../types';
+import type { NewsRegion, RawItemReason, RawNewsItem, RawNewsItemsResponse } from '../types';
 import { ActionMenu } from './ActionMenu';
 
 export type RawPromoteItemState = 'queued' | 'running' | 'promoted' | 'skipped' | 'failed';
@@ -86,6 +86,9 @@ export function RawItemsModal({
   const [loading, setLoading] = useState(false);
   const [regionFilter, setRegionFilter] = useState<'all' | NewsRegion>(defaultRegion);
   const [sourceFilter, setSourceFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'heat' | 'newest' | 'engagement'>('heat');
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'article' | 'video'>('all');
+  const [reasonFilter, setReasonFilter] = useState<'all' | RawItemReason>('all');
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -111,6 +114,9 @@ export function RawItemsModal({
       const res = await fetchRawNewsItems({
         region: regionFilter,
         source_id: sourceFilter,
+        sort: sortBy,
+        media_type: mediaFilter,
+        reason: reasonFilter,
         q: query.trim() || undefined,
         limit: 120,
       });
@@ -120,7 +126,7 @@ export function RawItemsModal({
     } finally {
       setLoading(false);
     }
-  }, [open, query, regionFilter, sourceFilter]);
+  }, [mediaFilter, open, query, reasonFilter, regionFilter, sortBy, sourceFilter]);
 
   useEffect(() => {
     void loadRaw();
@@ -128,7 +134,7 @@ export function RawItemsModal({
 
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [regionFilter, sourceFilter, query]);
+  }, [regionFilter, sourceFilter, sortBy, mediaFilter, reasonFilter, query]);
 
   useEffect(() => {
     if (!open) return;
@@ -324,6 +330,53 @@ export function RawItemsModal({
           )}
 
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
+            <select
+              aria-label="Sắp xếp kho tin thô"
+              value={sortBy}
+              disabled={promoting}
+              onChange={(e) => setSortBy(e.target.value as 'heat' | 'newest' | 'engagement')}
+              className="h-8 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[12px] text-[var(--text-primary)] disabled:opacity-50"
+            >
+              <option value="heat">Nóng nhất (Heat)</option>
+              <option value="newest">Mới nhất</option>
+              <option value="engagement">Tương tác cao</option>
+            </select>
+
+            <select
+              aria-label="Lọc định dạng"
+              value={mediaFilter}
+              disabled={promoting}
+              onChange={(e) => setMediaFilter(e.target.value as 'all' | 'article' | 'video')}
+              className="h-8 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[12px] text-[var(--text-primary)] disabled:opacity-50"
+            >
+              <option value="all">Mọi định dạng</option>
+              <option value="article">Bài viết</option>
+              <option value="video">Video</option>
+            </select>
+
+            <select
+              aria-label="Lọc lý do trong kho thô"
+              value={reasonFilter}
+              disabled={promoting}
+              onChange={(e) => setReasonFilter(e.target.value as 'all' | RawItemReason)}
+              className="h-8 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[12px] text-[var(--text-primary)] disabled:opacity-50"
+            >
+              <option value="all">Mọi lý do</option>
+              <option value="cap_waiting">Chờ suất (vượt cap)</option>
+              <option value="expired_window">Quá hạn</option>
+              <option value="ai_slop">Nghi AI slop</option>
+            </select>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadRaw()}
+              className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+            >
+              <RefreshCw size={12} strokeWidth={1.5} className={loading ? 'animate-spin' : ''} />
+              <span>Làm mới</span>
+            </button>
+
             <ActionMenu
               size="sm"
               align="left"
@@ -332,15 +385,21 @@ export function RawItemsModal({
               items={[
                 {
                   key: 'top3',
-                  label: 'Chọn 3 tin mới nhất',
+                  label: 'Chọn 3 tin hàng đầu',
                   icon: <Check size={13} strokeWidth={1.5} />,
                   onSelect: () => pickTopN(3),
                 },
                 {
                   key: 'top5',
-                  label: 'Chọn 5 tin mới nhất',
+                  label: 'Chọn 5 tin hàng đầu',
                   icon: <Check size={13} strokeWidth={1.5} />,
                   onSelect: () => pickTopN(5),
+                },
+                {
+                  key: 'top10',
+                  label: 'Chọn 10 tin hàng đầu',
+                  icon: <Check size={13} strokeWidth={1.5} />,
+                  onSelect: () => pickTopN(10),
                 },
               ]}
             />
@@ -398,6 +457,42 @@ export function RawItemsModal({
                         <span className="num-tabular">
                           {formatDateVi(item.published_at ?? item.fetched_at)}
                         </span>
+                        {typeof item.heat_score === 'number' && (
+                          <span
+                            className={`num-tabular inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+                              item.heat_score >= 70
+                                ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+                                : item.heat_score >= 50
+                                  ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            Heat {item.heat_score}
+                          </span>
+                        )}
+                        {item.engagement_score > 0 && (
+                          <span className="num-tabular inline-flex items-center rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                            ↑ {item.engagement_score}
+                          </span>
+                        )}
+                        {typeof item.source_weight === 'number' && (
+                          <span className="num-tabular inline-flex items-center rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)]">
+                            w={item.source_weight.toFixed(1)}
+                          </span>
+                        )}
+                        {item.raw_reason_label && (
+                          <span
+                            className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
+                              item.raw_reason === 'ai_slop'
+                                ? 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+                                : item.raw_reason === 'expired_window'
+                                  ? 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
+                                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {item.raw_reason_label}
+                          </span>
+                        )}
                         {stateBadge && (
                           <span
                             className={`inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${stateBadge.cls}`}
