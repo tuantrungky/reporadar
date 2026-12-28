@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { fetchAndExtractArticle } from './article-extract.js';
 import { extractYoutubeVideoIdFromUrl, isRedditUrl } from './comments.js';
-import { clusterNewsItems, type ClusterableNewsItem, type NewsClusterDraft } from './clustering.js';
+import {
+  clusterNewsItems,
+  clusterVnNewsItems,
+  type ClusterableNewsItem,
+  type NewsClusterDraft,
+} from './clustering.js';
 import {
   extractRedditTopPeriod,
   fetchNewsSource,
@@ -15,6 +20,7 @@ import { evaluateAiSlopMedia } from './slop-filter.js';
 import { fetchYoutubeTranscript } from './youtube-transcript.js';
 import { detectEditorialProfile } from './profiles.js';
 import {
+  applyHybridImportanceScore,
   buildFallbackClusterSummary,
   summarizeNewsClusterWithStrata,
   type NewsClusterSummary,
@@ -196,49 +202,6 @@ function selectFairClustersForRun(
     if (!seen.has(draft.id)) seen.set(draft.id, draft);
   }
   return [...seen.values()].sort((a, b) => b.intl_heat_score - a.intl_heat_score);
-}
-
-function buildVnClusterDrafts(
-  vnItems: Array<ClusterableNewsItem & { cluster_id_present?: boolean }>,
-): NewsClusterDraft[] {
-  const seen = new Set<string>();
-  const drafts: NewsClusterDraft[] = [];
-  for (const item of vnItems) {
-    if (item.cluster_id_present) continue;
-    const key = (item.canonical_url || item.url || '').trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-
-    const hash = crypto.createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 12);
-    drafts.push({
-      id: `clu-vn-${hash}`,
-      region: 'vn',
-      primary_title: item.title.trim() || 'Tin công nghệ Việt Nam',
-      primary_media_type: item.media_type,
-      hero_image_url: item.thumbnail_url,
-      video_embed_url: item.embed_url,
-      items: [item],
-      vn_matches: [],
-      vn_match_count: 0,
-      intl_heat_score: Math.min(100, Math.round(40 + (item.source_weight ?? 1) * 15)),
-      vn_gap_estimate: 0,
-      trust_level: item.is_manual ? 'rumor' : 'multi_source',
-      is_ai_slop_media: false,
-      has_manual_item: Boolean(item.is_manual),
-      source_links: [
-        {
-          title: item.title.trim() || 'Nguồn VN',
-          url: key,
-          source_id: item.source_id,
-          kind: item.source_kind,
-          ...(item.source_name ? { source_name: item.source_name } : {}),
-          region: 'vn',
-          ...(item.author ? { author: item.author } : {}),
-        },
-      ],
-    });
-  }
-  return drafts;
 }
 
 const defaultSleep = (ms: number) =>
@@ -872,7 +835,10 @@ export async function runNewsSyncPipeline(
     vnWindowHours,
     now,
   });
-  const vnDrafts = buildVnClusterDrafts(clusterable.filter((i) => i.region === 'vn'));
+  const vnDrafts = clusterVnNewsItems(
+    clusterable.filter((i) => i.region === 'vn'),
+    { now },
+  );
 
   const existingClusterRows = db
     .prepare(`SELECT id FROM news_clusters WHERE status != 'hidden' OR expires_at >= ?`)
@@ -937,15 +903,20 @@ export async function runNewsSyncPipeline(
     summary: NewsClusterSummary,
     trustLevel: NewsTrustLevel,
   ) => {
+    const finalScore =
+      summary.dang === false
+        ? 0
+        : applyHybridImportanceScore(summary.importance_score, draft, trustLevel);
     const status = decideClusterStatus({
       safety_ok: summary.safety_ok,
       is_ai_slop_media: draft.is_ai_slop_media,
-      importance_score: summary.importance_score,
+      importance_score: finalScore,
       trust_level: trustLevel,
       has_manual_item: draft.has_manual_item,
       region: draft.region ?? 'intl',
       dang: summary.dang,
       source_weight: draft.items[0]?.source_weight ?? 1.0,
+      source_kind: draft.items[0]?.source_kind,
     });
 
     db.transaction(() => {
@@ -958,7 +929,7 @@ export async function runNewsSyncPipeline(
         summary.takeaway_vi,
         summary.category,
         trustLevel,
-        summary.importance_score,
+        finalScore,
         draft.vn_gap_estimate,
         summary.safety_ok ? 1 : 0,
         draft.is_ai_slop_media ? 1 : 0,
