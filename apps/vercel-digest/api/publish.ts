@@ -17,7 +17,7 @@ import {
   type PublicDigestEditionSummary,
 } from './_lib/schema.js';
 
-const MAX_PUBLISH_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_PUBLISH_BYTES = 4 * 1024 * 1024; // 4 MB (under Vercel 4.5MB serverless limit)
 
 export interface PublishHandlerDeps {
   publishToken?: string;
@@ -54,13 +54,13 @@ export async function handlePublishRequest(
   if (contentLengthRaw) {
     const contentLength = Number.parseInt(contentLengthRaw, 10);
     if (Number.isFinite(contentLength) && contentLength > MAX_PUBLISH_BYTES) {
-      return jsonResponse({ ok: false, error: 'Payload exceeds 2MB limit' }, 413);
+      return jsonResponse({ ok: false, error: 'Payload exceeds 4MB limit' }, 413);
     }
   }
 
   const rawBody = await request.text();
   if (Buffer.byteLength(rawBody, 'utf8') > MAX_PUBLISH_BYTES) {
-    return jsonResponse({ ok: false, error: 'Payload exceeds 2MB limit' }, 413);
+    return jsonResponse({ ok: false, error: 'Payload exceeds 4MB limit' }, 413);
   }
 
   let parsedJson: unknown;

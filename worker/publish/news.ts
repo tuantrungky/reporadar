@@ -88,6 +88,7 @@ export type PublicNewsSnapshot = z.infer<typeof PublicNewsSnapshotSchema>;
 export const NEWS_SCHEMA_VERSION = 1 as const;
 export const NEWS_RSS_ITEM_LIMIT = 30;
 export const NEWS_PUBLISH_TIMEOUT_MS = 15_000;
+export const DEFAULT_MAX_NEWS_PUBLISH_BYTES = 1_800_000; // ~1.72 MiB safe under legacy 2MB & 4MB limits
 export const DEFAULT_NEWS_TZ = 'Asia/Ho_Chi_Minh';
 export const DEFAULT_NEWS_SCHEDULE_TIMES = ['05:30', '15:01'];
 
@@ -331,6 +332,126 @@ export interface BuildPublicNewsSnapshotOptions {
   scheduleTimes?: string[];
   extraSecrets?: string[];
   now?: Date;
+  maxBytes?: number;
+}
+
+function measureNewsPayloadBytes(snapshot: PublicNewsSnapshot): number {
+  return Buffer.byteLength(JSON.stringify({ kind: 'news', snapshot }), 'utf8');
+}
+
+function rebuildNewsStats(clusters: PublicNewsCluster[]): PublicNewsSnapshot['stats'] {
+  let articles = 0;
+  let videos = 0;
+  let official_count = 0;
+  for (const c of clusters) {
+    if (c.primary_media_type === 'video') videos += 1;
+    else articles += 1;
+    if (c.trust_level === 'official') official_count += 1;
+  }
+  return { total: clusters.length, articles, videos, official_count };
+}
+
+function fitNewsSnapshotWithinByteLimit(
+  snapshot: PublicNewsSnapshot,
+  maxBytes: number,
+): PublicNewsSnapshot {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return snapshot;
+  if (measureNewsPayloadBytes(snapshot) <= maxBytes) return snapshot;
+
+  // Stage 1: soft trim keeping all clusters
+  const stage1Clusters = snapshot.clusters.map((c) => ({
+    ...c,
+    detail_vi: c.detail_vi.length > 4000 ? c.detail_vi.slice(0, 4000) : c.detail_vi,
+    media_images: c.media_images ? c.media_images.slice(0, 4) : undefined,
+    media_videos: c.media_videos ? c.media_videos.slice(0, 4) : undefined,
+    related_articles: c.related_articles ? c.related_articles.slice(0, 3) : undefined,
+    source_links: c.source_links.slice(0, 4),
+  }));
+  let current: PublicNewsSnapshot = {
+    ...snapshot,
+    stats: rebuildNewsStats(stage1Clusters),
+    clusters: stage1Clusters,
+  };
+  if (measureNewsPayloadBytes(current) <= maxBytes) return current;
+
+  // Priority order for stages 2-4: newest updated_at first, then importance_score DESC
+  const rankedIds = [...current.clusters]
+    .sort((a, b) => {
+      const cmp = b.updated_at.localeCompare(a.updated_at);
+      return cmp !== 0 ? cmp : b.importance_score - a.importance_score;
+    })
+    .map((c) => c.id);
+  const rankOf = new Map<string, number>();
+  rankedIds.forEach((id, idx) => rankOf.set(id, idx));
+
+  // Stage 2: trim older tail beyond top 60
+  const stage2Clusters = current.clusters.map((c) => {
+    const rank = rankOf.get(c.id) ?? 9999;
+    if (rank < 60) return c;
+    return {
+      ...c,
+      deep_analysis: null,
+      detail_vi: c.detail_vi.length > 1800 ? c.detail_vi.slice(0, 1800) : c.detail_vi,
+      media_images: c.media_images ? c.media_images.slice(0, 2) : undefined,
+      related_articles: c.related_articles ? c.related_articles.slice(0, 2) : undefined,
+    };
+  });
+  current = {
+    ...snapshot,
+    stats: rebuildNewsStats(stage2Clusters),
+    clusters: stage2Clusters,
+  };
+  if (measureNewsPayloadBytes(current) <= maxBytes) return current;
+
+  // Stage 3: drop deep_analysis and tighten detail_vi beyond top 25
+  const stage3Clusters = current.clusters.map((c) => {
+    const rank = rankOf.get(c.id) ?? 9999;
+    if (rank < 25) return c;
+    return {
+      ...c,
+      deep_analysis: null,
+      detail_vi: c.detail_vi.length > 1200 ? c.detail_vi.slice(0, 1200) : c.detail_vi,
+      media_images: c.media_images ? c.media_images.slice(0, 2) : undefined,
+      related_articles: c.related_articles ? c.related_articles.slice(0, 2) : undefined,
+    };
+  });
+  current = {
+    ...snapshot,
+    stats: rebuildNewsStats(stage3Clusters),
+    clusters: stage3Clusters,
+  };
+  if (measureNewsPayloadBytes(current) <= maxBytes) return current;
+
+  // Stage 4: progressively drop oldest/lowest-priority tail clusters (keep at least 1 if any)
+  const ordered = [...current.clusters].sort((a, b) => {
+    const cmp = b.updated_at.localeCompare(a.updated_at);
+    return cmp !== 0 ? cmp : b.importance_score - a.importance_score;
+  });
+  while (ordered.length > 1 && measureNewsPayloadBytes({
+    ...snapshot,
+    stats: rebuildNewsStats(ordered),
+    clusters: ordered,
+  }) > maxBytes) {
+    ordered.pop();
+  }
+  if (ordered.length === 1 && measureNewsPayloadBytes({
+    ...snapshot,
+    stats: rebuildNewsStats(ordered),
+    clusters: ordered,
+  }) > maxBytes) {
+    ordered[0] = {
+      ...ordered[0]!,
+      deep_analysis: null,
+      detail_vi: ordered[0]!.detail_vi.slice(0, 1000),
+      media_images: ordered[0]!.media_images?.slice(0, 2),
+      related_articles: [],
+    };
+  }
+  return {
+    ...snapshot,
+    stats: rebuildNewsStats(ordered),
+    clusters: ordered,
+  };
 }
 
 export function buildPublicNewsSnapshot(
@@ -504,7 +625,7 @@ export function buildPublicNewsSnapshot(
     })),
   }));
 
-  return PublicNewsSnapshotSchema.parse({
+  const rawSnapshot = PublicNewsSnapshotSchema.parse({
     schema_version: NEWS_SCHEMA_VERSION,
     edition_date: formatEditionDate(now, tz),
     published_at: nowIso,
@@ -517,6 +638,11 @@ export function buildPublicNewsSnapshot(
     },
     clusters: clustersWithRelated,
   });
+
+  return fitNewsSnapshotWithinByteLimit(
+    rawSnapshot,
+    options.maxBytes ?? DEFAULT_MAX_NEWS_PUBLISH_BYTES,
+  );
 }
 
 export function renderNewsRssFeedXml(snapshot: PublicNewsSnapshot, publicBaseUrl: string): string {

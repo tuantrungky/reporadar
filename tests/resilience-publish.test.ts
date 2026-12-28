@@ -19,6 +19,10 @@ import {
   publishSnapshotToVercel,
   renderDigestAsMarkdown,
 } from '../worker/publish/exporter.js';
+import {
+  buildPublicNewsSnapshot,
+  PublicNewsSnapshotSchema,
+} from '../worker/publish/news.js';
 import type { GoodAIListRow } from '../worker/schemas.js';
 
 function makeTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -286,7 +290,7 @@ describe('Public Digest Snapshot Scrubbing, Novelty & Vercel Publisher', () => {
     db.close();
   });
 
-  it('enforces Bearer timingSafeEqual auth (including mismatched length), 2MB limit, and whitelisted Blob paths on POST /api/publish', async () => {
+  it('enforces Bearer timingSafeEqual auth (including mismatched length), 4MB limit, and whitelisted Blob paths on POST /api/publish', async () => {
     expect(safeCompareBearerToken(null, 'secret-123')).toBe(false);
     expect(safeCompareBearerToken('Bearer short', 'much-longer-secret-123')).toBe(false);
     expect(safeCompareBearerToken('Bearer secret-123', 'secret-123')).toBe(true);
@@ -307,13 +311,13 @@ describe('Public Digest Snapshot Scrubbing, Novelty & Vercel Publisher', () => {
     );
     expect(unauthRes.status).toBe(401);
 
-    // Oversized body (>2MB) -> 413
+    // Oversized body (>4MB) -> 413
     const bigRes = await handlePublishRequest(
       new Request('https://example.com/api/publish', {
         method: 'POST',
         headers: {
           Authorization: 'Bearer expected-publish-token',
-          'Content-Length': String(3 * 1024 * 1024),
+          'Content-Length': String(5 * 1024 * 1024),
         },
         body: '{}',
       }),
@@ -356,5 +360,69 @@ describe('Public Digest Snapshot Scrubbing, Novelty & Vercel Publisher', () => {
       'digest/index.json',
       'digest/latest.json',
     ]);
+  });
+
+  it('compacts buildPublicNewsSnapshot to fit within maxBytes while keeping stats valid', () => {
+    const db = openDatabase(':memory:');
+    const now = new Date('2026-12-28T06:00:00Z');
+    const expires = new Date(now.getTime() + 7 * 86_400_000).toISOString();
+    const longDetail = 'Chi tiết kỹ thuật AI dài để kiểm tra nén payload Vercel. '.repeat(140);
+    const images = Array.from({ length: 10 }, (_, i) => `https://cdn.example.com/img-${i}.jpg`);
+    const deep = {
+      tom_tat_sau: 'Tóm tắt sâu rất chi tiết '.repeat(30),
+      boi_canh_va_tac_dong: 'Bối cảnh và tác động '.repeat(30),
+      diem_then_chot: ['Điểm 1', 'Điểm 2', 'Điểm 3'],
+      muc_do_lien_quan: 'cao',
+      ly_do_lien_quan: 'Rất liên quan tới hệ thống AI local.',
+      swot: { strengths: ['S1'], weaknesses: ['W1'], opportunities: ['O1'], threats: ['T1'] },
+      hanh_dong_de_xuat: [{ buoc: 'Thử nghiệm ngay', muc_uu_tien: 'cao', ly_do: 'Tối ưu chi phí' }],
+      cau_hoi_mo: ['Câu hỏi 1?'],
+      do_tin_cay_nguon: 'Nguồn uy tín',
+      fetched_sources: [{ url: 'https://example.com/a', title: 'Source A', chars: 5000 }],
+      engine: 'strata',
+      analyzed_at: now.toISOString(),
+    };
+
+    const insert = db.prepare(`
+      INSERT INTO news_clusters (
+        id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
+        importance_score, safety_ok, is_ai_slop_media, primary_media_type, source_links_json,
+        media_images_json, deep_analysis_json, status, expires_at, created_at, updated_at
+      ) VALUES (?, 'intl', ?, ?, ?, 'Takeaway ngắn', 'AI', 'multi_source', ?, 1, 0, 'article', ?, ?, ?, 'published', ?, ?, ?)
+    `);
+
+    for (let i = 0; i < 30; i += 1) {
+      const ts = new Date(now.getTime() - i * 3_600_000).toISOString();
+      insert.run(
+        `clu-big-${i}`,
+        `Bài viết lớn số ${i}`,
+        `Tóm tắt bài viết số ${i}`,
+        longDetail,
+        90 - (i % 20),
+        JSON.stringify(
+          Array.from({ length: 6 }, (_, s) => ({
+            title: `Source ${s}`,
+            url: `https://example.com/${i}/${s}`,
+            source_id: `src-${s}`,
+            kind: 'rss',
+          })),
+        ),
+        JSON.stringify(images),
+        JSON.stringify(deep),
+        expires,
+        ts,
+        ts,
+      );
+    }
+
+    const maxBytes = 25_000;
+    const compact = buildPublicNewsSnapshot(db, { now, maxBytes });
+    const checked = PublicNewsSnapshotSchema.safeParse(compact);
+    expect(checked.success).toBe(true);
+    expect(compact.stats.total).toBe(compact.clusters.length);
+    expect(compact.clusters.length).toBeGreaterThan(0);
+    const bytes = Buffer.byteLength(JSON.stringify({ kind: 'news', snapshot: compact }), 'utf8');
+    expect(bytes).toBeLessThanOrEqual(maxBytes);
+    db.close();
   });
 });
