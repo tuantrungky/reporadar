@@ -56,6 +56,30 @@ export const PublicNewsClusterSchema = z.object({
   detail_vi: z.string().optional().default(''),
   key_points: z.array(z.string()).optional(),
   opportunities: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
+  media_images: z.array(z.string()).optional(),
+  media_videos: z
+    .array(
+      z.object({
+        url: z.string(),
+        title: z.string().optional(),
+        platform: z.string().optional(),
+      }),
+    )
+    .optional(),
+  editorial_profile: z.string().nullable().optional(),
+  related_articles: z
+    .array(
+      z.object({
+        id: z.string(),
+        headline_vi: z.string(),
+        category: z.string(),
+        region: z.enum(['intl', 'vn']),
+        updated_at: z.string(),
+        tags: z.array(z.string()).optional(),
+      }),
+    )
+    .optional(),
   takeaway_vi: z.string(),
   category: z.string(),
   trust_level: z.enum(['official', 'multi_source', 'rumor']),
@@ -145,6 +169,16 @@ export function computeNewsClusterFingerprint(cluster: PublicNewsCluster): strin
     detail_vi: cluster.detail_vi ?? '',
     key_points: cluster.key_points ?? [],
     opportunities: cluster.opportunities ?? [],
+    tags: cluster.tags ?? [],
+    media_images: cluster.media_images ?? [],
+    media_videos: cluster.media_videos ?? [],
+    editorial_profile: cluster.editorial_profile ?? null,
+    related_articles: (cluster.related_articles ?? []).map((r) => ({
+      id: r.id,
+      headline_vi: r.headline_vi,
+      category: r.category,
+      region: r.region,
+    })),
     takeaway_vi: cluster.takeaway_vi,
     category: cluster.category,
     trust_level: cluster.trust_level,

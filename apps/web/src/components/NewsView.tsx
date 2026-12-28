@@ -195,9 +195,7 @@ export function NewsView({
   const [tagFilter, setTagFilter] = useState<string>('');
   const [allSources, setAllSources] = useState<NewsSourceItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<SortKey>(
-    interestOnly || region === 'vn' ? 'recent' : 'vn_gap',
-  );
+  const [sortBy, setSortBy] = useState<SortKey>('recent');
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
   const [showRawModal, setShowRawModal] = useState(false);

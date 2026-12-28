@@ -88,7 +88,7 @@ export type PublicNewsSnapshot = z.infer<typeof PublicNewsSnapshotSchema>;
 export const NEWS_SCHEMA_VERSION = 1 as const;
 export const NEWS_RSS_ITEM_LIMIT = 30;
 export const NEWS_PUBLISH_TIMEOUT_MS = 15_000;
-export const DEFAULT_MAX_NEWS_PUBLISH_BYTES = 1_800_000; // ~1.72 MiB safe under legacy 2MB & 4MB limits
+export const DEFAULT_MAX_NEWS_PUBLISH_BYTES = 3_400_000; // ~3.24 MiB safe under Vercel 4MB limit
 export const DEFAULT_NEWS_TZ = 'Asia/Ho_Chi_Minh';
 export const DEFAULT_NEWS_SCHEDULE_TIMES = ['05:30', '15:01'];
 

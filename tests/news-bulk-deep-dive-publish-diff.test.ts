@@ -264,4 +264,72 @@ describe('News cluster content fingerprinting & smart Vercel publish diff', () =
     expect(row.deep_engine).toBe('strata');
     db.close();
   });
+
+  it('preserves Batch 2 fields in Vercel Blob JSON and detects changes in fingerprint', async () => {
+    const store = createBlobStore();
+    const base = makeCluster({
+      id: 'clu-b2',
+      tags: ['llm'],
+      media_images: ['https://cdn.example.com/a.png'],
+      media_videos: [{ url: 'https://www.youtube.com/watch?v=abc12345', title: 'Demo', platform: 'youtube' }],
+      editorial_profile: 'tech_news',
+      related_articles: [
+        {
+          id: 'clu-rel',
+          headline_vi: 'Bài liên quan',
+          category: 'AI',
+          region: 'intl',
+          updated_at: '2026-12-24T04:00:00.000Z',
+        },
+      ],
+    });
+
+    const firstRes = await handlePublishRequest(
+      new Request('https://example.com/api/publish', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'news', snapshot: makeSnapshot([base]) }),
+      }),
+      {
+        publishToken: 'tok-secret',
+        putBlob: store.putBlob,
+        listBlobs: store.listBlobs,
+        fetchImpl: store.fetchImpl,
+      },
+    );
+    expect(firstRes.status).toBe(200);
+    const saved1 = JSON.parse(store.blobs.get('news/latest.json')!.body) as PublicNewsSnapshot;
+    expect(saved1.clusters[0]?.tags).toEqual(['llm']);
+    expect(saved1.clusters[0]?.media_images).toEqual(['https://cdn.example.com/a.png']);
+    expect(saved1.clusters[0]?.media_videos?.[0]?.platform).toBe('youtube');
+    expect(saved1.clusters[0]?.editorial_profile).toBe('tech_news');
+    expect(saved1.clusters[0]?.related_articles?.[0]?.id).toBe('clu-rel');
+
+    const updated = {
+      ...base,
+      tags: ['llm', 'agents'],
+      media_images: ['https://cdn.example.com/a.png', 'https://cdn.example.com/b.png'],
+    };
+    expect(computeNewsClusterFingerprint(updated)).not.toBe(computeNewsClusterFingerprint(base));
+
+    const secondRes = await handlePublishRequest(
+      new Request('https://example.com/api/publish', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok-secret', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'news', snapshot: makeSnapshot([updated], '2026-12-24T06:00:00.000Z') }),
+      }),
+      {
+        publishToken: 'tok-secret',
+        putBlob: store.putBlob,
+        listBlobs: store.listBlobs,
+        fetchImpl: store.fetchImpl,
+      },
+    );
+    const secondJson = (await secondRes.json()) as { skipped: boolean; updated: number };
+    expect(secondJson.skipped).toBe(false);
+    expect(secondJson.updated).toBe(1);
+    const saved2 = JSON.parse(store.blobs.get('news/latest.json')!.body) as PublicNewsSnapshot;
+    expect(saved2.clusters[0]?.tags).toEqual(['llm', 'agents']);
+    expect(saved2.clusters[0]?.media_images).toHaveLength(2);
+  });
 });

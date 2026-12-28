@@ -39,6 +39,7 @@ interface NewsTabProps {
 }
 
 type MediaFilter = 'all' | 'article' | 'video';
+type SortKey = 'recent' | 'importance' | 'vn_gap';
 
 function formatUpdatedTimeVi(iso: string): string {
   const ms = Date.parse(iso);
@@ -156,6 +157,7 @@ export function NewsTab({
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [tagFilter, setTagFilter] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('recent');
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
   const [drawerCluster, setDrawerCluster] = useState<PublicNewsCluster | null>(null);
@@ -236,7 +238,7 @@ export function NewsTab({
 
   useEffect(() => {
     setPage(1);
-  }, [region, mediaFilter, kindFilter, sourceFilter, searchQuery, selectedDate, pageSize]);
+  }, [region, mediaFilter, kindFilter, sourceFilter, tagFilter, searchQuery, sortBy, selectedDate, pageSize]);
 
   const handlePageChange = useCallback((nextPage: number) => {
     setPage(nextPage);
@@ -299,14 +301,28 @@ export function NewsTab({
       }
       return true;
     });
-    // Default newest first by updated_at, breaking ties by importance_score
     return [...filtered].sort((a, b) => {
+      if (sortBy === 'importance') {
+        if (b.importance_score !== a.importance_score) return b.importance_score - a.importance_score;
+        const tb = Date.parse(b.updated_at);
+        const ta = Date.parse(a.updated_at);
+        return Number.isFinite(tb) && Number.isFinite(ta) ? tb - ta : 0;
+      }
+      if (sortBy === 'vn_gap') {
+        const gb = b.vn_gap_estimate ?? 0;
+        const ga = a.vn_gap_estimate ?? 0;
+        if (gb !== ga) return gb - ga;
+        if (b.importance_score !== a.importance_score) return b.importance_score - a.importance_score;
+        const tb = Date.parse(b.updated_at);
+        const ta = Date.parse(a.updated_at);
+        return Number.isFinite(tb) && Number.isFinite(ta) ? tb - ta : 0;
+      }
       const tb = Date.parse(b.updated_at);
       const ta = Date.parse(a.updated_at);
       if (Number.isFinite(tb) && Number.isFinite(ta) && tb !== ta) return tb - ta;
       return b.importance_score - a.importance_score;
     });
-  }, [regionClusters, mediaFilter, kindFilter, sourceFilter, tagFilter, searchQuery]);
+  }, [regionClusters, mediaFilter, kindFilter, sourceFilter, tagFilter, searchQuery, sortBy]);
 
   const focusedCluster = useMemo(() => {
     if (!initialFocusId || !snapshot) return null;
@@ -432,7 +448,20 @@ export function NewsTab({
             })}
           </div>
 
-          <div ref={filterWrapRef} className="relative shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <select
+              aria-label="Sắp xếp tin tức"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              className="h-9 sm:h-8 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[13px] sm:text-[12px] text-[var(--text-primary)]"
+            >
+              <option value="recent">Mới nhất</option>
+              <option value="importance">Điểm cao nhất</option>
+              {region !== 'vn' && !interestOnly && (
+                <option value="vn_gap">Độ lệch VN</option>
+              )}
+            </select>
+            <div ref={filterWrapRef} className="relative shrink-0">
             <button
               type="button"
               onClick={() => setFilterOpen((o) => !o)}
@@ -544,6 +573,7 @@ export function NewsTab({
                 )}
               </div>
             )}
+            </div>
           </div>
         </div>
       </section>
