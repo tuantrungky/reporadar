@@ -510,6 +510,30 @@ export function App() {
                   <span className="num-tabular">Hạng #{card.rank} GoodAIList</span>
                 </>
               )}
+              {options.showRankContext && (() => {
+                if (card.novelty === 'new') {
+                  return (
+                    <span className="rounded-[4px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--sem-positive)]">
+                      NEW
+                    </span>
+                  );
+                }
+                if (card.novelty === 'new_release') {
+                  return (
+                    <span className="rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-text)]">
+                      RELEASE
+                    </span>
+                  );
+                }
+                if ((card.streak_days ?? 0) >= 2) {
+                  return (
+                    <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                      {card.streak_days} ngày liền
+                    </span>
+                  );
+                }
+                return null;
+              })()}
             </div>
 
             {/* 3-line wrapping title */}
@@ -1269,27 +1293,81 @@ export function App() {
                   <div className="type-small py-8 text-[var(--text-muted)]">
                     Không có mục Top 10 khớp bộ lọc hiện tại.
                   </div>
-                ) : (
-                  <>
-                    <div>
-                      {slicePage(top10).map((c, idx) =>
-                        renderStoryRow(c, {
-                          scopeKey: 'top10',
-                          showRankContext: true,
-                          showRightThumb: true,
-                          priorityThumb: idx === 0,
-                        }),
+                ) : (() => {
+                  const breakoutTop10 = top10.filter(
+                    (c) =>
+                      c.novelty === 'new' ||
+                      c.novelty === 'new_release' ||
+                      (c.streak_days ?? 1) < 5,
+                  );
+                  const steadyTop10 = top10.filter(
+                    (c) =>
+                      c.novelty !== 'new' &&
+                      c.novelty !== 'new_release' &&
+                      (c.streak_days ?? 1) >= 5,
+                  );
+
+                  if (breakoutTop10.length === 0) {
+                    return (
+                      <>
+                        <div>
+                          {slicePage(steadyTop10).map((c, idx) =>
+                            renderStoryRow(c, {
+                              scopeKey: 'top10',
+                              showRankContext: true,
+                              showRightThumb: true,
+                              priorityThumb: idx === 0,
+                            }),
+                          )}
+                        </div>
+                        <PaginationBar
+                          totalItems={steadyTop10.length}
+                          page={page}
+                          pageSize={pageSize}
+                          onPageChange={handlePageChange}
+                          onPageSizeChange={handlePageSizeChange}
+                        />
+                      </>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[12px] font-semibold text-[var(--text-secondary)]">
+                          <span>Đột phá &amp; Mới vào BXH ({breakoutTop10.length})</span>
+                        </div>
+                        <div>
+                          {breakoutTop10.map((c, idx) =>
+                            renderStoryRow(c, {
+                              scopeKey: 'top10-breakout',
+                              showRankContext: true,
+                              showRightThumb: true,
+                              priorityThumb: idx === 0,
+                            }),
+                          )}
+                        </div>
+                      </div>
+
+                      {steadyTop10.length > 0 && (
+                        <details className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+                          <summary className="cursor-pointer select-none text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                            Đứng vững trên BXH ≥ 5 ngày ({steadyTop10.length} repo — bấm để mở)
+                          </summary>
+                          <div className="mt-2">
+                            {steadyTop10.map((c) =>
+                              renderStoryRow(c, {
+                                scopeKey: 'top10-steady',
+                                showRankContext: true,
+                                showRightThumb: true,
+                              }),
+                            )}
+                          </div>
+                        </details>
                       )}
                     </div>
-                    <PaginationBar
-                      totalItems={top10.length}
-                      page={page}
-                      pageSize={pageSize}
-                      onPageChange={handlePageChange}
-                      onPageSizeChange={handlePageSizeChange}
-                    />
-                  </>
-                )}
+                  );
+                })()}
               </section>
             )}
 

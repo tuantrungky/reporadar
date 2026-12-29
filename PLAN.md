@@ -324,8 +324,8 @@ RepoRadar/
 
 #### Pha sau (khi đã có đủ dữ liệu & đo lường)
 - [ ] Đo retention cơ bản bằng **Vercel Web Analytics** (lượt quay lại 7 ngày, click `Đọc bài phân tích`) — chưa cần login/bình luận.
-- [ ] **Lọc theo mối quan tâm** (`MCP`, `Coding agent`, `Chạy cục bộ`, `Miễn phí`).
-- [ ] **Bản tổng kết tuần** (khi chạy ổn ≥7 ngày).
+- [x] **Lọc theo mối quan tâm** (`Quan tâm` tab + `#tag` filter trên cả NAS và Vercel).
+- [x] **Bản tổng kết tuần** (`worker/publish/weekly.ts`, `GET /api/digest/weekly`, lệnh Telegram `/tuan`, MCP tool `reporadar_weekly_digest`).
 - [ ] Tinh chỉnh mục so sánh *"Khác gì cái tôi đang dùng?"* (dựa trên `ecosystem_relation`).
 
 ### Chặng 4.6 (Làm trước): Đo lường & kênh Telegram broadcast
@@ -387,11 +387,11 @@ RepoRadar/
 - [x] Ô **Gửi nhanh link** trên NAS (`POST /api/news/ingest`): kiểm tra SSRF, cho dán kèm đoạn trích khi link Facebook/X không đọc được, đưa vào hàng đợi `P1`, link web/YouTube/Reddit tự lưu vào mục **Quan tâm** (chỉ ẩn link Facebook/X rỗng).
 - [x] **Telegram nhận link:** mở rộng bot ở 4.6 bằng long polling (kết nối đi ra, không mở cổng), bắt buộc `TELEGRAM_ALLOWED_USER_ID`, bỏ qua mọi người dùng khác, trả lời vị trí hàng đợi và khi phân tích xong.
 - [x] **Facebook:** không cố tải trang, dùng đoạn trích bạn dán. **X:** dùng nội dung bạn dán, chỉ cân nhắc dịch vụ lấy tweet bên thứ ba sau khi kiểm tra điều khoản và độ ổn định.
-- [ ] **Đăng nhập & siết bảo mật NAS (ưu tiên ngày mai):**
-  - Thêm màn hình đăng nhập Web UI thay cho Basic Auth thô, lưu phiên bằng cookie **`HttpOnly; SameSite=Strict`** (+ `Secure` khi chạy HTTPS), token ký HMAC ngẫu nhiên có hạn dùng (`7–30 ngày`).
-  - Rate-limit chống brute-force đăng nhập theo IP (khóa tạm 5–15 phút sau 5 lần sai liên tiếp).
-  - Kiểm tra `Origin` / CSRF cho các request `POST`/`PATCH`/`DELETE`.
-  - Cảnh báo rõ (hoặc fail-closed) nếu `AUTH_MODE=none` trong khi bind `0.0.0.0` (chỉ cho phép `none` trên `127.0.0.1` khi dev local).
+- [x] **Đăng nhập & siết bảo mật NAS:**
+  - Màn hình login Web UI (`LoginScreen.tsx`), session cookie **`radar_session`** ký HMAC-SHA256 (`HttpOnly; SameSite=Strict`, `Secure` khi HTTPS).
+  - Rate-limit `LoginRateLimiter` (5 lần sai / 10 phút → khóa 10 phút, `HTTP 429`).
+  - Kiểm tra `Origin` / CSRF cho các request ghi khi xác thực bằng cookie (`HTTP 403`).
+  - Cảnh báo `[SECURITY WARNING]` khi `AUTH_MODE=none` và bind `0.0.0.0`.
   - Khuyến nghị triển khai truy cập từ xa qua **Tailscale / Cloudflare Tunnel / Synology Reverse Proxy HTTPS**, tuyệt đối không mở thẳng cổng NAS ra Internet.
 
 ### Chặng 6 (Đề xuất kiến trúc): Auto-Render Video Ngắn Đa Ngôn Ngữ & Bộ Não Obsidian
@@ -431,7 +431,8 @@ RepoRadar/
   2. **Đáng tin cậy cho headless/Docker:** Dùng **Syncthing** (hoặc **SSH/SFTP** mount folder vault) — RepoRadar ghi file `.md` vào thư mục `/data/obsidian-out/`, Syncthing tự đồng bộ sang vault trên `AISSUbuntu` và điện thoại.
   3. **Quản lý lịch sử & backup:** **Git repo riêng** cho Obsidian Vault — worker commit/push `.md` định kỳ, `obsidian-git` tự pull trên `AISSUbuntu`.
 
-### Chặng 6.5 (Kế hoạch rà soát sau 1 tuần chạy thực tế & Chống nhàm chán Top 10 kiểu MTV/Billboard)
+### Chặng 6.5 (Đã triển khai tách BXH Top 10 kiểu MTV/Billboard + Tiếp tục review sau 7 ngày)
+> Đã triển khai tách 2 dải trên tab **Top 10 GoodAIList** của Vercel (`Đột phá & Mới vào BXH` mở sẵn + `Đứng vững ≥ 5 ngày` thu gọn mặc định) kèm nhãn `NEW`, `RELEASE`, `X ngày liền`.
 > Lịch review: **Sau đúng 7 ngày chạy thật** (so sánh số liệu 7 `edition_date` liên tiếp).
 
 #### A. Checklist đo lường & rà soát sau 7 ngày
@@ -454,11 +455,13 @@ RepoRadar/
    - Telegram tuyệt đối không gửi lại repo đã có trong `telegram_sent_items` (đã triển khai ở v9).
    - Trên web, repo cũ người đọc đã mở và không có release mới sẽ mờ nhẹ & xếp sau repo chưa đọc / `NEW ENTRY`.
 
-### Chặng 7 (trước đây là Pha 5C — chỉ làm khi số liệu ở 4.6, 5A và review tuần cho thấy cần thiết)
-- [ ] Tách tab **Hình ảnh & Video** riêng (YouTube lite-facade `youtube-nocookie.com`, chỉ tải iframe khi bấm Play).
-- [ ] Transcript video (đánh giá lại phương án ổn định trước khi chọn), tinh chỉnh `vn_gap_estimate`.
+### Chặng 7 (đã hoàn thành phần Transcript & đang mở rộng `Clips sáng` 7.1)
+- [x] Transcript video YouTube (`worker/news/youtube-transcript.ts`) + tóm tắt AI cho video Việt Nam + chạy lại hàng loạt kèm comments.
+- [x] **MCP Server API (`POST /api/mcp`)**: JSON-RPC 2.0 Streamable HTTP gồm 6 tools (`reporadar_search_news`, `reporadar_get_news`, `reporadar_list_repos`, `reporadar_get_repo`, `reporadar_weekly_digest`, `reporadar_build_video_brief`) xác thực Bearer token.
+- [x] **Obsidian Local REST API** (`worker/obsidian/export.ts`, nút gửi 1-click trên NAS, lệnh Telegram `/obsidian`).
+- [ ] **Chặng 7.1 — Tab `Clips sáng`** *(chờ chủ sở hữu bổ sung thêm thông tin trước khi triển khai)*:
+  - Quyết định đã chốt: Hosting **YouTube Channel + Cloudflare R2** (Vercel Blob chỉ lưu metadata JSON); **chuẩn nén H.264 (`libx264`, `yuv420p`, `-movflags +faststart`)** thay vì H.265 để tương thích 100% trình duyệt/Telegram; bổ sung **Audio Podcast Sáng** (MP3 gửi Telegram); hỗ trợ **ghép Short các tin tức liên quan cùng chủ đề**.
 - [ ] Chèn tối đa 1 đến 2 tin nổi bật vào "Sáng nay 5 phút", giữ nguyên điểm kết thúc "đủ rồi".
-- [ ] Cân nhắc trình duyệt ẩn dạng container riêng, chỉ khi có nguồn quan trọng không lấy được bằng cách nhẹ.
 
 ### Checklist sẵn sàng chạy thực tế (Linux server / Synology NAS)
 - [x] Đã deploy Stack `reporadar` trên Portainer Synology NAS (`http://<NAS_IP>:8095`, `Dockerfile.lite`, `Running / healthy`, `TZ=Asia/Ho_Chi_Minh`, `cron=30 5 * * *; 1 12 * * *; 1 15 * * *`).

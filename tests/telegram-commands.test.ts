@@ -492,7 +492,7 @@ describe('Telegram Bot slash commands', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe(`https://api.telegram.org/bot${BOT_TOKEN}/setMyCommands`);
     const parsed = JSON.parse(calls[0].body) as { commands: Array<{ command: string }> };
-    expect(parsed.commands).toHaveLength(19);
+    expect(parsed.commands).toHaveLength(20);
     expect(parsed.commands.map((c) => c.command)).toEqual(
       TELEGRAM_BOT_COMMANDS.map((c) => c.command),
     );
@@ -516,6 +516,7 @@ describe('Telegram Bot slash commands', () => {
       'tomtatlai',
       'phantich',
       'kichban',
+      'tuan',
     ]);
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});

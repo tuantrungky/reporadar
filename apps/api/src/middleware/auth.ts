@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import type { AuthMode } from '../config.js';
+
+export const SESSION_COOKIE_NAME = 'radar_session';
+export const DEFAULT_SESSION_TTL_SECONDS = 14 * 86_400;
 
 /**
  * Constant-time string comparison with explicit byte-length check before timingSafeEqual
@@ -15,19 +18,180 @@ export function safeCompareSecret(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function signPayload(encodedPayload: string, secret: string): string {
+  return crypto.createHmac('sha256', secret).update(encodedPayload).digest('base64url');
+}
+
+export function createSessionToken(
+  user: string,
+  secret: string,
+  ttlSeconds = DEFAULT_SESSION_TTL_SECONDS,
+  nowMs = Date.now(),
+): string {
+  const exp = Math.floor(nowMs / 1000) + Math.max(60, Math.floor(ttlSeconds));
+  const payload = Buffer.from(JSON.stringify({ u: user, exp }), 'utf8').toString('base64url');
+  const sig = signPayload(payload, secret);
+  return `${payload}.${sig}`;
+}
+
+export function verifySessionToken(
+  token: string,
+  secret: string,
+  nowMs = Date.now(),
+): { valid: boolean; user?: string } {
+  if (!token || !secret) return { valid: false };
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx === token.length - 1) return { valid: false };
+  const payload = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (sig.includes('.')) return { valid: false };
+
+  const expectedSig = signPayload(payload, secret);
+  if (!safeCompareSecret(sig, expectedSig)) return { valid: false };
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      u?: unknown;
+      exp?: unknown;
+    };
+    if (typeof parsed.u !== 'string' || typeof parsed.exp !== 'number') {
+      return { valid: false };
+    }
+    if (parsed.exp <= Math.floor(nowMs / 1000)) {
+      return { valid: false };
+    }
+    return { valid: true, user: parsed.u };
+  } catch {
+    return { valid: false };
+  }
+}
+
+export function parseCookieHeader(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader || !name) return null;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(eqIdx + 1).trim());
+    }
+  }
+  return null;
+}
+
+export function extractClientIp(c: Context): string {
+  const fwd = c.req.header('x-forwarded-for');
+  if (fwd) {
+    const first = fwd.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = c.req.header('x-real-ip')?.trim();
+  if (realIp) return realIp;
+  return 'local';
+}
+
+export function isSameOriginWriteAllowed(c: Context): boolean {
+  const method = c.req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  const origin = c.req.header('origin');
+  if (!origin) return true; // non-browser CLI/same-origin requests without Origin header
+  const host = c.req.header('host');
+  if (!host) return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    return originHost === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+interface RateLimitEntry {
+  failures: number[];
+  lockedUntil: number;
+}
+
+export class LoginRateLimiter {
+  private readonly maxAttempts: number;
+  private readonly windowMs: number;
+  private readonly lockMs: number;
+  private readonly entries = new Map<string, RateLimitEntry>();
+
+  constructor(options: { maxAttempts?: number; windowMs?: number; lockMs?: number } = {}) {
+    this.maxAttempts = options.maxAttempts ?? 5;
+    this.windowMs = options.windowMs ?? 10 * 60_000;
+    this.lockMs = options.lockMs ?? 10 * 60_000;
+  }
+
+  check(ip: string, nowMs = Date.now()): { allowed: boolean; retryAfterSec: number } {
+    const key = ip || 'local';
+    const entry = this.entries.get(key);
+    if (!entry) return { allowed: true, retryAfterSec: 0 };
+    if (entry.lockedUntil > nowMs) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((entry.lockedUntil - nowMs) / 1000)),
+      };
+    }
+    entry.failures = entry.failures.filter((t) => nowMs - t < this.windowMs);
+    if (entry.failures.length === 0) {
+      this.entries.delete(key);
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  recordFailure(ip: string, nowMs = Date.now()): { locked: boolean; retryAfterSec: number } {
+    const key = ip || 'local';
+    const entry = this.entries.get(key) ?? { failures: [], lockedUntil: 0 };
+    entry.failures = entry.failures.filter((t) => nowMs - t < this.windowMs);
+    entry.failures.push(nowMs);
+    if (entry.failures.length >= this.maxAttempts) {
+      entry.lockedUntil = nowMs + this.lockMs;
+      entry.failures = [];
+      this.entries.set(key, entry);
+      return { locked: true, retryAfterSec: Math.max(1, Math.ceil(this.lockMs / 1000)) };
+    }
+    this.entries.set(key, entry);
+    return { locked: false, retryAfterSec: 0 };
+  }
+
+  reset(ip: string): void {
+    this.entries.delete(ip || 'local');
+  }
+}
+
+export const defaultLoginRateLimiter = new LoginRateLimiter();
+
 export interface AuthMiddlewareOptions {
   mode: AuthMode;
   user: string;
   pass: string;
 }
 
+const PUBLIC_API_PATHS = new Set<string>([
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/auth/me',
+]);
+
 /**
- * Pluggable auth middleware designed to stay decoupled from business routes
- * so local Basic/Passcode auth can later be swapped for OAuth / Google Auth on Vercel.
+ * Pluggable auth middleware supporting signed HttpOnly session cookies (with CSRF Origin check),
+ * plus Basic/Passcode headers for scripts/CLI. MCP endpoint (`/api/mcp`) performs its own Bearer auth.
  */
 export function createAuthMiddleware(options: AuthMiddlewareOptions): MiddlewareHandler {
   return async (c, next) => {
+    const path = c.req.path;
+
     if (options.mode === 'none') {
+      return next();
+    }
+
+    // Allow static SPA shell and dedicated auth/MCP endpoints to handle their own logic.
+    if (
+      !path.startsWith('/api/') ||
+      PUBLIC_API_PATHS.has(path) ||
+      path === '/api/mcp' ||
+      path.startsWith('/api/mcp/')
+    ) {
       return next();
     }
 
@@ -38,6 +202,19 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions): Middleware
       );
     }
 
+    // 1. Check signed HttpOnly session cookie (Web UI)
+    const sessionToken = parseCookieHeader(c.req.header('cookie'), SESSION_COOKIE_NAME);
+    if (sessionToken) {
+      const verified = verifySessionToken(sessionToken, options.pass);
+      if (verified.valid) {
+        if (!isSameOriginWriteAllowed(c)) {
+          return c.json({ error: 'CSRF check failed: Origin does not match Host.' }, 403);
+        }
+        return next();
+      }
+    }
+
+    // 2. Fallback to legacy Basic / Passcode headers for CLI & automated scripts
     if (options.mode === 'basic') {
       const header = c.req.header('authorization') || '';
       if (header.startsWith('Basic ')) {
@@ -52,7 +229,6 @@ export function createAuthMiddleware(options: AuthMiddlewareOptions): Middleware
         }
       }
 
-      c.header('WWW-Authenticate', 'Basic realm="GoodAIList Daily Radar"');
       return c.json({ error: 'Unauthorized' }, 401);
     }
 

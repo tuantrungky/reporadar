@@ -26,7 +26,19 @@ import {
   publishSnapshotToVercel,
   renderDigestAsMarkdown,
 } from '../../../worker/publish/exporter.js';
+import { buildWeeklyDigest } from '../../../worker/publish/weekly.js';
 import type { AppConfig } from './config.js';
+import { createMcpRouter } from './mcp-routes.js';
+import {
+  createSessionToken,
+  DEFAULT_SESSION_TTL_SECONDS,
+  defaultLoginRateLimiter,
+  extractClientIp,
+  parseCookieHeader,
+  safeCompareSecret,
+  SESSION_COOKIE_NAME,
+  verifySessionToken,
+} from './middleware/auth.js';
 import {
   ensureDirectoryCachePopulated,
   queryDirectory,
@@ -155,6 +167,93 @@ export function createApiRouter(
 ): Hono {
   const api = new Hono();
 
+  // --- Auth Session Endpoints (public under auth middleware) ---
+  api.get('/auth/me', (c) => {
+    const securityWarning =
+      config.authMode === 'none' && config.webBindIp === '0.0.0.0'
+        ? 'AUTH_MODE=none khi bind 0.0.0.0 — nên bật AUTH_MODE=basic/passcode khi truy cập từ xa.'
+        : null;
+    if (config.authMode === 'none') {
+      return c.json({ auth_mode: 'none', authenticated: true, user: 'local', security_warning: securityWarning });
+    }
+    const token = parseCookieHeader(c.req.header('cookie'), SESSION_COOKIE_NAME);
+    const verified = token && config.authPass ? verifySessionToken(token, config.authPass) : { valid: false };
+    return c.json({
+      auth_mode: config.authMode,
+      authenticated: verified.valid,
+      user: verified.valid ? verified.user ?? config.authUser : null,
+      security_warning: securityWarning,
+    });
+  });
+
+  api.post('/auth/login', async (c) => {
+    if (config.authMode === 'none') {
+      return c.json({ ok: true, auth_mode: 'none', user: 'local' });
+    }
+    if (!config.authPass) {
+      return c.json({ ok: false, error: 'AUTH_PASS chưa được cấu hình trên máy chủ.' }, 500);
+    }
+    const ip = extractClientIp(c);
+    const rate = defaultLoginRateLimiter.check(ip);
+    if (!rate.allowed) {
+      c.header('Retry-After', String(rate.retryAfterSec));
+      return c.json(
+        { ok: false, error: `Quá nhiều lần thử sai. Vui lòng đợi ${rate.retryAfterSec}s.` },
+        429,
+      );
+    }
+    const body = (await c.req.json().catch(() => ({}))) as {
+      username?: unknown;
+      password?: unknown;
+      passcode?: unknown;
+    };
+    const ok =
+      config.authMode === 'basic'
+        ? typeof body.username === 'string' &&
+          typeof body.password === 'string' &&
+          safeCompareSecret(body.username, config.authUser) &&
+          safeCompareSecret(body.password, config.authPass)
+        : typeof body.passcode === 'string' && safeCompareSecret(body.passcode, config.authPass);
+
+    if (!ok) {
+      const fail = defaultLoginRateLimiter.recordFailure(ip);
+      if (fail.locked) {
+        c.header('Retry-After', String(fail.retryAfterSec));
+        return c.json(
+          { ok: false, error: `Sai thông tin quá 5 lần. Tạm khóa ${fail.retryAfterSec}s.` },
+          429,
+        );
+      }
+      return c.json({ ok: false, error: 'Thông tin đăng nhập không đúng.' }, 401);
+    }
+
+    defaultLoginRateLimiter.reset(ip);
+    const user = config.authMode === 'basic' ? config.authUser : 'passcode';
+    const token = createSessionToken(user, config.authPass, DEFAULT_SESSION_TTL_SECONDS);
+    const isHttps =
+      (c.req.header('x-forwarded-proto') || '').toLowerCase() === 'https' ||
+      c.req.url.startsWith('https://');
+    const cookieParts = [
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+      'HttpOnly',
+      'SameSite=Strict',
+      'Path=/',
+      `Max-Age=${DEFAULT_SESSION_TTL_SECONDS}`,
+    ];
+    if (isHttps) cookieParts.push('Secure');
+    c.header('Set-Cookie', cookieParts.join('; '));
+    return c.json({ ok: true, user });
+  });
+
+  api.post('/auth/logout', (c) => {
+    c.header(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
+    );
+    return c.json({ ok: true });
+  });
+
+  api.route('/mcp', createMcpRouter(db, config));
   api.route('/news', createNewsRouter(db, config, deps.news));
 
   api.get('/health', async (c) => {
@@ -629,6 +728,22 @@ export function createApiRouter(
   // --- Digest (Báo sáng Bento) ---
   api.get('/digest', (c) => {
     return c.json(getDigestPayload(db, config));
+  });
+
+  api.get('/digest/weekly', (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const rawDays = Number.parseInt(c.req.query('days') || '7', 10);
+    const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(30, rawDays)) : 7;
+    const digest = buildWeeklyDigest(db, { days, tz: effective.tz });
+    if (c.req.query('format') === 'md') {
+      c.header('Content-Type', 'text/markdown; charset=utf-8');
+      c.header(
+        'Content-Disposition',
+        `attachment; filename="reporadar-weekly-${digest.period.to.slice(0, 10)}.md"`,
+      );
+      return c.body(digest.markdown_vi);
+    }
+    return c.json(digest);
   });
 
   api.post('/digest/refresh-images', async (c) => {

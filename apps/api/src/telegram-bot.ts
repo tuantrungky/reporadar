@@ -31,6 +31,7 @@ import {
   buildPublicNewsSnapshot,
   publishNewsSnapshotToVercel,
 } from '../../../worker/publish/news.js';
+import { buildWeeklyDigest } from '../../../worker/publish/weekly.js';
 import { scrubBotToken } from '../../../worker/telegram-broadcast.js';
 import {
   buildCineticNewsBrief,
@@ -74,6 +75,7 @@ const START_HELP_TEXT = [
   '• /tomtatlai <id> — Chạy lại AI tóm tắt cho 1 bài viết',
   '• /phantich <id> — Chạy AI phân tích sâu (Deep Dive + SWOT) cho 1 bài',
   '• /kichban <id1> [id2 ...] — Xuất kịch bản video Cinetic + SRT (1–5 tin)',
+  '• /tuan [số ngày] — Xem tổng kết tuần (top tin QT/VN, repo tăng sao, chủ đề nổi bật)',
   '• Gửi link http/https bất kỳ (YouTube, Reddit, blog, FB/X kèm đoạn trích) → lưu vào mục Quan tâm',
 ].join('\n');
 const NO_URL_TEXT =
@@ -1227,6 +1229,37 @@ export async function processTelegramUpdate(
     return { handled: true, clusterId: inputs[0]?.id };
   }
 
+  if (cmd === 'tuan') {
+    const rawDays = Number.parseInt(cmdArg.trim() || '7', 10);
+    const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(30, rawDays)) : 7;
+    const effective = getEffectiveConfig(db, baseConfig);
+    const digest = buildWeeklyDigest(db, { days, tz: effective.tz });
+    const lines = [
+      `Tổng kết ${digest.period.days} ngày (${digest.period.from.slice(0, 10)} → ${digest.period.to.slice(0, 10)}):`,
+      `• Tin đăng: ${digest.health_metrics.total_published_news} (QT: ${digest.health_metrics.intl_count} · VN: ${digest.health_metrics.vn_count}) · Chờ: ${digest.health_metrics.pending_count}`,
+      `• Repo cập nhật: ${digest.health_metrics.repos_seen_count}`,
+    ];
+    if (digest.trending_tags.length > 0) {
+      lines.push(
+        `• Chủ đề nóng: ${digest.trending_tags.slice(0, 5).map((t) => `#${t.tag}(${t.count})`).join(' ')}`,
+      );
+    }
+    if (digest.top_intl_news.length > 0) {
+      lines.push('', 'Top Quốc tế:');
+      for (const n of digest.top_intl_news.slice(0, 4)) {
+        lines.push(`• (${n.importance_score}) ${truncate(n.headline_vi, 85)}`);
+      }
+    }
+    if (digest.top_repos.length > 0) {
+      lines.push('', 'Top Repo:');
+      for (const r of digest.top_repos.slice(0, 4)) {
+        lines.push(`• ${r.full_name} — ${r.stars}★ (+${r.stars_7d}/7d)`);
+      }
+    }
+    await reply(truncate(lines.join('\n'), 3800));
+    return { handled: true };
+  }
+
   if (cmd !== null) {
     await reply(`Lệnh không hợp lệ: /${cmd}. Gửi /help để xem toàn bộ danh sách lệnh.`);
     return { handled: true };
@@ -1343,6 +1376,7 @@ export const TELEGRAM_BOT_COMMANDS: ReadonlyArray<{ command: string; description
   { command: 'tomtatlai', description: 'Chạy lại AI tóm tắt cho 1 bài viết' },
   { command: 'phantich', description: 'Chạy AI phân tích sâu (SWOT) cho 1 bài' },
   { command: 'kichban', description: 'Xuất kịch bản video Cinetic + SRT (1-5 tin)' },
+  { command: 'tuan', description: 'Tổng kết tuần (tin nóng, repo, chủ đề nổi bật)' },
 ];
 
 export async function registerTelegramBotCommands(

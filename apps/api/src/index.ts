@@ -77,6 +77,11 @@ const isDirectRun =
 
 if (isDirectRun) {
   const { app, config, db } = createApp();
+  if (config.authMode === 'none' && config.webBindIp === '0.0.0.0') {
+    console.warn(
+      '[SECURITY WARNING] AUTH_MODE=none while binding 0.0.0.0. Set AUTH_MODE=basic or passcode (plus AUTH_PASS) before exposing beyond trusted LAN.',
+    );
+  }
   startSyncScheduler(db, config);
   startNewsScheduler(db, config);
   startTelegramIngestBot(db, config);

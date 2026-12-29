@@ -16,6 +16,7 @@ import { BackToTopButton } from './components/BackToTopButton';
 import { DigestFeed } from './components/DigestFeed';
 import { DirectoryView } from './components/DirectoryView';
 import { FilterBar } from './components/FilterBar';
+import { LoginScreen } from './components/LoginScreen';
 import { NewsView } from './components/NewsView';
 import { RepoDetail } from './components/RepoDetail';
 import { RepoList } from './components/RepoList';
@@ -106,6 +107,33 @@ export function App() {
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [authState, setAuthState] = useState<{
+    checked: boolean;
+    authMode: 'none' | 'basic' | 'passcode';
+    authenticated: boolean;
+  }>({ checked: false, authMode: 'none', authenticated: true });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/me', { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { auth_mode?: string; authenticated?: boolean } | null) => {
+        if (cancelled) return;
+        const mode =
+          data?.auth_mode === 'basic' || data?.auth_mode === 'passcode' ? data.auth_mode : 'none';
+        setAuthState({
+          checked: true,
+          authMode: mode,
+          authenticated: mode === 'none' ? true : Boolean(data?.authenticated),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setAuthState({ checked: true, authMode: 'none', authenticated: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const exitGuard = useBackExitGuard({
     hasOpenOverlay: false,
@@ -116,6 +144,7 @@ export function App() {
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
 
   const loadRepos = useCallback(async () => {
+    if (!authState.checked || !authState.authenticated) return;
     setListLoading(true);
     setErrorMsg(null);
     try {
@@ -138,7 +167,7 @@ export function App() {
     } finally {
       setListLoading(false);
     }
-  }, [activeTab, artifactType, layer, searchQuery, syncDate]);
+  }, [activeTab, artifactType, authState.authenticated, authState.checked, layer, searchQuery, syncDate]);
 
   useEffect(() => {
     void loadRepos();
@@ -412,6 +441,18 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUpdateStatus, repos, selectedId, viewMode]);
+
+  if (authState.checked && !authState.authenticated && authState.authMode !== 'none') {
+    return (
+      <LoginScreen
+        authMode={authState.authMode}
+        onSuccess={() => {
+          setAuthState((prev) => ({ ...prev, authenticated: true }));
+          void loadSystemData();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
