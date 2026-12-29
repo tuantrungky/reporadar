@@ -16,6 +16,7 @@ import { BackToTopButton } from './components/BackToTopButton';
 import { DigestFeed } from './components/DigestFeed';
 import { DirectoryView } from './components/DirectoryView';
 import { FilterBar } from './components/FilterBar';
+import { KnowledgeArchiveModal } from './components/KnowledgeArchiveModal';
 import { LoginScreen } from './components/LoginScreen';
 import { NewsView } from './components/NewsView';
 import { RepoDetail } from './components/RepoDetail';
@@ -106,6 +107,8 @@ export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [showKnowledgeModal, setShowKnowledgeModal] = useState(false);
+  const [pendingNewsClusterId, setPendingNewsClusterId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [authState, setAuthState] = useState<{
     checked: boolean;
@@ -442,6 +445,17 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUpdateStatus, repos, selectedId, viewMode]);
 
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowKnowledgeModal((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
+
   if (authState.checked && !authState.authenticated && authState.authMode !== 'none') {
     return (
       <LoginScreen
@@ -461,6 +475,7 @@ export function App() {
         onChangeView={setViewMode}
         bridgeMode={health?.bridge_mode ?? 'mock'}
         activeQueue={activeQueue}
+        onOpenKnowledge={() => setShowKnowledgeModal(true)}
         showLogout={authState.authMode !== 'none' && authState.authenticated}
         onLogout={() => {
           void fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).finally(
@@ -576,19 +591,34 @@ export function App() {
 
       {viewMode === 'news' && (
         <main>
-          <NewsView key="news-intl" region="intl" />
+          <NewsView
+            key="news-intl"
+            region="intl"
+            openClusterId={pendingNewsClusterId}
+            onClearOpenClusterId={() => setPendingNewsClusterId(null)}
+          />
         </main>
       )}
 
       {viewMode === 'vn_news' && (
         <main>
-          <NewsView key="news-vn" region="vn" />
+          <NewsView
+            key="news-vn"
+            region="vn"
+            openClusterId={pendingNewsClusterId}
+            onClearOpenClusterId={() => setPendingNewsClusterId(null)}
+          />
         </main>
       )}
 
       {viewMode === 'interests' && (
         <main>
-          <NewsView key="news-interests" interestOnly />
+          <NewsView
+            key="news-interests"
+            interestOnly
+            openClusterId={pendingNewsClusterId}
+            onClearOpenClusterId={() => setPendingNewsClusterId(null)}
+          />
         </main>
       )}
 
@@ -636,6 +666,22 @@ export function App() {
           />
         </main>
       )}
+      <KnowledgeArchiveModal
+        open={showKnowledgeModal}
+        onClose={() => setShowKnowledgeModal(false)}
+        onOpenRepo={(repoId) => {
+          setActiveTab('all');
+          setSelectedId(repoId);
+          setViewMode('split');
+          void loadRepos();
+        }}
+        onOpenNews={(clusterId, newsRegion) => {
+          setPendingNewsClusterId(clusterId);
+          setViewMode(
+            newsRegion === 'interests' ? 'interests' : newsRegion === 'vn' ? 'vn_news' : 'news',
+          );
+        }}
+      />
       <BackToTopButton />
       {exitGuard.showExitConfirm && (
         <div

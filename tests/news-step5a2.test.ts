@@ -397,9 +397,14 @@ describe('Chặng 5A.2 — News API bulk status, live status & migration v5', ()
   it('applies migration v5 idempotently on existing v4 DB and preserves detail_vi in public news snapshot', () => {
     const db = openDatabase(':memory:');
 
-    // Simulate upgrading from a v4 database without detail_vi
-    db.exec('ALTER TABLE news_clusters DROP COLUMN detail_vi;');
-    db.prepare('DELETE FROM schema_migrations WHERE version = 5').run();
+    // Simulate upgrading from a v4 database without detail_vi (drop FTS5 triggers first)
+    db.exec(`
+      DROP TRIGGER IF EXISTS trg_news_clusters_fts_ai;
+      DROP TRIGGER IF EXISTS trg_news_clusters_fts_au;
+      DROP TRIGGER IF EXISTS trg_news_clusters_fts_ad;
+      ALTER TABLE news_clusters DROP COLUMN detail_vi;
+    `);
+    db.prepare('DELETE FROM schema_migrations WHERE version IN (5, 15)').run();
 
     runMigrations(db);
     runMigrations(db);
@@ -407,7 +412,7 @@ describe('Chặng 5A.2 — News API bulk status, live status & migration v5', ()
     const migrations = db
       .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
       .all() as Array<{ version: number }>;
-    expect(migrations.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(migrations.map((m) => m.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
 
     const cols = db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>;
     expect(cols.some((c) => c.name === 'detail_vi')).toBe(true);

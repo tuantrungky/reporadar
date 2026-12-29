@@ -37,6 +37,7 @@ import {
   deleteNewsCluster,
   fetchNewsBulkTargets,
   fetchNewsBulkTaskStatus,
+  fetchNewsClusterById,
   fetchNewsClusters,
   fetchNewsSources,
   fetchNewsStatus,
@@ -75,7 +76,7 @@ import {
 } from './PaginationBar';
 import { RawItemsModal, type RawPromoteItemState, type RawPromoteProgress } from './RawItemsModal';
 
-type StatusTabKey = 'published' | 'pending' | 'hidden' | 'all';
+type StatusTabKey = 'published' | 'pending' | 'hidden' | 'archived' | 'all';
 type MediaFilterKey = 'all' | 'article' | 'video';
 type TrustFilterKey = 'all' | NewsTrustLevel;
 type SortKey = 'vn_gap' | 'importance' | 'recent';
@@ -185,11 +186,17 @@ function YoutubeLiteFacade({
 export function NewsView({
   region = 'intl',
   interestOnly = false,
+  openClusterId = null,
+  onClearOpenClusterId,
 }: {
   region?: NewsRegion;
   interestOnly?: boolean;
+  openClusterId?: string | null;
+  onClearOpenClusterId?: () => void;
 }) {
   const [statusTab, setStatusTab] = useState<StatusTabKey>(interestOnly ? 'all' : 'published');
+  const [includeArchivedSearch, setIncludeArchivedSearch] = useState(true);
+  const [externalCluster, setExternalCluster] = useState<NewsClusterItem | null>(null);
   const [mediaFilter, setMediaFilter] = useState<MediaFilterKey>('all');
   const [trustFilter, setTrustFilter] = useState<TrustFilterKey>('all');
   const [kindFilter, setKindFilter] = useState<'all' | NewsSourceKind>('all');
@@ -217,10 +224,16 @@ export function NewsView({
   const lastBulkDoneCountRef = useRef(0);
 
   const [items, setItems] = useState<NewsClusterItem[]>([]);
-  const [counts, setCounts] = useState<{ published: number; pending: number; hidden: number }>({
+  const [counts, setCounts] = useState<{
+    published: number;
+    pending: number;
+    hidden: number;
+    archived?: number;
+  }>({
     published: 0,
     pending: 0,
     hidden: 0,
+    archived: 0,
   });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -286,6 +299,8 @@ export function NewsView({
         status: statusTab,
         region: interestOnly ? 'all' : region,
         interest: interestOnly,
+        include_expired:
+          statusTab === 'archived' || (Boolean(searchQuery.trim()) && includeArchivedSearch),
         media: mediaFilter,
         trust: trustFilter,
         kind: kindFilter,
@@ -313,7 +328,7 @@ export function NewsView({
     } finally {
       setLoading(false);
     }
-  }, [statusTab, region, interestOnly, mediaFilter, trustFilter, kindFilter, sourceFilter, tagFilter, searchQuery, sortBy]);
+  }, [statusTab, region, interestOnly, includeArchivedSearch, mediaFilter, trustFilter, kindFilter, sourceFilter, tagFilter, searchQuery, sortBy]);
 
   useEffect(() => {
     void loadClusters();
@@ -651,10 +666,31 @@ export function NewsView({
     }
   };
 
+  useEffect(() => {
+    if (!openClusterId) return;
+    let cancelled = false;
+    setDrawerClusterId(openClusterId);
+    const localHit = items.find((i) => i.id === openClusterId);
+    if (!localHit) {
+      void fetchNewsClusterById(openClusterId)
+        .then((res) => {
+          if (!cancelled && res.item) setExternalCluster(res.item);
+        })
+        .catch(() => {});
+    }
+    onClearOpenClusterId?.();
+    return () => {
+      cancelled = true;
+    };
+  }, [openClusterId, onClearOpenClusterId, items]);
+
   const drawerCluster = useMemo(() => {
     if (!drawerClusterId) return null;
-    return items.find((item) => item.id === drawerClusterId) ?? null;
-  }, [drawerClusterId, items]);
+    return (
+      items.find((item) => item.id === drawerClusterId) ??
+      (externalCluster?.id === drawerClusterId ? externalCluster : null)
+    );
+  }, [drawerClusterId, items, externalCluster]);
 
   const handleStopSingleDeepDive = () => {
     singleDeepDiveAbortRef.current?.abort();
@@ -1094,6 +1130,9 @@ export function NewsView({
     { key: 'published', label: 'Đã đăng', count: counts.published },
     { key: 'pending', label: 'Chờ duyệt', count: counts.pending },
     { key: 'hidden', label: 'Đã ẩn', count: counts.hidden },
+    ...(!interestOnly
+      ? [{ key: 'archived' as const, label: 'Kho lưu trữ', count: counts.archived ?? 0 }]
+      : []),
     { key: 'all', label: 'Tất cả', count: totalCount },
   ];
 
@@ -1567,6 +1606,18 @@ export function NewsView({
               </button>
             )}
           </div>
+
+          {searchQuery.trim().length > 0 && statusTab !== 'archived' && !interestOnly && (
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={includeArchivedSearch}
+                onChange={(e) => setIncludeArchivedSearch(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--accent)]"
+              />
+              <span>Tìm cả trong Kho lưu trữ cũ (FTS5 không dấu)</span>
+            </label>
+          )}
 
           {/* Row 2: Balanced equal-column dropdowns (single aligned row on desktop) */}
           <div

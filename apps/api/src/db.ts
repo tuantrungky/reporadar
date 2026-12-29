@@ -474,6 +474,191 @@ const MIGRATIONS: Migration[] = [
       WHERE url = 'https://dantri.com.vn/rss/suc-manh-so.rss';
     `,
   },
+  {
+    version: 15,
+    name: '015_archive_and_fts5',
+    sql: '',
+    run: (db) => {
+      const hasTable = (name: string) =>
+        Boolean(
+          db
+            .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`)
+            .get(name),
+        );
+
+      if (hasTable('news_clusters')) {
+        const cols = new Set(
+          (db.prepare('PRAGMA table_info(news_clusters)').all() as Array<{ name: string }>).map(
+            (c) => c.name,
+          ),
+        );
+        if (!cols.has('archived_at')) {
+          db.exec(`ALTER TABLE news_clusters ADD COLUMN archived_at TEXT;`);
+        }
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_news_clusters_archived_at ON news_clusters(archived_at);`,
+        );
+        db.exec(`
+          UPDATE news_clusters
+          SET archived_at = updated_at
+          WHERE archived_at IS NULL
+            AND status = 'published'
+            AND expires_at < datetime('now')
+            AND COALESCE(is_interest, 0) = 0;
+        `);
+
+        db.exec(`
+          CREATE VIRTUAL TABLE IF NOT EXISTS news_clusters_fts USING fts5(
+            cluster_id UNINDEXED,
+            headline_vi,
+            summary_vi,
+            detail_vi,
+            takeaway_vi,
+            tags_text,
+            category,
+            tokenize='unicode61 remove_diacritics 2'
+          );
+
+          DROP TRIGGER IF EXISTS trg_news_clusters_fts_ai;
+          DROP TRIGGER IF EXISTS trg_news_clusters_fts_au;
+          DROP TRIGGER IF EXISTS trg_news_clusters_fts_ad;
+
+          CREATE TRIGGER trg_news_clusters_fts_ai AFTER INSERT ON news_clusters BEGIN
+            DELETE FROM news_clusters_fts WHERE cluster_id = new.id;
+            INSERT INTO news_clusters_fts(
+              cluster_id, headline_vi, summary_vi, detail_vi, takeaway_vi, tags_text, category
+            ) VALUES (
+              new.id,
+              COALESCE(new.headline_vi, ''),
+              COALESCE(new.summary_vi, ''),
+              COALESCE(new.detail_vi, ''),
+              COALESCE(new.takeaway_vi, ''),
+              COALESCE(new.tags_json, ''),
+              COALESCE(new.category, '')
+            );
+          END;
+
+          CREATE TRIGGER trg_news_clusters_fts_au AFTER UPDATE ON news_clusters BEGIN
+            DELETE FROM news_clusters_fts WHERE cluster_id = old.id;
+            INSERT INTO news_clusters_fts(
+              cluster_id, headline_vi, summary_vi, detail_vi, takeaway_vi, tags_text, category
+            ) VALUES (
+              new.id,
+              COALESCE(new.headline_vi, ''),
+              COALESCE(new.summary_vi, ''),
+              COALESCE(new.detail_vi, ''),
+              COALESCE(new.takeaway_vi, ''),
+              COALESCE(new.tags_json, ''),
+              COALESCE(new.category, '')
+            );
+          END;
+
+          CREATE TRIGGER trg_news_clusters_fts_ad AFTER DELETE ON news_clusters BEGIN
+            DELETE FROM news_clusters_fts WHERE cluster_id = old.id;
+          END;
+
+          DELETE FROM news_clusters_fts;
+          INSERT INTO news_clusters_fts(
+            cluster_id, headline_vi, summary_vi, detail_vi, takeaway_vi, tags_text, category
+          )
+          SELECT
+            id,
+            COALESCE(headline_vi, ''),
+            COALESCE(summary_vi, ''),
+            COALESCE(detail_vi, ''),
+            COALESCE(takeaway_vi, ''),
+            COALESCE(tags_json, ''),
+            COALESCE(category, '')
+          FROM news_clusters;
+        `);
+      }
+
+      if (hasTable('repos') && hasTable('repo_analyses')) {
+        db.exec(`
+          CREATE VIRTUAL TABLE IF NOT EXISTS repos_fts USING fts5(
+            repo_id UNINDEXED,
+            full_name,
+            description,
+            category,
+            layer,
+            tldr,
+            markdown_vi,
+            tokenize='unicode61 remove_diacritics 2'
+          );
+
+          DROP TRIGGER IF EXISTS trg_repos_fts_ai;
+          DROP TRIGGER IF EXISTS trg_repos_fts_au;
+          DROP TRIGGER IF EXISTS trg_repos_fts_ad;
+          DROP TRIGGER IF EXISTS trg_repo_analyses_fts_ai;
+
+          CREATE TRIGGER trg_repos_fts_ai AFTER INSERT ON repos BEGIN
+            DELETE FROM repos_fts WHERE repo_id = new.id;
+            INSERT INTO repos_fts(
+              repo_id, full_name, description, category, layer, tldr, markdown_vi
+            ) VALUES (
+              new.id,
+              COALESCE(new.full_name, ''),
+              COALESCE(new.description, ''),
+              COALESCE(new.category, ''),
+              COALESCE(new.layer, ''),
+              COALESCE((SELECT ra.tldr FROM repo_analyses ra WHERE ra.repo_id = new.id ORDER BY ra.created_at DESC LIMIT 1), ''),
+              COALESCE((SELECT ra.markdown_vi FROM repo_analyses ra WHERE ra.repo_id = new.id ORDER BY ra.created_at DESC LIMIT 1), '')
+            );
+          END;
+
+          CREATE TRIGGER trg_repos_fts_au AFTER UPDATE ON repos BEGIN
+            DELETE FROM repos_fts WHERE repo_id = old.id;
+            INSERT INTO repos_fts(
+              repo_id, full_name, description, category, layer, tldr, markdown_vi
+            ) VALUES (
+              new.id,
+              COALESCE(new.full_name, ''),
+              COALESCE(new.description, ''),
+              COALESCE(new.category, ''),
+              COALESCE(new.layer, ''),
+              COALESCE((SELECT ra.tldr FROM repo_analyses ra WHERE ra.repo_id = new.id ORDER BY ra.created_at DESC LIMIT 1), ''),
+              COALESCE((SELECT ra.markdown_vi FROM repo_analyses ra WHERE ra.repo_id = new.id ORDER BY ra.created_at DESC LIMIT 1), '')
+            );
+          END;
+
+          CREATE TRIGGER trg_repos_fts_ad AFTER DELETE ON repos BEGIN
+            DELETE FROM repos_fts WHERE repo_id = old.id;
+          END;
+
+          CREATE TRIGGER trg_repo_analyses_fts_ai AFTER INSERT ON repo_analyses BEGIN
+            DELETE FROM repos_fts WHERE repo_id = new.repo_id;
+            INSERT INTO repos_fts(
+              repo_id, full_name, description, category, layer, tldr, markdown_vi
+            )
+            SELECT
+              r.id,
+              COALESCE(r.full_name, ''),
+              COALESCE(r.description, ''),
+              COALESCE(r.category, ''),
+              COALESCE(r.layer, ''),
+              COALESCE(new.tldr, ''),
+              COALESCE(new.markdown_vi, '')
+            FROM repos r
+            WHERE r.id = new.repo_id;
+          END;
+
+          DELETE FROM repos_fts;
+          INSERT INTO repos_fts(
+            repo_id, full_name, description, category, layer, tldr, markdown_vi
+          )
+          SELECT
+            r.id,
+            COALESCE(r.full_name, ''),
+            COALESCE(r.description, ''),
+            COALESCE(r.category, ''),
+            COALESCE(r.layer, ''),
+            COALESCE((SELECT ra.tldr FROM repo_analyses ra WHERE ra.repo_id = r.id ORDER BY ra.created_at DESC LIMIT 1), ''),
+            COALESCE((SELECT ra.markdown_vi FROM repo_analyses ra WHERE ra.repo_id = r.id ORDER BY ra.created_at DESC LIMIT 1), '')
+          FROM repos r;
+        `);
+      }
+    },
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

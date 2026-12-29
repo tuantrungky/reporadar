@@ -14,6 +14,7 @@ import {
   safeCompareSecret,
 } from './middleware/auth.js';
 import { getEffectiveConfig } from './settings.js';
+import { buildSafeFtsQuery } from './knowledge-search.js';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -32,7 +33,8 @@ const MCP_TOOLS = [
         q: { type: 'string', description: 'Từ khóa tìm trong tiêu đề/tóm tắt/tags' },
         region: { type: 'string', enum: ['intl', 'vn', 'all'] },
         tag: { type: 'string' },
-        status: { type: 'string', enum: ['published', 'pending', 'hidden', 'all'] },
+        status: { type: 'string', enum: ['published', 'pending', 'hidden', 'archived', 'all'] },
+        include_archived: { type: 'boolean', description: 'Gồm cả bài đã lưu trữ cũ (mặc định false trừ khi status=archived)' },
         limit: { type: 'number', description: 'Số lượng tối đa (1..50, mặc định 10)' },
       },
     },
@@ -142,13 +144,20 @@ function executeMcpTool(
     const region = typeof args.region === 'string' ? args.region : 'all';
     const tag = typeof args.tag === 'string' ? args.tag.trim() : '';
     const status = typeof args.status === 'string' ? args.status : 'published';
+    const includeArchived = Boolean(args.include_archived);
     const limit = Math.max(1, Math.min(50, Math.round(Number(args.limit ?? 10) || 10)));
 
     const where: string[] = [];
     const params: unknown[] = [];
-    if (status !== 'all') {
-      where.push('status = ?');
-      params.push(status);
+    if (status === 'archived') {
+      where.push('archived_at IS NOT NULL');
+    } else if (status !== 'all') {
+      if (includeArchived && status === 'published') {
+        where.push("(status = 'published' OR archived_at IS NOT NULL)");
+      } else {
+        where.push('status = ?');
+        params.push(status);
+      }
     }
     if (region === 'intl' || region === 'vn') {
       where.push("COALESCE(region, 'intl') = ?");
@@ -159,11 +168,17 @@ function executeMcpTool(
       params.push(`%${escapeLike(tag.toLowerCase())}%`);
     }
     if (q) {
-      const like = `%${escapeLike(q.toLowerCase())}%`;
-      where.push(
-        "(LOWER(headline_vi) LIKE ? ESCAPE '\\' OR LOWER(summary_vi) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(tags_json, '')) LIKE ? ESCAPE '\\')",
-      );
-      params.push(like, like, like);
+      const ftsQ = buildSafeFtsQuery(q);
+      if (ftsQ) {
+        where.push('id IN (SELECT cluster_id FROM news_clusters_fts WHERE news_clusters_fts MATCH ?)');
+        params.push(ftsQ);
+      } else {
+        const like = `%${escapeLike(q.toLowerCase())}%`;
+        where.push(
+          "(LOWER(headline_vi) LIKE ? ESCAPE '\\' OR LOWER(summary_vi) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(tags_json, '')) LIKE ? ESCAPE '\\')",
+        );
+        params.push(like, like, like);
+      }
     }
 
     const sql = `SELECT id, region, status, category, trust_level, importance_score, headline_vi, summary_vi, tags_json, hero_image_url, updated_at

@@ -543,13 +543,24 @@ export async function runNewsSyncPipeline(
   let itemsIngested = 0;
   let itemsSkippedOld = 0;
 
-  // 1. Mark expired clusters hidden & prune stale unclustered raw news_items (>14 days)
-  const expiredRes = db
+  // 1. Archive expired published clusters (preserving is_interest=1 permanently) & prune stale unclustered raw items (>14 days)
+  const archivedRes = db
     .prepare(
-      `UPDATE news_clusters SET status = 'hidden', updated_at = ? WHERE expires_at < ? AND status != 'hidden'`,
+      `UPDATE news_clusters
+       SET archived_at = COALESCE(archived_at, ?),
+           status = 'hidden',
+           updated_at = ?
+       WHERE expires_at < ? AND status = 'published' AND COALESCE(is_interest, 0) = 0`,
+    )
+    .run(nowIso, nowIso, nowIso);
+  const expiredPendingRes = db
+    .prepare(
+      `UPDATE news_clusters
+       SET status = 'hidden', updated_at = ?
+       WHERE expires_at < ? AND status = 'pending' AND COALESCE(is_interest, 0) = 0`,
     )
     .run(nowIso, nowIso);
-  const expiredCount = expiredRes.changes;
+  const expiredCount = archivedRes.changes + expiredPendingRes.changes;
 
   const rawPruneDays = Math.max(3, options.rawPruneDays ?? DEFAULT_RAW_PRUNE_DAYS);
   const pruneCutoffIso = new Date(now.getTime() - rawPruneDays * 86_400_000).toISOString();

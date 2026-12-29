@@ -69,6 +69,7 @@ import {
   requestNewsSyncStop,
 } from './scheduler.js';
 import { formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
+import { buildSafeFtsQuery } from './knowledge-search.js';
 
 export interface NewsRouterDeps {
   fetchImpl?: typeof fetch;
@@ -476,16 +477,35 @@ export function createNewsRouter(
         status: string | null;
         count: number;
       }>;
-      const counts = { published: 0, pending: 0, hidden: 0 };
+      const counts = { published: 0, pending: 0, hidden: 0, archived: 0 };
       for (const row of countRows) {
         if (row.status === 'published') counts.published += Number(row.count ?? 0);
         else if (row.status === 'pending') counts.pending += Number(row.count ?? 0);
         else if (row.status === 'hidden') counts.hidden += Number(row.count ?? 0);
       }
 
+      const archivedCountWhere: string[] = ['archived_at IS NOT NULL'];
+      const archivedCountParams: unknown[] = [];
+      if (region) {
+        archivedCountWhere.push("COALESCE(region, 'intl') = ?");
+        archivedCountParams.push(region);
+      }
+      if (interestOnly) {
+        archivedCountWhere.push('COALESCE(is_interest, 0) = 1');
+      } else {
+        archivedCountWhere.push("COALESCE(is_interest, 0) = 0 AND COALESCE(submitted_via, '') != 'telegram'");
+      }
+      const archivedRow = db
+        .prepare(`SELECT COUNT(*) AS count FROM news_clusters WHERE ${archivedCountWhere.join(' AND ')}`)
+        .get(...archivedCountParams) as { count: number } | undefined;
+      counts.archived = Number(archivedRow?.count ?? 0);
+
+      const isArchivedTab = statusParam === 'archived';
       const where: string[] = [];
       const params: unknown[] = [];
-      if (!includeExpired) {
+      if (isArchivedTab) {
+        where.push('archived_at IS NOT NULL');
+      } else if (!includeExpired) {
         where.push('(expires_at IS NULL OR expires_at >= ?)');
         params.push(now);
       }
@@ -498,7 +518,7 @@ export function createNewsRouter(
       } else {
         where.push("COALESCE(is_interest, 0) = 0 AND COALESCE(submitted_via, '') != 'telegram'");
       }
-      if (status) {
+      if (status && !isArchivedTab) {
         where.push('status = ?');
         params.push(status);
       }
@@ -523,11 +543,17 @@ export function createNewsRouter(
         params.push(`%"${tagParam.replace(/[%_\\"]/g, '')}"%`);
       }
       if (q) {
-        where.push(
-          "(LOWER(COALESCE(headline_vi, '')) LIKE ? OR LOWER(COALESCE(summary_vi, '')) LIKE ? OR LOWER(COALESCE(takeaway_vi, '')) LIKE ?)",
-        );
-        const like = `%${q.toLowerCase()}%`;
-        params.push(like, like, like);
+        const ftsQ = buildSafeFtsQuery(q);
+        if (ftsQ) {
+          where.push('id IN (SELECT cluster_id FROM news_clusters_fts WHERE news_clusters_fts MATCH ?)');
+          params.push(ftsQ);
+        } else {
+          where.push(
+            "(LOWER(COALESCE(headline_vi, '')) LIKE ? OR LOWER(COALESCE(summary_vi, '')) LIKE ? OR LOWER(COALESCE(takeaway_vi, '')) LIKE ?)",
+          );
+          const like = `%${q.toLowerCase()}%`;
+          params.push(like, like, like);
+        }
       }
 
       const orderBy =
@@ -2460,6 +2486,15 @@ export function createNewsRouter(
     db.prepare(`UPDATE news_clusters SET ${sets.join(', ')} WHERE id = ?`).run(...params, id);
     const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
     return c.json({ ok: true, id, item: mapClusterRow(row) });
+  });
+
+  router.get('/clusters/:id', (c) => {
+    const id = c.req.param('id');
+    const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(id) as Row | undefined;
+    if (!row) {
+      return c.json({ ok: false, error: 'Cluster not found' }, 404);
+    }
+    return c.json({ ok: true, item: mapClusterRow(row) });
   });
 
   router.get('/clusters/:id/related', (c) => {

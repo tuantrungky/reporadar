@@ -10,6 +10,7 @@ import type {
   TestDirectoryEndpointResult,
   HealthResponse,
   IngestNewsLinkResult,
+  KnowledgeSearchResponse,
   NewsClusterItem,
   NewsClusterStatus,
   NewsClustersResponse,
@@ -518,9 +519,10 @@ export function bulkUpdateNewsClusterStatus(
 }
 
 export function fetchNewsClusters(params: {
-  status?: NewsClusterStatus | 'all';
+  status?: NewsClusterStatus | 'archived' | 'all';
   region?: 'all' | NewsRegion;
   interest?: boolean;
+  include_expired?: boolean;
   media?: 'all' | 'article' | 'video';
   trust?: 'all' | 'official' | 'multi_source' | 'rumor';
   source_id?: string;
@@ -533,6 +535,7 @@ export function fetchNewsClusters(params: {
   if (params.status) qs.set('status', params.status);
   if (params.region) qs.set('region', params.region);
   if (params.interest) qs.set('interest', 'true');
+  if (params.include_expired) qs.set('include_expired', 'true');
   if (params.media) qs.set('media', params.media);
   if (params.trust) qs.set('trust', params.trust);
   if (params.source_id && params.source_id !== 'all') qs.set('source_id', params.source_id);
@@ -541,6 +544,50 @@ export function fetchNewsClusters(params: {
   if (params.q) qs.set('q', params.q);
   if (params.sort) qs.set('sort', params.sort);
   return requestJson<NewsClustersResponse>(`/api/news/clusters?${qs.toString()}`);
+}
+
+export function fetchNewsClusterById(id: string): Promise<{ ok: boolean; item: NewsClusterItem }> {
+  return requestJson<{ ok: boolean; item: NewsClusterItem }>(
+    `/api/news/clusters/${encodeURIComponent(id)}`,
+  );
+}
+
+export function searchKnowledgeBase(params: {
+  q?: string;
+  scope?: 'all' | 'news' | 'repos';
+  region?: 'all' | 'intl' | 'vn' | 'interests';
+  include_archived?: boolean;
+  only_archived?: boolean;
+  days?: number;
+  category?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<KnowledgeSearchResponse> {
+  const qs = new URLSearchParams();
+  if (params.q) qs.set('q', params.q);
+  if (params.scope) qs.set('scope', params.scope);
+  if (params.region) qs.set('region', params.region);
+  if (params.include_archived !== undefined) {
+    qs.set('include_archived', params.include_archived ? 'true' : 'false');
+  }
+  if (params.only_archived) qs.set('only_archived', 'true');
+  if (params.days && params.days > 0) qs.set('days', String(params.days));
+  if (params.category) qs.set('category', params.category);
+  if (params.limit) qs.set('limit', String(params.limit));
+  if (params.offset !== undefined) qs.set('offset', String(params.offset));
+  return requestJson<KnowledgeSearchResponse>(`/api/knowledge/search?${qs.toString()}`);
+}
+
+export function reindexKnowledgeBase(): Promise<{
+  ok: boolean;
+  newsIndexed: number;
+  reposIndexed: number;
+  latencyMs: number;
+}> {
+  return requestJson('/api/knowledge/reindex', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
 }
 
 export function updateNewsClusterStatus(

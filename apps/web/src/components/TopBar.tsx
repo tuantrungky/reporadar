@@ -1,5 +1,6 @@
 import {
   Activity,
+  Archive,
   Bookmark,
   Columns2,
   Database,
@@ -23,6 +24,7 @@ interface TopBarProps {
   onChangeView: (mode: ViewMode) => void;
   bridgeMode: 'mock' | 'http';
   activeQueue?: ActiveQueueSnapshot | null;
+  onOpenKnowledge?: () => void;
   showLogout?: boolean;
   onLogout?: () => void;
 }
@@ -32,6 +34,7 @@ export function TopBar({
   onChangeView,
   bridgeMode,
   activeQueue,
+  onOpenKnowledge,
   showLogout = false,
   onLogout,
 }: TopBarProps) {
@@ -70,6 +73,22 @@ export function TopBar({
                 Đang phân tích 1/{activeQueue.active_count} · {currentJob.repo_full_name}
               </span>
             </div>
+          )}
+
+          {onOpenKnowledge && (
+            <button
+              type="button"
+              onClick={onOpenKnowledge}
+              title="Mở Kho tri thức & Lưu trữ (Ctrl+K)"
+              aria-label="Mở Kho tri thức"
+              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+            >
+              <Archive size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <span className="hidden sm:inline">Kho tri thức</span>
+              <kbd className="num-tabular hidden rounded border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1 py-0.5 text-[10px] text-[var(--text-muted)] lg:inline">
+                Ctrl+K
+              </kbd>
+            </button>
           )}
 
           <ReaderPreferences />

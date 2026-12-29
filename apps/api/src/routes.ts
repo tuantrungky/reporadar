@@ -55,6 +55,12 @@ import {
 } from './directory.js';
 import { getDigestPayload } from './digest.js';
 import { refreshDigestImages } from './digest-images.js';
+import {
+  rebuildKnowledgeFts,
+  searchKnowledgeBase,
+  type KnowledgeRegion,
+  type KnowledgeScope,
+} from './knowledge-search.js';
 import { getHealthSnapshot } from './mock-bridge.js';
 import { createNewsRouter, type NewsRouterDeps } from './news-routes.js';
 import {
@@ -908,6 +914,38 @@ export function createApiRouter(
     }
 
     return c.json(telegram ? { ...res, telegram } : res, res.ok ? 200 : 502);
+  });
+
+  // --- Knowledge Archive & FTS5 Search ---
+  api.get('/knowledge/search', (c) => {
+    const scopeRaw = c.req.query('scope') || 'all';
+    const scope: KnowledgeScope =
+      scopeRaw === 'news' || scopeRaw === 'repos' ? scopeRaw : 'all';
+    const regionRaw = c.req.query('region') || 'all';
+    const region: KnowledgeRegion =
+      regionRaw === 'intl' || regionRaw === 'vn' || regionRaw === 'interests'
+        ? regionRaw
+        : 'all';
+    const daysRaw = Number.parseInt(c.req.query('days') || '0', 10);
+    const limitRaw = Number.parseInt(c.req.query('limit') || '25', 10);
+    const offsetRaw = Number.parseInt(c.req.query('offset') || '0', 10);
+    const result = searchKnowledgeBase(db, {
+      q: c.req.query('q') || '',
+      scope,
+      region,
+      includeArchived: c.req.query('include_archived') !== 'false',
+      onlyArchived: c.req.query('only_archived') === 'true',
+      days: Number.isFinite(daysRaw) && daysRaw > 0 ? daysRaw : undefined,
+      category: c.req.query('category') || '',
+      limit: Number.isFinite(limitRaw) ? limitRaw : 25,
+      offset: Number.isFinite(offsetRaw) ? offsetRaw : 0,
+    });
+    return c.json(result);
+  });
+
+  api.post('/knowledge/reindex', (c) => {
+    const res = rebuildKnowledgeFts(db);
+    return c.json({ ok: true, ...res });
   });
 
   // --- Directory (Kho GoodAIList) ---

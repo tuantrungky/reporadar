@@ -325,7 +325,7 @@ describe('Chặng 5A-lite Bước 3: News Clusters Filtering & Status Transition
       counts: { published: number; pending: number; hidden: number };
     };
     expect(dataDefault.items.map((i) => i.id).sort()).toEqual(['clu-pending', 'clu-video-pub']);
-    expect(dataDefault.counts).toEqual({ published: 1, pending: 1, hidden: 0 });
+    expect(dataDefault.counts).toEqual({ published: 1, pending: 1, hidden: 0, archived: 0 });
     expect(dataDefault.items.find((i) => i.id === 'clu-pending')?.source_links).toHaveLength(1);
 
     // Filter media=video & trust=official
@@ -356,7 +356,7 @@ describe('Chặng 5A-lite Bước 3: News Clusters Filtering & Status Transition
       counts: { published: number; pending: number; hidden: number };
     };
     expect(dataPublished.items.map((i) => i.id)).toEqual(['clu-video-pub']);
-    expect(dataPublished.counts).toEqual({ published: 1, pending: 0, hidden: 1 });
+    expect(dataPublished.counts).toEqual({ published: 1, pending: 0, hidden: 1, archived: 0 });
 
     // 404 on unknown cluster
     const missingRes = await router.request('/news/clusters/clu-unknown/status', {

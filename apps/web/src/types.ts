@@ -760,7 +760,45 @@ export interface NewsClustersResponse {
     published: number;
     pending: number;
     hidden: number;
+    archived?: number;
   };
+}
+
+export interface KnowledgeArchiveStats {
+  totalNews: number;
+  activeNews: number;
+  archivedNews: number;
+  interestNews: number;
+  totalRepos: number;
+  oldestNewsAt: string | null;
+}
+
+export interface KnowledgeSearchItem {
+  kind: 'news' | 'repo';
+  id: string;
+  title: string;
+  snippet: string;
+  region: 'intl' | 'vn' | 'interests' | null;
+  category: string;
+  tags: string[];
+  is_archived: boolean;
+  is_interest: boolean;
+  score: number;
+  stars?: number;
+  stars_7d?: number;
+  fit_score?: number | null;
+  url: string | null;
+  date: string;
+}
+
+export interface KnowledgeSearchResponse {
+  items: KnowledgeSearchItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  stats: KnowledgeArchiveStats;
+  ftsQuery: string;
 }
 
 export interface NewsBulkTaskStatus {
