@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { ActiveQueueSnapshot } from '../types';
 import { Keycap } from './Keycap';
+import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { ReaderPreferences } from './ReaderPreferences';
 import { ThemePicker } from './ThemePicker';
 
@@ -93,9 +94,12 @@ export function TopBar({
       {/* Row 2: Dedicated full-width navigation strip */}
       <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-1.5">
-          <nav
-            className="scrollbar-none flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto"
-            aria-label="Chế độ xem"
+          <HorizontalScrollStrip
+            as="nav"
+            ariaLabel="Chế độ xem"
+            className="min-w-0 flex-1"
+            innerClassName="gap-1"
+            fadeBg="var(--bg-surface)"
           >
             <button
               type="button"
@@ -161,7 +165,7 @@ export function TopBar({
               <Settings size={16} strokeWidth={1.5} />
               <span>Cài đặt</span>
             </button>
-          </nav>
+          </HorizontalScrollStrip>
 
           <div className="hidden shrink-0 items-center gap-2 text-[12px] text-[var(--text-muted)] 2xl:flex">
             <span className="inline-flex items-center gap-1">

@@ -19,6 +19,7 @@ import type {
   PublicNewsCluster,
   PublicNewsSnapshot,
 } from '../types';
+import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
 import {
   WeeklyInfographicBanner,
@@ -442,7 +443,11 @@ export function NewsTab({
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <div className="scrollbar-none flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto">
+          <HorizontalScrollStrip
+            className="min-w-0 flex-1"
+            innerClassName="gap-1.5"
+            fadeBg="var(--bg-canvas)"
+          >
             {(
               [
                 { key: 'all', label: 'Tất cả', count: regionClusters.length },
@@ -475,7 +480,7 @@ export function NewsTab({
                 </button>
               );
             })}
-          </div>
+          </HorizontalScrollStrip>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <select

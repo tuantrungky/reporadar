@@ -17,6 +17,7 @@ import { trackSafe } from './analytics';
 import { useBackExitGuard } from './hooks/useBackExitGuard';
 import { ArticleDrawer } from './components/ArticleDrawer';
 import { BackToTopButton } from './components/BackToTopButton';
+import { HorizontalScrollStrip } from './components/HorizontalScrollStrip';
 import { NewsTab } from './components/NewsTab';
 import {
   PaginationBar,
@@ -948,9 +949,12 @@ export function App() {
         {/* 1 Row of Counted Filter Chips + Compact Filter Popover Button */}
         {rootView === 'repo' && snapshot && (
           <div className="mx-auto flex max-w-[960px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-3 py-2 sm:px-4">
-            <nav
-              aria-label="Chuyên mục Báo sáng"
-              className="scrollbar-none flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto"
+            <HorizontalScrollStrip
+              as="nav"
+              ariaLabel="Chuyên mục Báo sáng"
+              className="min-w-0 flex-1"
+              innerClassName="gap-1.5"
+              fadeBg="var(--bg-surface)"
             >
               {chips.map((chip) => {
                 const active = activeTab === chip.key;
@@ -972,7 +976,7 @@ export function App() {
                   </button>
                 );
               })}
-            </nav>
+            </HorizontalScrollStrip>
 
             <div ref={filterWrapRef} className="relative shrink-0">
               <button

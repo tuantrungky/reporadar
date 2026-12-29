@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ExternalLink, Loader2, RefreshCw, Search, Square, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  Search,
+  Square,
+  X,
+} from 'lucide-react';
 import { fetchRawNewsItems } from '../api';
 import type { NewsRegion, RawItemReason, RawNewsItem, RawNewsItemsResponse } from '../types';
 import { ActionMenu } from './ActionMenu';
+import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 
 export type RawPromoteItemState = 'queued' | 'running' | 'promoted' | 'skipped' | 'failed';
 
@@ -90,6 +101,7 @@ export function RawItemsModal({
   const [mediaFilter, setMediaFilter] = useState<'all' | 'article' | 'video'>('all');
   const [reasonFilter, setReasonFilter] = useState<'all' | RawItemReason>('all');
   const [query, setQuery] = useState('');
+  const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -298,34 +310,93 @@ export function RawItemsModal({
           </div>
 
           {visibleCounts.length > 0 && (
-            <div className="scrollbar-none flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5">
-              <button
-                type="button"
-                disabled={promoting}
-                onClick={() => setSourceFilter('all')}
-                className={`shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] disabled:opacity-50 ${
-                  sourceFilter === 'all'
-                    ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
-                }`}
-              >
-                Mọi nguồn
-              </button>
-              {visibleCounts.map((sc) => (
-                <button
-                  key={`${sc.source_id}-${sc.region}`}
-                  type="button"
-                  disabled={promoting}
-                  onClick={() => setSourceFilter(sc.source_id)}
-                  className={`num-tabular shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] disabled:opacity-50 ${
-                    sourceFilter === sc.source_id
-                      ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
-                  }`}
+            <div className="flex items-start gap-2">
+              {sourcesExpanded ? (
+                <div className="flex max-h-36 min-w-0 flex-1 flex-wrap items-center gap-1.5 overflow-y-auto pr-1">
+                  <button
+                    type="button"
+                    disabled={promoting}
+                    onClick={() => setSourceFilter('all')}
+                    className={`shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] disabled:opacity-50 ${
+                      sourceFilter === 'all'
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Mọi nguồn
+                  </button>
+                  {visibleCounts.map((sc) => (
+                    <button
+                      key={`${sc.source_id}-${sc.region}`}
+                      type="button"
+                      disabled={promoting}
+                      onClick={() => setSourceFilter(sc.source_id)}
+                      className={`num-tabular shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] disabled:opacity-50 ${
+                        sourceFilter === sc.source_id
+                          ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {sc.source_name} ({sc.count})
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <HorizontalScrollStrip
+                  className="min-w-0 flex-1"
+                  innerClassName="gap-1.5 pb-0.5"
+                  fadeBg="var(--bg-surface)"
                 >
-                  {sc.source_name} ({sc.count})
+                  <button
+                    type="button"
+                    disabled={promoting}
+                    onClick={() => setSourceFilter('all')}
+                    className={`shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] disabled:opacity-50 ${
+                      sourceFilter === 'all'
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Mọi nguồn
+                  </button>
+                  {visibleCounts.map((sc) => (
+                    <button
+                      key={`${sc.source_id}-${sc.region}`}
+                      type="button"
+                      disabled={promoting}
+                      onClick={() => setSourceFilter(sc.source_id)}
+                      className={`num-tabular shrink-0 whitespace-nowrap rounded-[6px] border px-2 py-1 text-[12px] disabled:opacity-50 ${
+                        sourceFilter === sc.source_id
+                          ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {sc.source_name} ({sc.count})
+                    </button>
+                  ))}
+                </HorizontalScrollStrip>
+              )}
+
+              {visibleCounts.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() => setSourcesExpanded((v) => !v)}
+                  aria-expanded={sourcesExpanded}
+                  className="radar-transition-surface inline-flex h-[26px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  {sourcesExpanded ? (
+                    <>
+                      <ChevronUp size={13} strokeWidth={1.75} />
+                      <span>Thu gọn</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown size={13} strokeWidth={1.75} />
+                      <span className="num-tabular">Tất cả ({visibleCounts.length})</span>
+                    </>
+                  )}
                 </button>
-              ))}
+              )}
             </div>
           )}
 

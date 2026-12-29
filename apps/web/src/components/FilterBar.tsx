@@ -1,5 +1,6 @@
 import { Search, X } from 'lucide-react';
 import type { TabKey } from '../types';
+import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 
 interface FilterBarProps {
   activeTab: TabKey;
@@ -49,7 +50,7 @@ export function FilterBar({
       aria-label="Bộ lọc danh sách"
       className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5"
     >
-      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
+      <HorizontalScrollStrip fadeBg="var(--bg-surface)" innerClassName="gap-1.5 pb-0.5">
         {TABS.map((tab) => {
           const active = activeTab === tab.key;
           return (
@@ -76,7 +77,7 @@ export function FilterBar({
             </button>
           );
         })}
-      </div>
+      </HorizontalScrollStrip>
 
       <div className="mt-2 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
         <div className="relative w-full min-w-0 sm:w-[260px]">

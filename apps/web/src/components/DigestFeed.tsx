@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { ActionMenu } from './ActionMenu';
+import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { WeeklySectionSlot } from './weekly/WeeklySectionSlot';
 import {
   fetchDigest,
@@ -567,7 +568,7 @@ export function DigestFeed({
         )}
 
         {/* Source filter pills */}
-        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1">
+        <HorizontalScrollStrip fadeBg="var(--bg-card)" innerClassName="gap-1.5 pb-0.5">
           {SOURCE_PILLS.map((pill) => {
             const active = sourceFilter === pill.key;
             return (
@@ -585,7 +586,7 @@ export function DigestFeed({
               </button>
             );
           })}
-        </div>
+        </HorizontalScrollStrip>
 
         {/* Search, Facets, Sort */}
         <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">

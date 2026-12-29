@@ -318,6 +318,15 @@ a[href]:active {
   color: var(--text-secondary);
 }
 
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 .radar-prose ul,
 .radar-prose ol {
   margin: 8px 0;

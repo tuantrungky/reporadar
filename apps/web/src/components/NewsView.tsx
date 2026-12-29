@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { ActionMenu } from './ActionMenu';
+import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { WeeklySectionSlot } from './weekly/WeeklySectionSlot';
 import {
   backfillNewsInterests,
@@ -1518,7 +1519,7 @@ export function NewsView({
 
       {/* Status Tabs + Compact 2-Row Controls */}
       <div className="space-y-3 border-b border-[var(--border-hairline)] pb-3">
-        <div className="scrollbar-none flex flex-nowrap items-center gap-1.5 overflow-x-auto">
+        <HorizontalScrollStrip fadeBg="var(--bg-canvas)" innerClassName="gap-1.5">
           {statusTabs.map((tab) => {
             const active = statusTab === tab.key;
             return (
@@ -1537,7 +1538,7 @@ export function NewsView({
               </button>
             );
           })}
-        </div>
+        </HorizontalScrollStrip>
 
         <div className="space-y-2">
           {/* Row 1: Full-width search input with tightly centered icon */}
