@@ -461,6 +461,14 @@ export function App() {
         onChangeView={setViewMode}
         bridgeMode={health?.bridge_mode ?? 'mock'}
         activeQueue={activeQueue}
+        showLogout={authState.authMode !== 'none' && authState.authenticated}
+        onLogout={() => {
+          void fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).finally(
+            () => {
+              setAuthState((prev) => ({ ...prev, authenticated: false }));
+            },
+          );
+        }}
       />
 
       {queueToast && (

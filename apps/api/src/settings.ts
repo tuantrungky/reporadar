@@ -100,6 +100,14 @@ export interface PublicSettingsResponse {
     NEWS_MAX_CLUSTERS_PER_RUN: number;
     VIDEO_MAX_PER_RUN: number;
     NEWS_MAX_ITEM_AGE_HOURS: number;
+    NEWS_PUBLISH_SCORE_INTL: number;
+    NEWS_PUBLISH_SCORE_VN: number;
+    NEWS_PUBLISH_SCORE_REDDIT: number;
+    NEWS_TTL_DAYS: number;
+    NEWS_RAW_PRUNE_DAYS: number;
+    STRATA_VISION_ENABLED: boolean;
+    MCP_ENABLED: boolean;
+    WEEKLY_TELEGRAM_ENABLED: boolean;
     READER_PROFILE: string;
     EDITORIAL_RULES_MD: string;
     RSSHUB_BASE_URL: string;
@@ -114,6 +122,7 @@ export interface PublicSettingsResponse {
     TELEGRAM_BOT_TOKEN: SecretStatus;
     YOUTUBE_API_KEY: SecretStatus;
     OBSIDIAN_API_KEY: SecretStatus;
+    MCP_API_TOKEN: SecretStatus;
     AUTH_PASS: SecretStatus;
   };
   sources: Record<string, 'db' | 'env'>;
@@ -235,6 +244,18 @@ export const UpdateSettingsSchema = z.object({
   OBSIDIAN_VAULT_FOLDER: z.string().trim().max(120).optional(),
   OBSIDIAN_AUTO_SYNC: z.boolean().optional(),
   OBSIDIAN_API_KEY: SecretPatchSchema,
+  NEWS_PUBLISH_SCORE_INTL: z.number().int().min(0).max(100).optional(),
+  NEWS_PUBLISH_SCORE_VN: z.number().int().min(0).max(100).optional(),
+  NEWS_PUBLISH_SCORE_REDDIT: z.number().int().min(0).max(100).optional(),
+  NEWS_TTL_DAYS: z.number().int().min(1).max(60).optional(),
+  NEWS_RAW_PRUNE_DAYS: z.number().int().min(3).max(90).optional(),
+  STRATA_VISION_ENABLED: z.boolean().optional(),
+  MCP_ENABLED: z.boolean().optional(),
+  MCP_API_TOKEN: SecretPatchSchema,
+  WEEKLY_TELEGRAM_ENABLED: z.boolean().optional(),
+  AUTH_MODE: z.enum(['none', 'basic', 'passcode']).optional(),
+  AUTH_USER: z.string().trim().min(1).max(64).optional(),
+  AUTH_PASS: SecretPatchSchema,
 });
 
 export type UpdateSettingsInput = z.infer<typeof UpdateSettingsSchema>;
@@ -276,6 +297,7 @@ function scrubSecretsFromText(text: string, config: AppConfig): string {
     config.telegramBotToken ?? '',
     config.youtubeApiKey ?? '',
     config.obsidianApiKey ?? '',
+    config.mcpApiToken ?? '',
   ];
   for (const s of secrets) {
     if (s && s.length >= 4) {
@@ -375,6 +397,21 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     newsMaxClustersPerRun: getInt('NEWS_MAX_CLUSTERS_PER_RUN', base.newsMaxClustersPerRun ?? 8),
     videoMaxPerRun: getInt('VIDEO_MAX_PER_RUN', base.videoMaxPerRun ?? 4),
     newsMaxItemAgeHours: getInt('NEWS_MAX_ITEM_AGE_HOURS', base.newsMaxItemAgeHours ?? 72),
+    newsPublishScoreIntl: getInt('NEWS_PUBLISH_SCORE_INTL', base.newsPublishScoreIntl ?? 60),
+    newsPublishScoreVn: getInt('NEWS_PUBLISH_SCORE_VN', base.newsPublishScoreVn ?? 50),
+    newsPublishScoreReddit: getInt('NEWS_PUBLISH_SCORE_REDDIT', base.newsPublishScoreReddit ?? 70),
+    newsTtlDays: getInt('NEWS_TTL_DAYS', base.newsTtlDays ?? 7),
+    newsRawPruneDays: getInt('NEWS_RAW_PRUNE_DAYS', base.newsRawPruneDays ?? 14),
+    strataVisionEnabled: getBool('STRATA_VISION_ENABLED', base.strataVisionEnabled ?? true),
+    mcpEnabled: getBool('MCP_ENABLED', base.mcpEnabled ?? true),
+    mcpApiToken: getStr('MCP_API_TOKEN', base.mcpApiToken ?? ''),
+    weeklyTelegramEnabled: getBool('WEEKLY_TELEGRAM_ENABLED', base.weeklyTelegramEnabled ?? false),
+    authMode: (() => {
+      const raw = getStr('AUTH_MODE', base.authMode);
+      return raw === 'basic' || raw === 'passcode' ? raw : 'none';
+    })(),
+    authUser: getStr('AUTH_USER', base.authUser || 'admin').trim() || 'admin',
+    authPass: getStr('AUTH_PASS', base.authPass ?? ''),
     readerProfile:
       getStr('READER_PROFILE', base.readerProfile ?? DEFAULT_READER_PROFILE).trim().slice(0, 1500) ||
       DEFAULT_READER_PROFILE,
@@ -432,6 +469,14 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       NEWS_MAX_CLUSTERS_PER_RUN: effective.newsMaxClustersPerRun ?? 8,
       VIDEO_MAX_PER_RUN: effective.videoMaxPerRun ?? 4,
       NEWS_MAX_ITEM_AGE_HOURS: effective.newsMaxItemAgeHours ?? 72,
+      NEWS_PUBLISH_SCORE_INTL: effective.newsPublishScoreIntl ?? 60,
+      NEWS_PUBLISH_SCORE_VN: effective.newsPublishScoreVn ?? 50,
+      NEWS_PUBLISH_SCORE_REDDIT: effective.newsPublishScoreReddit ?? 70,
+      NEWS_TTL_DAYS: effective.newsTtlDays ?? 7,
+      NEWS_RAW_PRUNE_DAYS: effective.newsRawPruneDays ?? 14,
+      STRATA_VISION_ENABLED: effective.strataVisionEnabled ?? true,
+      MCP_ENABLED: effective.mcpEnabled ?? true,
+      WEEKLY_TELEGRAM_ENABLED: effective.weeklyTelegramEnabled ?? false,
       READER_PROFILE: effective.readerProfile ?? DEFAULT_READER_PROFILE,
       EDITORIAL_RULES_MD: effective.editorialRulesMd ?? '',
       RSSHUB_BASE_URL: effective.rsshubBaseUrl ?? '',
@@ -446,6 +491,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       TELEGRAM_BOT_TOKEN: secretInfo('TELEGRAM_BOT_TOKEN', effective.telegramBotToken ?? ''),
       YOUTUBE_API_KEY: secretInfo('YOUTUBE_API_KEY', effective.youtubeApiKey ?? ''),
       OBSIDIAN_API_KEY: secretInfo('OBSIDIAN_API_KEY', effective.obsidianApiKey ?? ''),
+      MCP_API_TOKEN: secretInfo('MCP_API_TOKEN', effective.mcpApiToken ?? ''),
       AUTH_PASS: secretInfo('AUTH_PASS', effective.authPass),
     },
     sources: {
@@ -483,6 +529,16 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       NEWS_MAX_CLUSTERS_PER_RUN: src('NEWS_MAX_CLUSTERS_PER_RUN'),
       VIDEO_MAX_PER_RUN: src('VIDEO_MAX_PER_RUN'),
       NEWS_MAX_ITEM_AGE_HOURS: src('NEWS_MAX_ITEM_AGE_HOURS'),
+      NEWS_PUBLISH_SCORE_INTL: src('NEWS_PUBLISH_SCORE_INTL'),
+      NEWS_PUBLISH_SCORE_VN: src('NEWS_PUBLISH_SCORE_VN'),
+      NEWS_PUBLISH_SCORE_REDDIT: src('NEWS_PUBLISH_SCORE_REDDIT'),
+      NEWS_TTL_DAYS: src('NEWS_TTL_DAYS'),
+      NEWS_RAW_PRUNE_DAYS: src('NEWS_RAW_PRUNE_DAYS'),
+      STRATA_VISION_ENABLED: src('STRATA_VISION_ENABLED'),
+      MCP_ENABLED: src('MCP_ENABLED'),
+      WEEKLY_TELEGRAM_ENABLED: src('WEEKLY_TELEGRAM_ENABLED'),
+      AUTH_MODE: src('AUTH_MODE'),
+      AUTH_USER: src('AUTH_USER'),
       READER_PROFILE: src('READER_PROFILE'),
       EDITORIAL_RULES_MD: src('EDITORIAL_RULES_MD'),
       RSSHUB_BASE_URL: src('RSSHUB_BASE_URL'),
@@ -495,6 +551,22 @@ export function updateSettings(
   base: AppConfig,
   input: UpdateSettingsInput,
 ): PublicSettingsResponse {
+  // Prevent locking out NAS when switching AUTH_MODE != none without a valid password
+  if (input.AUTH_MODE !== undefined || input.AUTH_PASS !== undefined) {
+    const current = getEffectiveConfig(db, base);
+    const nextMode = input.AUTH_MODE ?? current.authMode;
+    const nextPass = input.AUTH_PASS?.clear
+      ? ''
+      : input.AUTH_PASS?.value !== undefined && input.AUTH_PASS.value.trim().length > 0
+        ? input.AUTH_PASS.value.trim()
+        : current.authPass;
+    if (nextMode !== 'none' && nextPass.length < 6) {
+      throw new Error(
+        'Khi bật AUTH_MODE (basic/passcode), bắt buộc phải đặt AUTH_PASS tối thiểu 6 ký tự.',
+      );
+    }
+  }
+
   const now = new Date().toISOString();
   const upsert = db.prepare(`
     INSERT INTO app_settings (key, value, is_secret, updated_at)
@@ -540,6 +612,16 @@ export function updateSettings(
       ['NEWS_MAX_CLUSTERS_PER_RUN', input.NEWS_MAX_CLUSTERS_PER_RUN],
       ['VIDEO_MAX_PER_RUN', input.VIDEO_MAX_PER_RUN],
       ['NEWS_MAX_ITEM_AGE_HOURS', input.NEWS_MAX_ITEM_AGE_HOURS],
+      ['NEWS_PUBLISH_SCORE_INTL', input.NEWS_PUBLISH_SCORE_INTL],
+      ['NEWS_PUBLISH_SCORE_VN', input.NEWS_PUBLISH_SCORE_VN],
+      ['NEWS_PUBLISH_SCORE_REDDIT', input.NEWS_PUBLISH_SCORE_REDDIT],
+      ['NEWS_TTL_DAYS', input.NEWS_TTL_DAYS],
+      ['NEWS_RAW_PRUNE_DAYS', input.NEWS_RAW_PRUNE_DAYS],
+      ['STRATA_VISION_ENABLED', input.STRATA_VISION_ENABLED],
+      ['MCP_ENABLED', input.MCP_ENABLED],
+      ['WEEKLY_TELEGRAM_ENABLED', input.WEEKLY_TELEGRAM_ENABLED],
+      ['AUTH_MODE', input.AUTH_MODE],
+      ['AUTH_USER', input.AUTH_USER?.trim()],
       ['READER_PROFILE', input.READER_PROFILE?.trim().slice(0, 1500)],
       ['EDITORIAL_RULES_MD', input.EDITORIAL_RULES_MD?.trim().slice(0, 3000)],
       ['RSSHUB_BASE_URL', input.RSSHUB_BASE_URL?.trim().replace(/\/+$/, '')],
@@ -563,6 +645,8 @@ export function updateSettings(
       ['TELEGRAM_BOT_TOKEN', input.TELEGRAM_BOT_TOKEN],
       ['YOUTUBE_API_KEY', input.YOUTUBE_API_KEY],
       ['OBSIDIAN_API_KEY', input.OBSIDIAN_API_KEY],
+      ['MCP_API_TOKEN', input.MCP_API_TOKEN],
+      ['AUTH_PASS', input.AUTH_PASS],
     ];
 
     for (const [k, patch] of secretEntries) {

@@ -59,6 +59,15 @@ export interface AppConfig {
   newsMaxClustersPerRun?: number;
   videoMaxPerRun?: number;
   newsMaxItemAgeHours?: number;
+  newsPublishScoreIntl?: number;
+  newsPublishScoreVn?: number;
+  newsPublishScoreReddit?: number;
+  newsTtlDays?: number;
+  newsRawPruneDays?: number;
+  strataVisionEnabled?: boolean;
+  mcpEnabled?: boolean;
+  mcpApiToken?: string;
+  weeklyTelegramEnabled?: boolean;
   readerProfile?: string;
   editorialRulesMd?: string;
   rsshubBaseUrl?: string;

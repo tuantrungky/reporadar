@@ -316,6 +316,14 @@ export interface PublicSettingsResponse {
     NEWS_MAX_CLUSTERS_PER_RUN: number;
     VIDEO_MAX_PER_RUN: number;
     NEWS_MAX_ITEM_AGE_HOURS: number;
+    NEWS_PUBLISH_SCORE_INTL?: number;
+    NEWS_PUBLISH_SCORE_VN?: number;
+    NEWS_PUBLISH_SCORE_REDDIT?: number;
+    NEWS_TTL_DAYS?: number;
+    NEWS_RAW_PRUNE_DAYS?: number;
+    STRATA_VISION_ENABLED?: boolean;
+    MCP_ENABLED?: boolean;
+    WEEKLY_TELEGRAM_ENABLED?: boolean;
     READER_PROFILE: string;
     EDITORIAL_RULES_MD?: string;
     RSSHUB_BASE_URL: string;
@@ -330,6 +338,7 @@ export interface PublicSettingsResponse {
     TELEGRAM_BOT_TOKEN: SecretStatus;
     YOUTUBE_API_KEY: SecretStatus;
     OBSIDIAN_API_KEY: SecretStatus;
+    MCP_API_TOKEN?: SecretStatus;
     AUTH_PASS: SecretStatus;
   };
   sources: Record<string, 'db' | 'env'>;

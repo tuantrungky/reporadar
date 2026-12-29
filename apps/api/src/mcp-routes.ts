@@ -108,7 +108,7 @@ function safeParseJson<T>(raw: unknown, fallback: T): T {
 }
 
 function isMcpAuthorized(authHeader: string | undefined, effective: AppConfig): boolean {
-  const validTokens = [effective.agentBridgeToken, effective.authPass]
+  const validTokens = [effective.mcpApiToken, effective.agentBridgeToken, effective.authPass]
     .map((t) => (typeof t === 'string' ? t.trim() : ''))
     .filter(Boolean);
 
@@ -318,6 +318,16 @@ export function createMcpRouter(db: Database.Database, config: AppConfig): Hono 
 
   router.post('/', async (c) => {
     const effective = getEffectiveConfig(db, config);
+    if (effective.mcpEnabled === false) {
+      return c.json(
+        {
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32002, message: 'MCP Server is disabled in Settings' },
+        },
+        403,
+      );
+    }
     if (!isMcpAuthorized(c.req.header('authorization'), effective)) {
       return c.json(
         {

@@ -4,6 +4,7 @@ import {
   Columns2,
   Database,
   Loader2,
+  LogOut,
   Newspaper,
   Radar,
   Rss,
@@ -21,6 +22,8 @@ interface TopBarProps {
   onChangeView: (mode: ViewMode) => void;
   bridgeMode: 'mock' | 'http';
   activeQueue?: ActiveQueueSnapshot | null;
+  showLogout?: boolean;
+  onLogout?: () => void;
 }
 
 export function TopBar({
@@ -28,6 +31,8 @@ export function TopBar({
   onChangeView,
   bridgeMode,
   activeQueue,
+  showLogout = false,
+  onLogout,
 }: TopBarProps) {
   const navBtn = (active: boolean) =>
     `radar-transition-surface inline-flex h-9 sm:h-8 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium whitespace-nowrap ${
@@ -69,6 +74,19 @@ export function TopBar({
           <ReaderPreferences />
 
           <ThemePicker />
+
+          {showLogout && onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Đăng xuất"
+              aria-label="Đăng xuất"
+              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <LogOut size={14} strokeWidth={1.5} />
+              <span className="hidden sm:inline">Đăng xuất</span>
+            </button>
+          )}
         </div>
       </div>
 

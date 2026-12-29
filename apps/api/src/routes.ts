@@ -169,28 +169,30 @@ export function createApiRouter(
 
   // --- Auth Session Endpoints (public under auth middleware) ---
   api.get('/auth/me', (c) => {
+    const effective = getEffectiveConfig(db, config);
     const securityWarning =
-      config.authMode === 'none' && config.webBindIp === '0.0.0.0'
+      effective.authMode === 'none' && config.webBindIp === '0.0.0.0'
         ? 'AUTH_MODE=none khi bind 0.0.0.0 — nên bật AUTH_MODE=basic/passcode khi truy cập từ xa.'
         : null;
-    if (config.authMode === 'none') {
+    if (effective.authMode === 'none') {
       return c.json({ auth_mode: 'none', authenticated: true, user: 'local', security_warning: securityWarning });
     }
     const token = parseCookieHeader(c.req.header('cookie'), SESSION_COOKIE_NAME);
-    const verified = token && config.authPass ? verifySessionToken(token, config.authPass) : { valid: false };
+    const verified = token && effective.authPass ? verifySessionToken(token, effective.authPass) : { valid: false };
     return c.json({
-      auth_mode: config.authMode,
+      auth_mode: effective.authMode,
       authenticated: verified.valid,
-      user: verified.valid ? verified.user ?? config.authUser : null,
+      user: verified.valid ? verified.user ?? effective.authUser : null,
       security_warning: securityWarning,
     });
   });
 
   api.post('/auth/login', async (c) => {
-    if (config.authMode === 'none') {
+    const effective = getEffectiveConfig(db, config);
+    if (effective.authMode === 'none') {
       return c.json({ ok: true, auth_mode: 'none', user: 'local' });
     }
-    if (!config.authPass) {
+    if (!effective.authPass) {
       return c.json({ ok: false, error: 'AUTH_PASS chưa được cấu hình trên máy chủ.' }, 500);
     }
     const ip = extractClientIp(c);
@@ -208,12 +210,12 @@ export function createApiRouter(
       passcode?: unknown;
     };
     const ok =
-      config.authMode === 'basic'
+      effective.authMode === 'basic'
         ? typeof body.username === 'string' &&
           typeof body.password === 'string' &&
-          safeCompareSecret(body.username, config.authUser) &&
-          safeCompareSecret(body.password, config.authPass)
-        : typeof body.passcode === 'string' && safeCompareSecret(body.passcode, config.authPass);
+          safeCompareSecret(body.username, effective.authUser) &&
+          safeCompareSecret(body.password, effective.authPass)
+        : typeof body.passcode === 'string' && safeCompareSecret(body.passcode, effective.authPass);
 
     if (!ok) {
       const fail = defaultLoginRateLimiter.recordFailure(ip);
@@ -228,8 +230,8 @@ export function createApiRouter(
     }
 
     defaultLoginRateLimiter.reset(ip);
-    const user = config.authMode === 'basic' ? config.authUser : 'passcode';
-    const token = createSessionToken(user, config.authPass, DEFAULT_SESSION_TTL_SECONDS);
+    const user = effective.authMode === 'basic' ? effective.authUser : 'passcode';
+    const token = createSessionToken(user, effective.authPass, DEFAULT_SESSION_TTL_SECONDS);
     const isHttps =
       (c.req.header('x-forwarded-proto') || '').toLowerCase() === 'https' ||
       c.req.url.startsWith('https://');

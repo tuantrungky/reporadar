@@ -11,7 +11,9 @@ import {
   verifySessionToken,
 } from '../apps/api/src/middleware/auth.js';
 import { createApiRouter } from '../apps/api/src/routes.js';
+import { getEffectiveConfig, updateSettings } from '../apps/api/src/settings.js';
 import { processTelegramUpdate } from '../apps/api/src/telegram-bot.js';
+import { decideClusterStatus } from '../worker/news/publish-gate.js';
 import { buildWeeklyDigest } from '../worker/publish/weekly.js';
 
 function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -317,6 +319,114 @@ describe('MCP Server API & Weekly Digest', () => {
     expect(replies[0]).toContain('Tổng kết 7 ngày');
     expect(replies[0]).toContain('MCP Protocol v2 ra mắt');
     expect(replies[0]).toContain('modelcontextprotocol/servers');
+    db.close();
+  });
+
+  it('supports runtime AUTH_MODE/AUTH_PASS updates, dedicated MCP_API_TOKEN, MCP_ENABLED=false, and custom publishThresholds', async () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const cfg = makeConfig({ authMode: 'none', authPass: '', agentBridgeToken: '' });
+
+    // Reject enabling auth without >= 6 char password
+    expect(() => updateSettings(db, cfg, { AUTH_MODE: 'passcode' })).toThrow(
+      /tối thiểu 6 ký tự/,
+    );
+
+    // Enable runtime passcode auth immediately
+    updateSettings(db, cfg, {
+      AUTH_MODE: 'passcode',
+      AUTH_PASS: { value: 'runtime-pass-99' },
+      MCP_ENABLED: true,
+      MCP_API_TOKEN: { value: 'rr_mcp_custom_123' },
+    });
+
+    const app = new Hono();
+    app.use(
+      '*',
+      createAuthMiddleware(() => {
+        const eff = getEffectiveConfig(db, cfg);
+        return { mode: eff.authMode, user: eff.authUser, pass: eff.authPass };
+      }),
+    );
+    app.route('/api', createApiRouter(db, cfg));
+
+    // Unauthenticated API blocked immediately
+    expect((await app.request('http://nas.local/api/repos')).status).toBe(401);
+    // New runtime passcode accepted
+    expect(
+      (
+        await app.request('http://nas.local/api/repos', {
+          headers: { 'x-radar-passcode': 'runtime-pass-99' },
+        })
+      ).status,
+    ).toBe(200);
+
+    // Dedicated MCP token works
+    expect(
+      (
+        await app.request('http://nas.local/api/mcp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer rr_mcp_custom_123',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+        })
+      ).status,
+    ).toBe(200);
+
+    // Disabling MCP returns 403 immediately
+    updateSettings(db, cfg, { MCP_ENABLED: false });
+    expect(
+      (
+        await app.request('http://nas.local/api/mcp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer rr_mcp_custom_123',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // Custom publishThresholds override defaults
+    expect(
+      decideClusterStatus({
+        safety_ok: true,
+        is_ai_slop_media: false,
+        importance_score: 55,
+        trust_level: 'official',
+        has_manual_item: false,
+        region: 'intl',
+        thresholds: { intl: 50 },
+      }),
+    ).toBe('published');
+    expect(
+      decideClusterStatus({
+        safety_ok: true,
+        is_ai_slop_media: false,
+        importance_score: 65,
+        trust_level: 'rumor',
+        has_manual_item: false,
+        region: 'intl',
+        source_weight: 1.1,
+        source_kind: 'reddit',
+        thresholds: { reddit: 60 },
+      }),
+    ).toBe('published');
+    expect(
+      decideClusterStatus({
+        safety_ok: true,
+        is_ai_slop_media: false,
+        importance_score: 55,
+        trust_level: 'multi_source',
+        has_manual_item: false,
+        region: 'vn',
+        thresholds: { vn: 65 },
+      }),
+    ).toBe('pending');
+
     db.close();
   });
 });

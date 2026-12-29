@@ -5,9 +5,12 @@ import {
   Bell,
   BookOpen,
   Check,
+  Copy,
   Cpu,
   Database,
+  Download,
   Globe,
+  KeyRound,
   Loader2,
   Newspaper,
   PlugZap,
@@ -29,6 +32,7 @@ import {
 } from '../api';
 import type { PublicSettingsResponse, SecretStatus, TestConnectionResult } from '../types';
 import { CollapsibleSection } from './CollapsibleSection';
+import { HelpTip } from './HelpTip';
 import { NewsSourcesSettings } from './NewsSourcesSettings';
 
 interface SettingsViewProps {
@@ -173,8 +177,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [testResults, setTestResults] = useState<Partial<Record<TestTarget, TestConnectionResult>>>({});
 
   // Collapsible section states (compact by default so Settings fits cleanly on 1 screen)
-  const SECTION_KEYS = ['data', 'ai', 'bridge', 'notify', 'news', 'obsidian'] as const;
+  const SECTION_KEYS = ['data', 'ai', 'bridge', 'notify', 'news', 'obsidian', 'mcp'] as const;
   type SectionKey = (typeof SECTION_KEYS)[number];
+  const [settingsSearch, setSettingsSearch] = useState('');
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
     data: false,
     ai: false,
@@ -182,6 +187,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     notify: false,
     news: false,
     obsidian: false,
+    mcp: false,
   });
   const toggleSection = (key: SectionKey) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -195,8 +201,14 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       notify: next,
       news: next,
       obsidian: next,
+      mcp: next,
     });
   };
+  const qNorm = settingsSearch.trim().toLowerCase();
+  const matchSection = (keywords: string) =>
+    !qNorm || keywords.toLowerCase().includes(qNorm);
+  const isSectionOpen = (key: SectionKey, keywords: string) =>
+    qNorm ? matchSection(keywords) : openSections[key];
 
   // Form states
   const [maxPages, setMaxPages] = useState(2);
@@ -215,6 +227,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [strataMaxTokens, setStrataMaxTokens] = useState(16384);
   const [strataConnectMs, setStrataConnectMs] = useState(3000);
   const [strataReadMs, setStrataReadMs] = useState(240000);
+  const [strataVisionEnabled, setStrataVisionEnabled] = useState(true);
   const [enableAiFactcheck, setEnableAiFactcheck] = useState(false);
 
   const [discoveringModels, setDiscoveringModels] = useState(false);
@@ -241,6 +254,22 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [newsMaxClusters, setNewsMaxClusters] = useState(8);
   const [videoMaxPerRun, setVideoMaxPerRun] = useState(4);
   const [newsMaxItemAgeHours, setNewsMaxItemAgeHours] = useState(72);
+  const [newsPublishScoreIntl, setNewsPublishScoreIntl] = useState(60);
+  const [newsPublishScoreVn, setNewsPublishScoreVn] = useState(50);
+  const [newsPublishScoreReddit, setNewsPublishScoreReddit] = useState(70);
+  const [newsTtlDays, setNewsTtlDays] = useState(7);
+  const [newsRawPruneDays, setNewsRawPruneDays] = useState(14);
+  const [weeklyTelegramEnabled, setWeeklyTelegramEnabled] = useState(false);
+  const [mcpEnabled, setMcpEnabled] = useState(true);
+  const [mcpApiTokenDraft, setMcpApiTokenDraft] = useState('');
+  const [clearMcpApiToken, setClearMcpApiToken] = useState(false);
+  const [mcpTestResult, setMcpTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [mcpTesting, setMcpTesting] = useState(false);
+  const [mcpCopied, setMcpCopied] = useState(false);
+  const [authMode, setAuthMode] = useState<'none' | 'basic' | 'passcode'>('none');
+  const [authUser, setAuthUser] = useState('admin');
+  const [authPassDraft, setAuthPassDraft] = useState('');
+  const [clearAuthPass, setClearAuthPass] = useState(false);
   const [readerProfile, setReaderProfile] = useState('');
   const [editorialRulesMd, setEditorialRulesMd] = useState('');
   const [rsshubBaseUrl, setRsshubBaseUrl] = useState('');
@@ -292,6 +321,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setStrataMaxTokens(res.values.STRATA_MAX_TOKENS ?? 16384);
     setStrataConnectMs(res.values.STRATA_CONNECT_TIMEOUT_MS);
     setStrataReadMs(res.values.STRATA_READ_TIMEOUT_MS);
+    setStrataVisionEnabled(res.values.STRATA_VISION_ENABLED ?? true);
     setEnableAiFactcheck(Boolean(res.values.ENABLE_AI_FACTCHECK));
     setBridgeMode(res.values.BRIDGE_MODE);
     setBridgeUrl(res.values.AGENT_BRIDGE_URL);
@@ -311,6 +341,15 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setNewsMaxClusters(res.values.NEWS_MAX_CLUSTERS_PER_RUN ?? 8);
     setVideoMaxPerRun(res.values.VIDEO_MAX_PER_RUN ?? 4);
     setNewsMaxItemAgeHours(res.values.NEWS_MAX_ITEM_AGE_HOURS ?? 72);
+    setNewsPublishScoreIntl(res.values.NEWS_PUBLISH_SCORE_INTL ?? 60);
+    setNewsPublishScoreVn(res.values.NEWS_PUBLISH_SCORE_VN ?? 50);
+    setNewsPublishScoreReddit(res.values.NEWS_PUBLISH_SCORE_REDDIT ?? 70);
+    setNewsTtlDays(res.values.NEWS_TTL_DAYS ?? 7);
+    setNewsRawPruneDays(res.values.NEWS_RAW_PRUNE_DAYS ?? 14);
+    setWeeklyTelegramEnabled(Boolean(res.values.WEEKLY_TELEGRAM_ENABLED));
+    setMcpEnabled(res.values.MCP_ENABLED ?? true);
+    setAuthMode(res.values.AUTH_MODE ?? 'none');
+    setAuthUser(res.values.AUTH_USER ?? 'admin');
     setReaderProfile(res.values.READER_PROFILE ?? '');
     setEditorialRulesMd(res.values.EDITORIAL_RULES_MD ?? '');
     setRsshubBaseUrl(res.values.RSSHUB_BASE_URL ?? '');
@@ -329,6 +368,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setClearYoutubeApiKey(false);
     setObsidianApiKeyDraft('');
     setClearObsidianApiKey(false);
+    setMcpApiTokenDraft('');
+    setClearMcpApiToken(false);
+    setAuthPassDraft('');
+    setClearAuthPass(false);
   }, []);
 
   useEffect(() => {
@@ -371,7 +414,11 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       clearYoutubeApiKey ||
       youtubeApiKeyDraft.trim().length > 0 ||
       clearObsidianApiKey ||
-      obsidianApiKeyDraft.trim().length > 0;
+      obsidianApiKeyDraft.trim().length > 0 ||
+      clearMcpApiToken ||
+      mcpApiTokenDraft.trim().length > 0 ||
+      clearAuthPass ||
+      authPassDraft.trim().length > 0;
     if (hasSecretChange) return true;
 
     return (
@@ -390,6 +437,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       Number(strataMaxTokens) !== (v.STRATA_MAX_TOKENS ?? 16384) ||
       Number(strataConnectMs) !== v.STRATA_CONNECT_TIMEOUT_MS ||
       Number(strataReadMs) !== v.STRATA_READ_TIMEOUT_MS ||
+      strataVisionEnabled !== (v.STRATA_VISION_ENABLED ?? true) ||
       enableAiFactcheck !== Boolean(v.ENABLE_AI_FACTCHECK) ||
       bridgeMode !== v.BRIDGE_MODE ||
       bridgeUrl.trim() !== v.AGENT_BRIDGE_URL.trim() ||
@@ -410,6 +458,15 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       Number(newsMaxClusters) !== (v.NEWS_MAX_CLUSTERS_PER_RUN ?? 8) ||
       Number(videoMaxPerRun) !== (v.VIDEO_MAX_PER_RUN ?? 4) ||
       Number(newsMaxItemAgeHours) !== (v.NEWS_MAX_ITEM_AGE_HOURS ?? 72) ||
+      Number(newsPublishScoreIntl) !== (v.NEWS_PUBLISH_SCORE_INTL ?? 60) ||
+      Number(newsPublishScoreVn) !== (v.NEWS_PUBLISH_SCORE_VN ?? 50) ||
+      Number(newsPublishScoreReddit) !== (v.NEWS_PUBLISH_SCORE_REDDIT ?? 70) ||
+      Number(newsTtlDays) !== (v.NEWS_TTL_DAYS ?? 7) ||
+      Number(newsRawPruneDays) !== (v.NEWS_RAW_PRUNE_DAYS ?? 14) ||
+      weeklyTelegramEnabled !== Boolean(v.WEEKLY_TELEGRAM_ENABLED) ||
+      mcpEnabled !== (v.MCP_ENABLED ?? true) ||
+      authMode !== (v.AUTH_MODE ?? 'none') ||
+      authUser.trim() !== (v.AUTH_USER ?? 'admin').trim() ||
       readerProfile.trim().slice(0, 1500) !== (v.READER_PROFILE ?? '').trim().slice(0, 1500) ||
       editorialRulesMd.trim().slice(0, 3000) !== (v.EDITORIAL_RULES_MD ?? '').trim().slice(0, 3000) ||
       rsshubBaseUrl.trim() !== (v.RSSHUB_BASE_URL ?? '').trim()
@@ -430,6 +487,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     youtubeApiKeyDraft,
     clearObsidianApiKey,
     obsidianApiKeyDraft,
+    clearMcpApiToken,
+    mcpApiTokenDraft,
+    clearAuthPass,
+    authPassDraft,
     maxPages,
     includeNewOnly,
     minRepos,
@@ -445,6 +506,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     strataMaxTokens,
     strataConnectMs,
     strataReadMs,
+    strataVisionEnabled,
     enableAiFactcheck,
     bridgeMode,
     bridgeUrl,
@@ -464,6 +526,15 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     newsMaxClusters,
     videoMaxPerRun,
     newsMaxItemAgeHours,
+    newsPublishScoreIntl,
+    newsPublishScoreVn,
+    newsPublishScoreReddit,
+    newsTtlDays,
+    newsRawPruneDays,
+    weeklyTelegramEnabled,
+    mcpEnabled,
+    authMode,
+    authUser,
     readerProfile,
     editorialRulesMd,
     rsshubBaseUrl,
@@ -518,6 +589,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         STRATA_MAX_TOKENS: Number(strataMaxTokens),
         STRATA_CONNECT_TIMEOUT_MS: Number(strataConnectMs),
         STRATA_READ_TIMEOUT_MS: Number(strataReadMs),
+        STRATA_VISION_ENABLED: strataVisionEnabled,
         ENABLE_AI_FACTCHECK: enableAiFactcheck,
         BRIDGE_MODE: bridgeMode,
         AGENT_BRIDGE_URL: bridgeUrl.trim(),
@@ -537,6 +609,15 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         NEWS_MAX_CLUSTERS_PER_RUN: Number(newsMaxClusters),
         VIDEO_MAX_PER_RUN: Number(videoMaxPerRun),
         NEWS_MAX_ITEM_AGE_HOURS: Number(newsMaxItemAgeHours),
+        NEWS_PUBLISH_SCORE_INTL: Number(newsPublishScoreIntl),
+        NEWS_PUBLISH_SCORE_VN: Number(newsPublishScoreVn),
+        NEWS_PUBLISH_SCORE_REDDIT: Number(newsPublishScoreReddit),
+        NEWS_TTL_DAYS: Number(newsTtlDays),
+        NEWS_RAW_PRUNE_DAYS: Number(newsRawPruneDays),
+        WEEKLY_TELEGRAM_ENABLED: weeklyTelegramEnabled,
+        MCP_ENABLED: mcpEnabled,
+        AUTH_MODE: authMode,
+        AUTH_USER: authUser.trim() || 'admin',
         READER_PROFILE: readerProfile.trim().slice(0, 1500),
         EDITORIAL_RULES_MD: editorialRulesMd.trim().slice(0, 3000),
         RSSHUB_BASE_URL: rsshubBaseUrl.trim(),
@@ -564,6 +645,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
       if (clearObsidianApiKey) payload.OBSIDIAN_API_KEY = { clear: true };
       else if (obsidianApiKeyDraft.trim()) payload.OBSIDIAN_API_KEY = { value: obsidianApiKeyDraft.trim() };
+
+      if (clearMcpApiToken) payload.MCP_API_TOKEN = { clear: true };
+      else if (mcpApiTokenDraft.trim()) payload.MCP_API_TOKEN = { value: mcpApiTokenDraft.trim() };
+
+      if (clearAuthPass) payload.AUTH_PASS = { clear: true };
+      else if (authPassDraft.trim()) payload.AUTH_PASS = { value: authPassDraft.trim() };
 
       const updated = await saveSettings(payload);
       hydrateFromResponse(updated);
@@ -664,30 +751,69 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   return (
     <form onSubmit={handleSave} className="mx-auto max-w-4xl space-y-3 px-4 py-5">
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-[16px] font-semibold text-[var(--text-primary)]">
-              Cài đặt hệ thống
-            </h1>
-            {dirty && (
-              <span className="rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]">
-                Chưa lưu thay đổi
-              </span>
-            )}
+      <header className="space-y-3 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-[16px] font-semibold text-[var(--text-primary)]">
+                Cài đặt hệ thống
+              </h1>
+              {dirty && (
+                <span className="rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]">
+                  Chưa lưu thay đổi
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+              Bấm từng mục để mở/thu gọn. Bấm dấu <strong>?</strong> cạnh mỗi cấu hình để xem giải thích &amp; hướng dẫn từng bước.
+            </p>
           </div>
-          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            Bấm từng mục để mở hoặc thu gọn cấu hình. Mọi thay đổi được lưu ở thanh dưới cùng.
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!settings) return;
+                const blob = new Blob([JSON.stringify(settings.values, null, 2)], {
+                  type: 'application/json',
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `reporadar-settings-${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              disabled={!settings}
+              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              <Download size={13} strokeWidth={1.5} />
+              <span>Xuất JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleAllSections}
+              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+            >
+              <span>{allSectionsOpen ? 'Thu gọn tất cả' : 'Mở tất cả'}</span>
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleAllSections}
-          className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
-        >
-          <span>{allSectionsOpen ? 'Thu gọn tất cả' : 'Mở tất cả'}</span>
-        </button>
+        <div className="relative">
+          <Search
+            size={14}
+            strokeWidth={1.5}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+          />
+          <input
+            type="search"
+            value={settingsSearch}
+            onChange={(e) => setSettingsSearch(e.target.value)}
+            placeholder="Tìm nhanh cài đặt (ví dụ: mcp, auth, telegram, obsidian, cron, ngưỡng)…"
+            className="h-9 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+        </div>
       </header>
 
       {feedback && (
@@ -709,7 +835,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         description={`GoodAIList ${maxPages} trang · tối đa ${maxAnalysesPerRun} repo/lượt · lịch ${syncCron}`}
         icon={<Database size={16} strokeWidth={1.5} />}
         badge={sectionPill(`${maxPages} trang · ${tz}`)}
-        open={openSections.data}
+        open={isSectionOpen('data', 'nguon du lieu lich quet goodailist cron tz max analyses')}
         onToggle={() => toggleSection('data')}
       >
 
@@ -1061,8 +1187,16 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="strata-max-tokens" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Max tokens (Strata)
+            <label htmlFor="strata-max-tokens" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Max tokens (Strata)</span>
+              <HelpTip
+                title="Giới hạn token đầu ra Strata"
+                hint="Nếu model có chế độ suy luận (reasoning_content), đặt quá thấp sẽ làm bài bị rỗng hoặc cắt cụt JSON."
+                steps={[
+                  'Đặt 16384 cho model bình thường, hoặc 32768 nếu hay gặp lỗi hit max_tokens.',
+                  'Nếu vẫn chậm timeout, tăng thêm Read timeout (ms) lên 240000.',
+                ]}
+              />
             </label>
             <input
               id="strata-max-tokens"
@@ -1140,6 +1274,23 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             ))}
           </div>
         </div>
+
+        <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={strataVisionEnabled}
+            onChange={(e) => {
+              setStrataVisionEnabled(e.target.checked);
+              markDirty();
+            }}
+            className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)]"
+          />
+          <span>Bật đọc ảnh minh họa bằng AI (STRATA_VISION_ENABLED)</span>
+          <HelpTip
+            title="Multimodal Vision"
+            hint="Gửi kèm ảnh bài viết/Reddit để AI đọc biểu đồ, số liệu và ảnh chụp màn hình. Tắt đi nếu bạn chuyển sang model chỉ đọc văn bản hoặc muốn quét nhanh hơn."
+          />
+        </label>
 
         <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
           <input
@@ -1247,7 +1398,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           telegramBroadcastEnabled || vercelAutoPublish ? 'Đang bật' : 'Tắt',
           telegramBroadcastEnabled || vercelAutoPublish,
         )}
-        open={openSections.notify}
+        open={isSectionOpen('notify', 'thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly')}
         onToggle={() => toggleSection('notify')}
       >
 
@@ -1300,8 +1451,17 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="vercel-publish-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              VERCEL_PUBLISH_URL (endpoint POST /api/publish trên Vercel)
+            <label htmlFor="vercel-publish-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>VERCEL_PUBLISH_URL (endpoint POST /api/publish trên Vercel)</span>
+              <HelpTip
+                title="Kết nối xuất bản lên Vercel"
+                hint="Đường dẫn nhận snapshot Tin tức & Repo từ NAS để hiển thị công khai trên Vercel."
+                steps={[
+                  'Trên Vercel Dashboard, tạo Blob Store và thêm biến môi trường PUBLISH_TOKEN.',
+                  'Điền URL dạng https://<ten-app>.vercel.app/api/publish vào ô này.',
+                  'Dán đúng giá trị PUBLISH_TOKEN vào ô VERCEL_PUBLISH_TOKEN bên dưới rồi bấm Lưu.',
+                ]}
+              />
             </label>
             <input
               id="vercel-publish-url"
@@ -1460,19 +1620,113 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
         </div>
 
-        {settings && (
-          <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px] text-[var(--text-secondary)]">
-            <ShieldCheck size={15} strokeWidth={1.5} className="text-[var(--text-muted)]" />
-            <span>
-              Chế độ xác thực: <strong className="num-tabular text-[var(--text-primary)]">{settings.values.AUTH_MODE}</strong>
-              {' '}(User: <span className="num-tabular">{settings.values.AUTH_USER}</span>, Mật khẩu:{' '}
-              {settings.secrets.AUTH_PASS.isSet ? settings.secrets.AUTH_PASS.masked : 'chưa đặt'}).
-            </span>
-            <span className="text-[var(--text-muted)]">
-              Cấu hình AUTH_MODE được khóa trong tệp .env để đảm bảo an toàn.
+        <div className="space-y-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                Xác thực &amp; Đăng nhập NAS (áp dụng ngay)
+              </span>
+              <HelpTip
+                title="Bật đăng nhập bảo vệ NAS"
+                hint="Khuyên bật basic hoặc passcode khi truy cập ngoài LAN (Tailscale / Cloudflare Tunnel / Reverse Proxy). Áp dụng ngay sau khi Lưu."
+                steps={[
+                  'Chọn chế độ xác thực (basic = tài khoản + mật khẩu; passcode = chỉ 1 mã truy cập).',
+                  'Đặt mật khẩu/mã truy cập tối thiểu 6 ký tự vào ô AUTH_PASS.',
+                  'Bấm Lưu cài đặt — phiên đăng nhập dùng cookie HttpOnly an toàn & tự khóa 10 phút nếu sai quá 5 lần.',
+                ]}
+              />
+            </div>
+            <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+              Hiện tại: {authMode}
             </span>
           </div>
-        )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label htmlFor="auth-mode" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                Chế độ xác thực (AUTH_MODE)
+              </label>
+              <select
+                id="auth-mode"
+                value={authMode}
+                onChange={(e) => {
+                  setAuthMode(e.target.value as 'none' | 'basic' | 'passcode');
+                  markDirty();
+                }}
+                className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+              >
+                <option value="none">none (không yêu cầu đăng nhập — chỉ dùng LAN/dev)</option>
+                <option value="basic">basic (tài khoản + mật khẩu)</option>
+                <option value="passcode">passcode (1 mã truy cập duy nhất)</option>
+              </select>
+            </div>
+            {authMode === 'basic' && (
+              <div className="space-y-1">
+                <label htmlFor="auth-user" className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Tài khoản (AUTH_USER)
+                </label>
+                <input
+                  id="auth-user"
+                  type="text"
+                  value={authUser}
+                  onChange={(e) => {
+                    setAuthUser(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="admin"
+                  className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
+                />
+              </div>
+            )}
+          </div>
+
+          {settings && (
+            <SecretField
+              id="auth-pass"
+              label="AUTH_PASS (tối thiểu 6 ký tự khi bật đăng nhập)"
+              secret={settings.secrets.AUTH_PASS}
+              draftValue={authPassDraft}
+              markedClear={clearAuthPass}
+              onChangeDraft={(v) => {
+                setAuthPassDraft(v);
+                markDirty();
+              }}
+              onToggleClear={() => {
+                setClearAuthPass((c) => !c);
+                markDirty();
+              }}
+            />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={weeklyTelegramEnabled}
+              onChange={(e) => {
+                setWeeklyTelegramEnabled(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Bật tổng kết tuần qua Telegram (WEEKLY_TELEGRAM_ENABLED)</span>
+            <HelpTip
+              title="Tổng kết Tuần (Weekly Digest)"
+              hint="Tổng hợp top tin Quốc tế, Việt Nam, top repo tăng sao 7 ngày và các tag nổi bật. Có thể gõ /tuan trên Telegram hoặc tải file .md ngay bên cạnh."
+            />
+          </label>
+          <a
+            href="/api/digest/weekly?days=7&format=md"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)]"
+          >
+            <Download size={13} strokeWidth={1.5} />
+            <span>Tải Tổng kết 7 ngày (.md)</span>
+          </a>
+        </div>
       </CollapsibleSection>
 
       {/* Group 5: AI News Pipeline & Sources */}
@@ -1481,7 +1735,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         description={`Lịch: ${newsCron} · ${newsMaxClusters} cụm/lượt · ${videoMaxPerRun} video/lượt`}
         icon={<Newspaper size={16} strokeWidth={1.5} />}
         badge={sectionPill(newsEnabled ? 'Đang bật' : 'Đã tắt', newsEnabled)}
-        open={openSections.news}
+        open={isSectionOpen('news', 'tin tuc ai nguon rss youtube reddit nguong ttl kho tho horizon markdown profile')}
         onToggle={() => toggleSection('news')}
       >
         <NewsSourcesSettings
@@ -1491,6 +1745,31 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         newsMaxClusters={newsMaxClusters}
         videoMaxPerRun={videoMaxPerRun}
         newsMaxItemAgeHours={newsMaxItemAgeHours}
+        newsPublishScoreIntl={newsPublishScoreIntl}
+        newsPublishScoreVn={newsPublishScoreVn}
+        newsPublishScoreReddit={newsPublishScoreReddit}
+        newsTtlDays={newsTtlDays}
+        newsRawPruneDays={newsRawPruneDays}
+        onChangeNewsPublishScoreIntl={(v) => {
+          setNewsPublishScoreIntl(v);
+          markDirty();
+        }}
+        onChangeNewsPublishScoreVn={(v) => {
+          setNewsPublishScoreVn(v);
+          markDirty();
+        }}
+        onChangeNewsPublishScoreReddit={(v) => {
+          setNewsPublishScoreReddit(v);
+          markDirty();
+        }}
+        onChangeNewsTtlDays={(v) => {
+          setNewsTtlDays(v);
+          markDirty();
+        }}
+        onChangeNewsRawPruneDays={(v) => {
+          setNewsRawPruneDays(v);
+          markDirty();
+        }}
         onChangeNewsEnabled={(v) => {
           setNewsEnabled(v);
           markDirty();
@@ -1559,7 +1838,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         description={obsidianApiUrl || 'Chưa cấu hình URL Local REST API'}
         icon={<BookOpen size={16} strokeWidth={1.5} />}
         badge={sectionPill(obsidianEnabled ? 'Đang bật' : 'Tắt', obsidianEnabled)}
-        open={openSections.obsidian}
+        open={isSectionOpen('obsidian', 'obsidian vault rest api aissubuntu graph note')}
         onToggle={() => toggleSection('obsidian')}
         actions={
           <button
@@ -1593,8 +1872,17 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1">
-            <label htmlFor="obsidian-api-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              OBSIDIAN_API_URL
+            <label htmlFor="obsidian-api-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>OBSIDIAN_API_URL</span>
+              <HelpTip
+                title="Kết nối Obsidian Local REST API"
+                hint="Lưu các bài đã duyệt thành ghi chú Markdown có [[wikilinks]] để tạo đồ thị tri thức trên AISSUbuntu."
+                steps={[
+                  'Cài plugin "Local REST API" trong Obsidian trên máy AISSUbuntu (10.170.112.115).',
+                  'Bật HTTP server cổng 27123 (hoặc HTTPS 27124) và sao chép API Key.',
+                  'Điền URL + API Key vào đây, bấm Lưu rồi bấm "Test Obsidian".',
+                ]}
+              />
             </label>
             <input
               id="obsidian-api-url"
@@ -1683,6 +1971,141 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                   obsidianSyncResult.failed > 0 ? ` (${obsidianSyncResult.failed} lỗi${obsidianSyncResult.error ? `: ${obsidianSyncResult.error}` : ''})` : '.'
                 }`
               : obsidianSyncResult.error || 'Đồng bộ Obsidian thất bại.'}
+          </div>
+        )}
+      </CollapsibleSection>
+
+      {/* Group 7: MCP Server API */}
+      <CollapsibleSection
+        title="MCP Server API (AI Agents)"
+        description="Cho phép Antigravity / Claude Code tra cứu thẳng tin tức, repo, tổng kết tuần & kịch bản video"
+        icon={<KeyRound size={16} strokeWidth={1.5} />}
+        badge={sectionPill(mcpEnabled ? 'Đang bật' : 'Đã tắt', mcpEnabled)}
+        open={isSectionOpen('mcp', 'mcp server api agent token claude antigravity')}
+        onToggle={() => toggleSection('mcp')}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={mcpEnabled}
+              onChange={(e) => {
+                setMcpEnabled(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Bật endpoint MCP Server (MCP_ENABLED)</span>
+          </label>
+          <HelpTip
+            title="Cách kết nối AI Agent vào RepoRadar MCP"
+            hint="Chuẩn JSON-RPC 2.0 Streamable HTTP gồm 6 tools chỉ đọc & sinh kịch bản."
+            steps={[
+              'Bật MCP_ENABLED và bấm "Tạo token" (hoặc tự nhập MCP_API_TOKEN) rồi bấm Lưu cài đặt.',
+              'Bấm "Copy JSON cho Agent" để lấy cấu hình sẵn sàng.',
+              'Dán vào mcp_config.json của Antigravity / Claude Code và thay <MCP_API_TOKEN> bằng token vừa lưu.',
+            ]}
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[12px] font-medium text-[var(--text-secondary)]">
+            MCP Endpoint URL
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              readOnly
+              value={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/mcp`}
+              className="num-tabular h-9 min-w-[220px] flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 font-mono text-[12px] text-[var(--text-primary)]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const url = `${window.location.origin}/api/mcp`;
+                const snippet = JSON.stringify(
+                  {
+                    mcpServers: {
+                      reporadar: {
+                        url,
+                        headers: { Authorization: 'Bearer <MCP_API_TOKEN>' },
+                      },
+                    },
+                  },
+                  null,
+                  2,
+                );
+                void navigator.clipboard?.writeText(snippet);
+                setMcpCopied(true);
+                window.setTimeout(() => setMcpCopied(false), 2000);
+              }}
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+            >
+              <Copy size={13} strokeWidth={1.5} />
+              <span>{mcpCopied ? 'Đã copy JSON!' : 'Copy JSON cho Agent'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={mcpTesting}
+              onClick={() => {
+                setMcpTesting(true);
+                setMcpTestResult(null);
+                void fetch('/api/mcp', { credentials: 'same-origin' })
+                  .then(async (res) => {
+                    const data = (await res.json().catch(() => ({}))) as { tools?: Array<{ name: string }> };
+                    setMcpTestResult(
+                      res.ok
+                        ? { ok: true, message: `Sẵn sàng (${data.tools?.length ?? 0} tools)` }
+                        : { ok: false, message: `HTTP ${res.status}` },
+                    );
+                  })
+                  .catch(() => setMcpTestResult({ ok: false, message: 'Lỗi kết nối /api/mcp' }))
+                  .finally(() => setMcpTesting(false));
+              }}
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              <PlugZap size={13} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <span>{mcpTesting ? 'Đang test…' : 'Test MCP'}</span>
+            </button>
+          </div>
+          {mcpTestResult && (
+            <p className={`text-[12px] ${mcpTestResult.ok ? 'text-[var(--sem-positive)]' : 'text-[var(--sem-danger)]'}`}>
+              {mcpTestResult.message}
+            </p>
+          )}
+        </div>
+
+        {settings && (
+          <div className="space-y-2">
+            <SecretField
+              id="mcp-api-token"
+              label="MCP_API_TOKEN (Bearer token riêng cho AI Agent)"
+              secret={settings.secrets.MCP_API_TOKEN ?? { isSet: false, masked: null, source: 'none' }}
+              draftValue={mcpApiTokenDraft}
+              markedClear={clearMcpApiToken}
+              onChangeDraft={(v) => {
+                setMcpApiTokenDraft(v);
+                markDirty();
+              }}
+              onToggleClear={() => {
+                setClearMcpApiToken((c) => !c);
+                markDirty();
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const bytes = new Uint8Array(18);
+                crypto.getRandomValues(bytes);
+                const tok = `rr_mcp_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+                setMcpApiTokenDraft(tok);
+                setClearMcpApiToken(false);
+                markDirty();
+              }}
+              className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)]"
+            >
+              <span>Tạo token ngẫu nhiên</span>
+            </button>
           </div>
         )}
       </CollapsibleSection>

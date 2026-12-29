@@ -75,6 +75,8 @@ export interface NewsSyncPipelineOptions {
   similarityThreshold?: number;
   vnWindowHours?: number;
   ttlDays?: number;
+  rawPruneDays?: number;
+  publishThresholds?: { intl?: number; vn?: number; reddit?: number };
   rateLimitMs?: number;
   retryDelayMs?: number;
   maxRetries?: number;
@@ -545,14 +547,15 @@ export async function runNewsSyncPipeline(
     .run(nowIso, nowIso);
   const expiredCount = expiredRes.changes;
 
-  const pruneCutoffIso = new Date(now.getTime() - DEFAULT_RAW_PRUNE_DAYS * 86_400_000).toISOString();
+  const rawPruneDays = Math.max(3, options.rawPruneDays ?? DEFAULT_RAW_PRUNE_DAYS);
+  const pruneCutoffIso = new Date(now.getTime() - rawPruneDays * 86_400_000).toISOString();
   const prunedRes = db
     .prepare(
       `DELETE FROM news_items WHERE cluster_id IS NULL AND is_manual = 0 AND fetched_at < ?`,
     )
     .run(pruneCutoffIso);
   if (prunedRes.changes > 0) {
-    pushLog(`Đã dọn ${prunedRes.changes} tin thô quá ${DEFAULT_RAW_PRUNE_DAYS} ngày`);
+    pushLog(`Đã dọn ${prunedRes.changes} tin thô quá ${rawPruneDays} ngày`);
   }
 
   // 2. Poll enabled news_sources ordered by priority across parallel kind lanes
@@ -924,6 +927,7 @@ export async function runNewsSyncPipeline(
             dang: summary.dang,
             source_weight: draft.items[0]?.source_weight ?? 1.0,
             source_kind: draft.items[0]?.source_kind,
+            thresholds: options.publishThresholds,
           });
 
     db.transaction(() => {

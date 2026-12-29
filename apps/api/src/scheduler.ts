@@ -805,11 +805,19 @@ export async function executeNewsSyncRun(
         }
         options.onProgress?.(progress);
       },
+      ttlDays: effective.newsTtlDays,
+      rawPruneDays: effective.newsRawPruneDays,
+      publishThresholds: {
+        intl: effective.newsPublishScoreIntl,
+        vn: effective.newsPublishScoreVn,
+        reddit: effective.newsPublishScoreReddit,
+      },
       summarizeOptions: {
         baseUrl: effective.strataBaseUrl,
         model: effective.strataModel,
         readTimeoutMs: effective.strataReadTimeoutMs,
         maxTokens: effective.strataMaxTokens,
+        enableVision: effective.strataVisionEnabled,
         editorialRulesMd: effective.editorialRulesMd,
         ...options.summarizeOptions,
       },

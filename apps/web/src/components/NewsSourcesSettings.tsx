@@ -33,6 +33,7 @@ import type {
   TestConnectionResult,
   TestNewsSourceResult,
 } from '../types';
+import { HelpTip } from './HelpTip';
 
 interface NewsSourcesSettingsProps {
   newsEnabled: boolean;
@@ -40,6 +41,11 @@ interface NewsSourcesSettingsProps {
   newsMaxClusters: number;
   videoMaxPerRun: number;
   newsMaxItemAgeHours: number;
+  newsPublishScoreIntl?: number;
+  newsPublishScoreVn?: number;
+  newsPublishScoreReddit?: number;
+  newsTtlDays?: number;
+  newsRawPruneDays?: number;
   readerProfile: string;
   editorialRulesMd?: string;
   rsshubBaseUrl: string;
@@ -54,6 +60,11 @@ interface NewsSourcesSettingsProps {
   onChangeNewsMaxClusters: (val: number) => void;
   onChangeVideoMaxPerRun: (val: number) => void;
   onChangeNewsMaxItemAgeHours: (val: number) => void;
+  onChangeNewsPublishScoreIntl?: (val: number) => void;
+  onChangeNewsPublishScoreVn?: (val: number) => void;
+  onChangeNewsPublishScoreReddit?: (val: number) => void;
+  onChangeNewsTtlDays?: (val: number) => void;
+  onChangeNewsRawPruneDays?: (val: number) => void;
   onChangeReaderProfile: (val: string) => void;
   onChangeEditorialRulesMd?: (val: string) => void;
   onChangeRsshubBaseUrl: (val: string) => void;
@@ -85,6 +96,11 @@ export function NewsSourcesSettings({
   newsMaxClusters,
   videoMaxPerRun,
   newsMaxItemAgeHours,
+  newsPublishScoreIntl = 60,
+  newsPublishScoreVn = 50,
+  newsPublishScoreReddit = 70,
+  newsTtlDays = 7,
+  newsRawPruneDays = 14,
   readerProfile,
   editorialRulesMd = '',
   rsshubBaseUrl,
@@ -99,6 +115,11 @@ export function NewsSourcesSettings({
   onChangeNewsMaxClusters,
   onChangeVideoMaxPerRun,
   onChangeNewsMaxItemAgeHours,
+  onChangeNewsPublishScoreIntl,
+  onChangeNewsPublishScoreVn,
+  onChangeNewsPublishScoreReddit,
+  onChangeNewsTtlDays,
+  onChangeNewsRawPruneDays,
   onChangeReaderProfile,
   onChangeEditorialRulesMd,
   onChangeRsshubBaseUrl,
@@ -575,10 +596,107 @@ export function NewsSourcesSettings({
           </div>
         </div>
 
+        <div className="grid grid-cols-1 gap-3 border-t border-[var(--border-hairline)] pt-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="space-y-1">
+            <label htmlFor="news-score-intl" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Tự đăng QT (0–100)</span>
+              <HelpTip
+                title="Ngưỡng tự đăng Quốc tế"
+                hint="Bài Quốc tế nguồn chính thức hoặc đa nguồn đạt từ ngưỡng này trở lên sẽ tự xuất bản thay vì chờ duyệt."
+              />
+            </label>
+            <input
+              id="news-score-intl"
+              type="number"
+              min={0}
+              max={100}
+              value={newsPublishScoreIntl}
+              onChange={(e) => onChangeNewsPublishScoreIntl?.(Number(e.target.value))}
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="news-score-vn" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Tự đăng VN (0–100)</span>
+              <HelpTip
+                title="Ngưỡng tự đăng Việt Nam"
+                hint="Bài Việt Nam dưới ngưỡng này (như PR, khuyến mãi, tin vặt) sẽ tự giữ ở mục Chờ duyệt."
+              />
+            </label>
+            <input
+              id="news-score-vn"
+              type="number"
+              min={0}
+              max={100}
+              value={newsPublishScoreVn}
+              onChange={(e) => onChangeNewsPublishScoreVn?.(Number(e.target.value))}
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="news-score-reddit" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Reddit đơn nguồn</span>
+              <HelpTip
+                title="Ngưỡng Reddit đơn nguồn"
+                hint="Bài Reddit đơn nguồn chỉ tự đăng khi đạt ít nhất điểm này để tránh tin tán gẫu thiếu kiểm chứng."
+              />
+            </label>
+            <input
+              id="news-score-reddit"
+              type="number"
+              min={0}
+              max={100}
+              value={newsPublishScoreReddit}
+              onChange={(e) => onChangeNewsPublishScoreReddit?.(Number(e.target.value))}
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="news-ttl-days" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Giữ tin (ngày)</span>
+              <HelpTip
+                title="Hạn hiển thị tin đã đăng"
+                hint="Tin cũ hơn số ngày này sẽ tự hết hạn và ẩn khỏi trang chính để bản tin luôn gọn nhẹ."
+              />
+            </label>
+            <input
+              id="news-ttl-days"
+              type="number"
+              min={1}
+              max={60}
+              value={newsTtlDays}
+              onChange={(e) => onChangeNewsTtlDays?.(Number(e.target.value))}
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="news-raw-prune-days" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Dọn kho thô (ngày)</span>
+              <HelpTip
+                title="Tự dọn kho tin thô"
+                hint="Tin thô chưa gom cụm quá số ngày này sẽ tự động xóa để tránh phình dung lượng SQLite."
+              />
+            </label>
+            <input
+              id="news-raw-prune-days"
+              type="number"
+              min={3}
+              max={90}
+              value={newsRawPruneDays}
+              onChange={(e) => onChangeNewsRawPruneDays?.(Number(e.target.value))}
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
+            />
+          </div>
+        </div>
+
         <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-3">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor="reader-profile" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Hồ sơ người đọc (SWOT) — READER_PROFILE
+            <label htmlFor="reader-profile" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Hồ sơ người đọc (SWOT) — READER_PROFILE</span>
+              <HelpTip
+                title="Hồ sơ cá nhân hóa SWOT"
+                hint="Mô tả thiết bị, stack và mục tiêu của bạn để AI chấm độ liên quan sát thực tế khi bấm Tìm hiểu sâu."
+              />
             </label>
             <span className="num-tabular text-[11px] text-[var(--text-muted)]">
               {readerProfile.length}/1500
@@ -600,8 +718,17 @@ export function NewsSourcesSettings({
 
         <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor="editorial-rules-md" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Luật biên tập tùy chỉnh (Markdown kiểu Horizon) — EDITORIAL_RULES_MD
+            <label htmlFor="editorial-rules-md" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Luật biên tập tùy chỉnh (Markdown kiểu Horizon) — EDITORIAL_RULES_MD</span>
+              <HelpTip
+                title="Luật biên tập kiểu Horizon"
+                hint="Tùy biến cách AI đánh giá và nhấn mạnh chi tiết trong bài mà không cần sửa code hay làm vỡ KV prefix cache."
+                steps={[
+                  'Viết mỗi quy tắc thành 1 dòng gạch đầu dòng ngắn (ví dụ: ưu tiên benchmark, nêu giá API).',
+                  'Bấm Lưu cài đặt ở thanh dưới cùng.',
+                  'Từ lượt quét hoặc Tóm tắt lại tiếp theo, AI sẽ tự áp dụng quy tắc này.',
+                ]}
+              />
             </label>
             <span className="num-tabular text-[11px] text-[var(--text-muted)]">
               {editorialRulesMd.length}/3000

@@ -12,6 +12,7 @@ import { createApiRouter } from './routes.js';
 import { recoverStaleQueueJobs } from './queue.js';
 import { recoverStaleSyncRuns, startNewsScheduler, startSyncScheduler } from './scheduler.js';
 import { seedDatabaseIfEmpty } from './seed.js';
+import { getEffectiveConfig } from './settings.js';
 import { startTelegramIngestBot } from './telegram-bot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -42,10 +43,13 @@ export function createApp() {
 
   app.use(
     '*',
-    createAuthMiddleware({
-      mode: config.authMode,
-      user: config.authUser,
-      pass: config.authPass,
+    createAuthMiddleware(() => {
+      const effective = getEffectiveConfig(db, config);
+      return {
+        mode: effective.authMode,
+        user: effective.authUser,
+        pass: effective.authPass,
+      };
     }),
   );
 

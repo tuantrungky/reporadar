@@ -177,8 +177,12 @@ const PUBLIC_API_PATHS = new Set<string>([
  * Pluggable auth middleware supporting signed HttpOnly session cookies (with CSRF Origin check),
  * plus Basic/Passcode headers for scripts/CLI. MCP endpoint (`/api/mcp`) performs its own Bearer auth.
  */
-export function createAuthMiddleware(options: AuthMiddlewareOptions): MiddlewareHandler {
+export function createAuthMiddleware(
+  optionsOrGetter: AuthMiddlewareOptions | (() => AuthMiddlewareOptions),
+): MiddlewareHandler {
   return async (c, next) => {
+    const options =
+      typeof optionsOrGetter === 'function' ? optionsOrGetter() : optionsOrGetter;
     const path = c.req.path;
 
     if (options.mode === 'none') {
