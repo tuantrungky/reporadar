@@ -10,6 +10,32 @@ export const DEFAULT_READER_PROFILE =
 
 export type AuthMode = 'none' | 'passcode' | 'basic';
 export type BridgeMode = 'mock' | 'http';
+export type DirectoryEndpointKind = 'goodaistack_html' | 'goodailist_json' | 'auto';
+
+export interface DirectoryEndpointConfig {
+  id: string;
+  name: string;
+  url: string;
+  kind: DirectoryEndpointKind;
+  enabled: boolean;
+}
+
+export const DEFAULT_DIRECTORY_ENDPOINTS: DirectoryEndpointConfig[] = [
+  {
+    id: 'goodaistack-repos',
+    name: 'GoodAIStack HTML (/repos)',
+    url: 'https://goodaistack.com/repos',
+    kind: 'goodaistack_html',
+    enabled: true,
+  },
+  {
+    id: 'goodailist-api',
+    name: 'GoodAIList JSON API (Legacy)',
+    url: 'https://goodailist.com/api/repos',
+    kind: 'goodailist_json',
+    enabled: true,
+  },
+];
 
 export interface AppConfig {
   webBindIp: string;
@@ -26,6 +52,7 @@ export interface AppConfig {
   goodailistMaxPages: number;
   goodailistIncludeNewOnly: boolean;
   goodailistMinRepos: number;
+  directoryEndpoints?: DirectoryEndpointConfig[];
   checkTagsIfNoRelease: boolean;
   analyzerChain: string[];
   strataBaseUrl: string;
@@ -154,6 +181,7 @@ export function loadConfig(): AppConfig {
     goodailistMaxPages: parseIntSafe(process.env.GOODAILIST_MAX_PAGES, 2),
     goodailistIncludeNewOnly: parseBool(process.env.GOODAILIST_INCLUDE_NEW_ONLY, true),
     goodailistMinRepos: parseIntSafe(process.env.GOODAILIST_MIN_REPOS, 10),
+    directoryEndpoints: DEFAULT_DIRECTORY_ENDPOINTS.map((e) => ({ ...e })),
     checkTagsIfNoRelease: parseBool(process.env.CHECK_TAGS_IF_NO_RELEASE, false),
     analyzerChain: (process.env.ANALYZER_CHAIN || 'strata,opencode,agy')
       .split(',')

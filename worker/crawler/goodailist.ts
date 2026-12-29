@@ -78,14 +78,20 @@ async function crawlViaPublicApi(options: {
   fetchImpl: typeof fetch;
 }): Promise<CrawlGoodAIListResult> {
   const rawRepos: GoodAIListApiRawRepo[] = [];
-  const seenKeys = new Set<string>();
+  const seenMap = new Map<string, GoodAIListApiRawRepo>();
 
-  const appendUnique = (items: GoodAIListApiRawRepo[]) => {
+  const appendUnique = (items: GoodAIListApiRawRepo[], markNew = false) => {
     for (const item of items) {
       const key = (item.repo || item.github_url || '').trim().toLowerCase();
-      if (!key || seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      rawRepos.push(item);
+      if (!key) continue;
+      const existing = seenMap.get(key);
+      if (existing) {
+        if (markNew) existing.is_new = true;
+        continue;
+      }
+      const next = markNew ? { ...item, is_new: true } : { ...item };
+      seenMap.set(key, next);
+      rawRepos.push(next);
     }
   };
 
@@ -144,7 +150,7 @@ async function crawlViaPublicApi(options: {
       return (await res.json()) as { repos?: GoodAIListApiRawRepo[] };
     });
     const newItems = Array.isArray(newPayload.repos) ? newPayload.repos : [];
-    appendUnique(newItems);
+    appendUnique(newItems, true);
   }
 
   try {
@@ -280,7 +286,7 @@ export async function crawlGoodAIList(
       });
     } catch (err) {
       primaryError = err;
-      // goodailist.com/repos redirected to goodaistack.com/repositories (HTML/HTMX):
+      // goodailist.com/repos redirected to goodaistack.com/repos (HTML/HTMX):
       // try lightweight cheerio adapter before spinning up Playwright.
       try {
         const gs = await crawlGoodAIStackRepositories({

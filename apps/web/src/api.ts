@@ -5,7 +5,9 @@ import type {
   DeepChatMessage,
   DeepChatResponse,
   DigestResponse,
+  DirectoryEndpointKind,
   DirectoryResponse,
+  TestDirectoryEndpointResult,
   HealthResponse,
   IngestNewsLinkResult,
   NewsClusterItem,
@@ -179,12 +181,26 @@ export function refreshDirectory(): Promise<{
   ok: boolean;
   count: number;
   source: string;
+  endpointName?: string;
+  endpointUrl?: string;
   fetchedAt: string;
+  partial?: boolean;
+  warning?: string;
   error?: string;
 }> {
   return requestJson('/api/directory/refresh', {
     method: 'POST',
     body: JSON.stringify({}),
+  });
+}
+
+export function testDirectoryEndpoint(payload: {
+  url: string;
+  kind: DirectoryEndpointKind;
+}): Promise<TestDirectoryEndpointResult> {
+  return requestJson<TestDirectoryEndpointResult>('/api/directory/endpoints/test', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }
 

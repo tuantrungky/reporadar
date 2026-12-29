@@ -1,5 +1,5 @@
 /**
- * GoodAIStack (`https://goodaistack.com/repositories`) HTML/HTMX crawler adapter.
+ * GoodAIStack (`https://goodaistack.com/repos`) HTML/HTMX crawler adapter.
  * Lightweight cheerio parser (zero Playwright overhead) matching GoodAIStack's
  * 16-column `table.repository-list` structure after the goodailist.com/repos redirect.
  */
@@ -9,6 +9,22 @@ import type { GoodAIListRow } from '../schemas.js';
 import { CircuitBreakerError } from './parser.js';
 
 export const DEFAULT_GOODAISTACK_BASE_URL = 'https://goodaistack.com';
+export const DEFAULT_GOODAISTACK_REPOS_URL = 'https://goodaistack.com/repos';
+
+function buildEndpointPageUrl(
+  endpointUrl: string,
+  params: Record<string, string | null>,
+): string {
+  const parsed = new URL(endpointUrl);
+  for (const [key, value] of Object.entries(params)) {
+    if (value === null) {
+      parsed.searchParams.delete(key);
+    } else {
+      parsed.searchParams.set(key, value);
+    }
+  }
+  return parsed.toString();
+}
 
 function parseCompactInt(raw: string): number {
   const cleaned = String(raw ?? '')
@@ -158,33 +174,28 @@ export function parseGoodAIStackHtml(
 
 export async function crawlGoodAIStackRepositories(options: {
   baseUrl?: string;
+  endpointUrl?: string;
   maxPages?: number;
   includeNewOnly?: boolean;
   minRepos?: number;
   fetchImpl?: typeof fetch;
 } = {}): Promise<{ rows: GoodAIListRow[]; pagesScanned: number }> {
   const baseUrl = (options.baseUrl ?? DEFAULT_GOODAISTACK_BASE_URL).replace(/\/+$/, '');
+  const targetUrl = options.endpointUrl?.trim() || `${baseUrl}/repos`;
   const maxPages = Math.max(1, Math.min(10, options.maxPages ?? 2));
   const includeNewOnly = options.includeNewOnly ?? true;
   const minRepos = options.minRepos ?? 10;
   const fetchImpl = options.fetchImpl ?? fetch;
 
   const collected: GoodAIListRow[] = [];
-  const seen = new Set<string>();
+  const byKey = new Map<string, GoodAIListRow>();
+  const usedRanks = new Set<number>();
+  let maxMainRank = 0;
   let pagesScanned = 0;
 
-  const mergeRows = (items: GoodAIListRow[]) => {
-    for (const row of items) {
-      const key = row.full_name.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      collected.push(row);
-    }
-  };
-
   for (let page = 1; page <= maxPages; page += 1) {
-    const qs = page === 1 ? '' : `?page=${page}`;
-    const url = `${baseUrl}/repositories${qs}`;
+    const url =
+      page === 1 ? targetUrl : buildEndpointPageUrl(targetUrl, { page: String(page) });
     const res = await fetchImpl(url, {
       headers: {
         Accept: 'text/html,application/xhtml+xml',
@@ -199,12 +210,26 @@ export async function crawlGoodAIStackRepositories(options: {
     const html = await res.text();
     const pageRows = parseGoodAIStackHtml(html, { minRepos: 1 });
     pagesScanned = page;
-    mergeRows(pageRows);
+
+    for (const row of pageRows) {
+      const key = row.full_name.toLowerCase();
+      if (byKey.has(key)) continue;
+      let assignedRank = row.rank;
+      if (assignedRank <= 0 || usedRanks.has(assignedRank)) {
+        assignedRank = maxMainRank + 1;
+      }
+      maxMainRank = Math.max(maxMainRank, assignedRank);
+      const normalized: GoodAIListRow = { ...row, rank: assignedRank };
+      usedRanks.add(assignedRank);
+      byKey.set(key, normalized);
+      collected.push(normalized);
+    }
+
     if (pageRows.length < 50) break;
   }
 
   if (includeNewOnly) {
-    const newUrl = `${baseUrl}/repositories?new=1`;
+    const newUrl = buildEndpointPageUrl(targetUrl, { new: '1', page: null });
     const res = await fetchImpl(newUrl, {
       headers: {
         Accept: 'text/html,application/xhtml+xml',
@@ -216,7 +241,27 @@ export async function crawlGoodAIStackRepositories(options: {
     if (res.ok) {
       const html = await res.text();
       const newRows = parseGoodAIStackHtml(html, { minRepos: 0 });
-      mergeRows(newRows);
+      let nextExtraRank = Math.max(maxMainRank, collected.length);
+      for (const newRow of newRows) {
+        const key = newRow.full_name.toLowerCase();
+        const existing = byKey.get(key);
+        if (existing) {
+          existing.is_new_badge = true;
+        } else {
+          nextExtraRank += 1;
+          while (usedRanks.has(nextExtraRank)) {
+            nextExtraRank += 1;
+          }
+          const normalized: GoodAIListRow = {
+            ...newRow,
+            rank: nextExtraRank,
+            is_new_badge: true,
+          };
+          usedRanks.add(nextExtraRank);
+          byKey.set(key, normalized);
+          collected.push(normalized);
+        }
+      }
     }
   }
 

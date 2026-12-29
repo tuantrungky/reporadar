@@ -13,7 +13,15 @@ import {
   type NewsTelegramBullet,
 } from '../../../worker/telegram-broadcast.js';
 import { testObsidianRestApi } from '../../../worker/obsidian/export.js';
-import { DEFAULT_READER_PROFILE, normalizeTimezone, type AppConfig, type BridgeMode } from './config.js';
+import {
+  DEFAULT_DIRECTORY_ENDPOINTS,
+  DEFAULT_READER_PROFILE,
+  normalizeTimezone,
+  type AppConfig,
+  type BridgeMode,
+  type DirectoryEndpointConfig,
+} from './config.js';
+import { testDirectoryEndpoint } from './directory.js';
 
 export function toSyncPipelineConfig(config: AppConfig): SyncPipelineConfig {
   return {
@@ -69,6 +77,7 @@ export interface PublicSettingsResponse {
     GOODAILIST_MAX_PAGES: number;
     GOODAILIST_INCLUDE_NEW_ONLY: boolean;
     GOODAILIST_MIN_REPOS: number;
+    DIRECTORY_ENDPOINTS: DirectoryEndpointConfig[];
     CHECK_TAGS_IF_NO_RELEASE: boolean;
     SYNC_CRON: string;
     TZ: string;
@@ -135,10 +144,34 @@ const SecretPatchSchema = z
   })
   .optional();
 
+export const DirectoryEndpointSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(80),
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .refine(
+      (v) => {
+        try {
+          const u = new URL(v);
+          return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password;
+        } catch {
+          return false;
+        }
+      },
+      { message: 'URL endpoint phải dùng http:// hoặc https:// hợp lệ và không chứa user/pass.' },
+    ),
+  kind: z.enum(['goodaistack_html', 'goodailist_json', 'auto']),
+  enabled: z.boolean(),
+});
+
 export const UpdateSettingsSchema = z.object({
   GOODAILIST_MAX_PAGES: z.number().int().min(1).max(10).optional(),
   GOODAILIST_INCLUDE_NEW_ONLY: z.boolean().optional(),
   GOODAILIST_MIN_REPOS: z.number().int().min(1).max(500).optional(),
+  DIRECTORY_ENDPOINTS: z.array(DirectoryEndpointSchema).max(10).optional(),
   CHECK_TAGS_IF_NO_RELEASE: z.boolean().optional(),
   SYNC_CRON: z
     .string()
@@ -340,11 +373,34 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
 
   const bridgeVal = getStr('BRIDGE_MODE', base.bridgeMode);
 
+  let directoryEndpoints: DirectoryEndpointConfig[] = (
+    base.directoryEndpoints && base.directoryEndpoints.length > 0
+      ? base.directoryEndpoints
+      : DEFAULT_DIRECTORY_ENDPOINTS
+  ).map((e) => ({ ...e }));
+  const endpointsRaw = map.get('DIRECTORY_ENDPOINTS')?.value;
+  if (endpointsRaw !== undefined) {
+    try {
+      const parsed = JSON.parse(endpointsRaw);
+      if (Array.isArray(parsed)) {
+        const valid: DirectoryEndpointConfig[] = [];
+        for (const item of parsed) {
+          const checked = DirectoryEndpointSchema.safeParse(item);
+          if (checked.success) valid.push(checked.data);
+        }
+        directoryEndpoints = valid;
+      }
+    } catch {
+      // keep fallback defaults
+    }
+  }
+
   return {
     ...base,
     goodailistMaxPages: getInt('GOODAILIST_MAX_PAGES', base.goodailistMaxPages),
     goodailistIncludeNewOnly: getBool('GOODAILIST_INCLUDE_NEW_ONLY', base.goodailistIncludeNewOnly),
     goodailistMinRepos: getInt('GOODAILIST_MIN_REPOS', base.goodailistMinRepos),
+    directoryEndpoints,
     checkTagsIfNoRelease: getBool('CHECK_TAGS_IF_NO_RELEASE', base.checkTagsIfNoRelease),
     syncCron: getStr('SYNC_CRON', base.syncCron),
     tz: normalizeTimezone(getStr('TZ', base.tz), base.tz),
@@ -438,6 +494,10 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       GOODAILIST_MAX_PAGES: effective.goodailistMaxPages,
       GOODAILIST_INCLUDE_NEW_ONLY: effective.goodailistIncludeNewOnly,
       GOODAILIST_MIN_REPOS: effective.goodailistMinRepos,
+      DIRECTORY_ENDPOINTS:
+        effective.directoryEndpoints && effective.directoryEndpoints.length > 0
+          ? effective.directoryEndpoints
+          : DEFAULT_DIRECTORY_ENDPOINTS.map((e) => ({ ...e })),
       CHECK_TAGS_IF_NO_RELEASE: effective.checkTagsIfNoRelease,
       SYNC_CRON: effective.syncCron,
       TZ: effective.tz,
@@ -498,6 +558,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       GOODAILIST_MAX_PAGES: src('GOODAILIST_MAX_PAGES'),
       GOODAILIST_INCLUDE_NEW_ONLY: src('GOODAILIST_INCLUDE_NEW_ONLY'),
       GOODAILIST_MIN_REPOS: src('GOODAILIST_MIN_REPOS'),
+      DIRECTORY_ENDPOINTS: src('DIRECTORY_ENDPOINTS'),
       CHECK_TAGS_IF_NO_RELEASE: src('CHECK_TAGS_IF_NO_RELEASE'),
       SYNC_CRON: src('SYNC_CRON'),
       TZ: src('TZ'),
@@ -637,6 +698,10 @@ export function updateSettings(
       upsert.run('ANALYZER_CHAIN', JSON.stringify(input.ANALYZER_CHAIN), 0, now);
     }
 
+    if (input.DIRECTORY_ENDPOINTS !== undefined) {
+      upsert.run('DIRECTORY_ENDPOINTS', JSON.stringify(input.DIRECTORY_ENDPOINTS), 0, now);
+    }
+
     const secretEntries: Array<[string, UpdateSettingsInput['GITHUB_TOKEN']]> = [
       ['GITHUB_TOKEN', input.GITHUB_TOKEN],
       ['AGENT_BRIDGE_TOKEN', input.AGENT_BRIDGE_TOKEN],
@@ -728,51 +793,40 @@ export async function testSettingConnection(
 
   try {
     if (target === 'goodailist') {
-      try {
-        const res = await fetchImpl(
-          'https://goodailist.com/api/repos?taxonomy=display&page=1&limit=5',
-          {
-            headers: { Accept: 'application/json', 'User-Agent': 'GoodAIList-Daily-Radar/1.0' },
-            signal: AbortSignal.timeout(4500),
-          },
-        );
+      const configured =
+        effective.directoryEndpoints && effective.directoryEndpoints.length > 0
+          ? effective.directoryEndpoints
+          : DEFAULT_DIRECTORY_ENDPOINTS;
+      const enabledEndpoints = configured.filter((ep) => ep.enabled);
+      if (enabledEndpoints.length === 0) {
+        return {
+          ok: false,
+          target,
+          latencyMs: Date.now() - start,
+          message: 'Không có endpoint nào được bật',
+          detail: 'Bật ít nhất 1 endpoint trong danh sách nguồn đồng bộ Kho GoodAIList.',
+        };
+      }
+      const errors: string[] = [];
+      for (const ep of enabledEndpoints) {
+        const res = await testDirectoryEndpoint({ url: ep.url, kind: ep.kind }, fetchImpl);
         if (res.ok) {
-          const json = (await res.json()) as { total?: number };
           return {
             ok: true,
             target,
             latencyMs: Date.now() - start,
             message: 'Kết nối thành công',
-            detail: `Tổng ${Number(json.total ?? 0).toLocaleString('en-US')} repo trên GoodAIList`,
+            detail: `${ep.name} (${res.repoCount} repo, ${res.detectedKind})`,
           };
         }
-      } catch {
-        // Fall back to GoodAIStack HTML/HTMX probe
+        errors.push(`${ep.name}: ${res.message}`);
       }
-      const gsRes = await fetchImpl('https://goodaistack.com/repositories', {
-        headers: { Accept: 'text/html', 'User-Agent': 'GoodAIList-Daily-Radar/2.0' },
-        signal: AbortSignal.timeout(6000),
-      });
-      const latencyMs = Date.now() - start;
-      if (!gsRes.ok) {
-        return {
-          ok: false,
-          target,
-          latencyMs,
-          message: `HTTP ${gsRes.status}`,
-          detail: 'Không tải được cả GoodAIList API lẫn GoodAIStack HTML/HTMX.',
-        };
-      }
-      const html = await gsRes.text();
-      const hasTable = html.includes('repository-list');
       return {
-        ok: hasTable,
+        ok: false,
         target,
-        latencyMs,
-        message: hasTable ? 'Kết nối GoodAIStack thành công' : 'Trang đổi cấu trúc',
-        detail: hasTable
-          ? 'Đang dùng adapter HTML/HTMX https://goodaistack.com/repositories'
-          : 'Không thấy bảng repository-list trên goodaistack.com/repositories.',
+        latencyMs: Date.now() - start,
+        message: 'Tất cả endpoint đều lỗi',
+        detail: errors.join(' | '),
       };
     }
 

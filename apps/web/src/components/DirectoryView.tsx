@@ -12,6 +12,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Star,
   X,
 } from 'lucide-react';
@@ -23,6 +24,7 @@ import {
 } from '../api';
 import type { ActiveQueueSnapshot, DirectoryItem, DirectoryResponse } from '../types';
 import { formatDateTime } from '../utils/format';
+import { DirectoryEndpointsManager } from './DirectoryEndpointsManager';
 
 interface DirectoryViewProps {
   onOpenRepoInSplit: (repoId: string) => void;
@@ -41,6 +43,12 @@ type SortKey =
   | 'updated_date';
 
 function sourceBadge(source: string) {
+  if (source === 'goodaistack') {
+    return {
+      label: 'GoodAIStack Live',
+      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
+    };
+  }
   if (source === 'live' || source === 'goodailist') {
     return {
       label: 'GoodAIList Live',
@@ -94,6 +102,7 @@ export function DirectoryView({
   const [data, setData] = useState<DirectoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showEndpointsModal, setShowEndpointsModal] = useState(false);
   const [banner, setBanner] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
   const [pendingRepos, setPendingRepos] = useState<Record<string, boolean>>({});
 
@@ -177,14 +186,26 @@ export function DirectoryView({
     try {
       const res = await refreshDirectory();
       if (res.ok) {
-        setBanner({
-          kind: 'info',
-          text: `Đã cập nhật ${res.count} repository từ GoodAIList API.`,
-        });
+        if (res.source === 'github_trending' || res.source === 'github_search') {
+          setBanner({
+            kind: 'error',
+            text:
+              res.error ??
+              `Nguồn chính lỗi, đã chuyển sang dự phòng ${res.source} (${res.count} repo).`,
+          });
+        } else {
+          const sourceName =
+            res.endpointName ?? (res.source === 'goodaistack' ? 'GoodAIStack' : 'GoodAIList');
+          const partialNote = res.partial && res.warning ? ` (${res.warning})` : '';
+          setBanner({
+            kind: 'info',
+            text: `Đã cập nhật ${res.count} repository từ ${sourceName}.${partialNote}`,
+          });
+        }
       } else {
         setBanner({
           kind: 'error',
-          text: `Không kết nối được GoodAIList (${res.error ?? 'offline'}), đang giữ dữ liệu cache cục bộ.`,
+          text: `Không kết nối được nguồn đồng bộ (${res.error ?? 'offline'}), đang giữ dữ liệu cache cục bộ.`,
         });
       }
       await loadDirectory();
@@ -269,19 +290,29 @@ export function DirectoryView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleRefreshLive}
-          disabled={refreshing}
-          className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-2 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
-        >
-          {refreshing ? (
-            <Loader2 size={15} strokeWidth={1.5} className="animate-spin" />
-          ) : (
-            <RefreshCw size={15} strokeWidth={1.5} />
-          )}
-          <span>{refreshing ? 'Đang làm mới…' : 'Làm mới từ GoodAIList'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowEndpointsModal(true)}
+            className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.5} />
+            <span>Nguồn sync</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleRefreshLive}
+            disabled={refreshing}
+            className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-2 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
+          >
+            {refreshing ? (
+              <Loader2 size={15} strokeWidth={1.5} className="animate-spin" />
+            ) : (
+              <RefreshCw size={15} strokeWidth={1.5} />
+            )}
+            <span>{refreshing ? 'Đang làm mới…' : 'Làm mới dữ liệu'}</span>
+          </button>
+        </div>
       </header>
 
       {banner && (
@@ -716,6 +747,43 @@ export function DirectoryView({
               <span>Sau</span>
               <ChevronRight size={14} strokeWidth={1.5} />
             </button>
+          </div>
+        </div>
+      )}
+
+      {showEndpointsModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cấu hình nguồn sync Kho GoodAIList"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => setShowEndpointsModal(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                Cấu hình nguồn sync Kho GoodAIList
+              </h2>
+              <button
+                type="button"
+                aria-label="Đóng"
+                onClick={() => setShowEndpointsModal(false)}
+                className="radar-transition-surface inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <X size={14} strokeWidth={1.5} />
+              </button>
+            </div>
+            <DirectoryEndpointsManager
+              standalone
+              onSaved={() => {
+                setShowEndpointsModal(false);
+                void handleRefreshLive();
+              }}
+              onClose={() => setShowEndpointsModal(false)}
+            />
           </div>
         </div>
       )}

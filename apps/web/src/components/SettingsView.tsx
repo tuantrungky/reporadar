@@ -30,8 +30,17 @@ import {
   syncAllToObsidian,
   testSettingsConnection,
 } from '../api';
-import type { PublicSettingsResponse, SecretStatus, TestConnectionResult } from '../types';
+import type {
+  DirectoryEndpointConfig,
+  PublicSettingsResponse,
+  SecretStatus,
+  TestConnectionResult,
+} from '../types';
 import { CollapsibleSection } from './CollapsibleSection';
+import {
+  DEFAULT_DIRECTORY_ENDPOINTS,
+  DirectoryEndpointsManager,
+} from './DirectoryEndpointsManager';
 import { HelpTip } from './HelpTip';
 import { NewsSourcesSettings } from './NewsSourcesSettings';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -215,6 +224,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [maxPages, setMaxPages] = useState(2);
   const [includeNewOnly, setIncludeNewOnly] = useState(true);
   const [minRepos, setMinRepos] = useState(10);
+  const [directoryEndpoints, setDirectoryEndpoints] = useState<DirectoryEndpointConfig[]>(() =>
+    DEFAULT_DIRECTORY_ENDPOINTS.map((e) => ({ ...e })),
+  );
   const [checkTags, setCheckTags] = useState(false);
   const [syncCron, setSyncCron] = useState('30 5 * * *; 1 12 * * *; 1 15 * * *');
   const [tz, setTz] = useState('Asia/Ho_Chi_Minh');
@@ -312,6 +324,11 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setMaxPages(res.values.GOODAILIST_MAX_PAGES);
     setIncludeNewOnly(res.values.GOODAILIST_INCLUDE_NEW_ONLY);
     setMinRepos(res.values.GOODAILIST_MIN_REPOS);
+    setDirectoryEndpoints(
+      Array.isArray(res.values.DIRECTORY_ENDPOINTS) && res.values.DIRECTORY_ENDPOINTS.length > 0
+        ? res.values.DIRECTORY_ENDPOINTS.map((e) => ({ ...e }))
+        : DEFAULT_DIRECTORY_ENDPOINTS.map((e) => ({ ...e })),
+    );
     setCheckTags(res.values.CHECK_TAGS_IF_NO_RELEASE);
     setSyncCron(res.values.SYNC_CRON);
     setTz(res.values.TZ);
@@ -428,6 +445,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       Number(maxPages) !== v.GOODAILIST_MAX_PAGES ||
       includeNewOnly !== v.GOODAILIST_INCLUDE_NEW_ONLY ||
       Number(minRepos) !== v.GOODAILIST_MIN_REPOS ||
+      JSON.stringify(directoryEndpoints) !==
+        JSON.stringify(v.DIRECTORY_ENDPOINTS ?? DEFAULT_DIRECTORY_ENDPOINTS) ||
       checkTags !== v.CHECK_TAGS_IF_NO_RELEASE ||
       syncCron.trim() !== v.SYNC_CRON.trim() ||
       tz.trim() !== v.TZ.trim() ||
@@ -497,6 +516,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     maxPages,
     includeNewOnly,
     minRepos,
+    directoryEndpoints,
     checkTags,
     syncCron,
     tz,
@@ -580,6 +600,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         GOODAILIST_MAX_PAGES: Number(maxPages),
         GOODAILIST_INCLUDE_NEW_ONLY: includeNewOnly,
         GOODAILIST_MIN_REPOS: Number(minRepos),
+        DIRECTORY_ENDPOINTS: directoryEndpoints,
         CHECK_TAGS_IF_NO_RELEASE: checkTags,
         SYNC_CRON: syncCron.trim(),
         TZ: tz.trim(),
@@ -838,7 +859,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         description={`GoodAIList ${maxPages} trang · tối đa ${maxAnalysesPerRun} repo/lượt · lịch ${syncCron}`}
         icon={<Database size={16} strokeWidth={1.5} />}
         badge={sectionPill(`${maxPages} trang · ${tz}`)}
-        open={isSectionOpen('data', 'nguon du lieu lich quet goodailist cron tz max analyses')}
+        open={isSectionOpen('data', 'nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses')}
         onToggle={() => toggleSection('data')}
       >
 
@@ -995,6 +1016,15 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             }}
           />
         )}
+
+        <DirectoryEndpointsManager
+          endpoints={directoryEndpoints}
+          onChange={(next) => {
+            setDirectoryEndpoints(next);
+            markDirty();
+          }}
+          disabled={saving}
+        />
 
         <div className="flex flex-wrap gap-3 pt-1">
           <TestButtonWithResult

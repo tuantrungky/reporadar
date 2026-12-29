@@ -8,11 +8,20 @@ import {
   type SnapshotStarBaseline,
 } from '../../../worker/crawler/github-fallback.js';
 import {
+  crawlGoodAIStackRepositories,
+  parseGoodAIStackHtml,
+} from '../../../worker/crawler/goodaistack.js';
+import {
   parseGoodAIListApiJson,
   type GoodAIListApiRawRepo,
 } from '../../../worker/crawler/parser.js';
 import { GoodAIListRowSchema, type AnalysisEngine, type GoodAIListRow } from '../../../worker/schemas.js';
-import type { AppConfig } from './config.js';
+import {
+  DEFAULT_DIRECTORY_ENDPOINTS,
+  type AppConfig,
+  type DirectoryEndpointConfig,
+  type DirectoryEndpointKind,
+} from './config.js';
 import { refreshDigestImages } from './digest-images.js';
 import { enqueueAnalysisJob } from './queue.js';
 
@@ -198,6 +207,320 @@ function loadSnapshotBaselines(db: Database.Database): Map<string, SnapshotStarB
   return baselines;
 }
 
+export interface TestDirectoryEndpointResult {
+  ok: boolean;
+  latencyMs: number;
+  detectedKind: 'goodaistack_html' | 'goodailist_json' | null;
+  repoCount: number;
+  sampleTop3: string[];
+  message: string;
+  detail: string;
+}
+
+export function isValidHttpEndpointUrl(raw: string): boolean {
+  try {
+    const parsed = new URL((raw ?? '').trim());
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildJsonEndpointUrl(
+  endpointUrl: string,
+  page: number,
+  options: { isNew?: boolean } = {},
+): string {
+  const parsed = new URL(endpointUrl);
+  if (!parsed.searchParams.has('taxonomy')) parsed.searchParams.set('taxonomy', 'display');
+  if (!parsed.searchParams.has('limit')) parsed.searchParams.set('limit', '100');
+  if (!parsed.searchParams.has('sort_by')) parsed.searchParams.set('sort_by', 'star_1d');
+  if (!parsed.searchParams.has('sort_order')) parsed.searchParams.set('sort_order', 'desc');
+  parsed.searchParams.set('page', String(page));
+  if (options.isNew) {
+    parsed.searchParams.set('is_new', '1');
+  } else {
+    parsed.searchParams.delete('is_new');
+  }
+  return parsed.toString();
+}
+
+function extractRawReposFromJsonPayload(payload: unknown): GoodAIListApiRawRepo[] {
+  if (Array.isArray(payload)) {
+    return payload as GoodAIListApiRawRepo[];
+  }
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    Array.isArray((payload as { repos?: unknown }).repos)
+  ) {
+    return (payload as { repos: GoodAIListApiRawRepo[] }).repos;
+  }
+  throw new Error('Dữ liệu JSON API không hợp lệ (thiếu mảng repos).');
+}
+
+async function fetchJsonDirectoryEndpoint(
+  endpointUrl: string,
+  maxPages: number,
+  includeNewOnly: boolean,
+  fetchImpl: typeof fetch,
+  initialPage1Payload?: unknown,
+): Promise<GoodAIListRow[]> {
+  const rawItems: GoodAIListApiRawRepo[] = [];
+  const seenMap = new Map<string, GoodAIListApiRawRepo>();
+
+  const appendUnique = (items: GoodAIListApiRawRepo[], markNew = false) => {
+    for (const item of items) {
+      const key = (item.repo || item.github_url || '').trim().toLowerCase();
+      if (!key) continue;
+      const existing = seenMap.get(key);
+      if (existing) {
+        if (markNew) existing.is_new = true;
+        continue;
+      }
+      const next = markNew ? { ...item, is_new: true } : { ...item };
+      seenMap.set(key, next);
+      rawItems.push(next);
+    }
+  };
+
+  for (let page = 1; page <= maxPages; page += 1) {
+    let pageRepos: GoodAIListApiRawRepo[];
+    if (page === 1 && initialPage1Payload !== undefined) {
+      pageRepos = extractRawReposFromJsonPayload(initialPage1Payload);
+    } else {
+      const url = buildJsonEndpointUrl(endpointUrl, page);
+      const res = await fetchImpl(url, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'GoodAIList-Daily-Radar/2.0',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        throw new Error(`JSON API HTTP ${res.status}`);
+      }
+      const payload = (await res.json()) as unknown;
+      pageRepos = extractRawReposFromJsonPayload(payload);
+    }
+    appendUnique(pageRepos);
+    if (pageRepos.length < 100) break;
+  }
+
+  if (includeNewOnly) {
+    const newUrl = buildJsonEndpointUrl(endpointUrl, 1, { isNew: true });
+    const newRes = await fetchImpl(newUrl, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'GoodAIList-Daily-Radar/2.0',
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (newRes.ok) {
+      try {
+        const newPayload = (await newRes.json()) as unknown;
+        const newRepos = extractRawReposFromJsonPayload(newPayload);
+        appendUnique(newRepos, true);
+      } catch {
+        // Ignore non-fatal is_new=1 parse errors
+      }
+    }
+  }
+
+  return parseGoodAIListApiJson(rawItems, {
+    minRepos: 1,
+    includeNewOnly: false,
+  });
+}
+
+function looksLikeJsonBody(contentType: string, text: string): boolean {
+  if (contentType.toLowerCase().includes('application/json')) return true;
+  const trimmed = text.trimStart();
+  return trimmed.startsWith('{') || trimmed.startsWith('[');
+}
+
+async function fetchDirectoryFromEndpoint(
+  endpoint: DirectoryEndpointConfig,
+  config: AppConfig,
+  fetchImpl: typeof fetch,
+): Promise<{ rows: GoodAIListRow[]; source: 'goodaistack' | 'goodailist' }> {
+  const maxPages = Math.max(1, Math.min(5, config.goodailistMaxPages));
+  const includeNewOnly = Boolean(config.goodailistIncludeNewOnly);
+
+  if (endpoint.kind === 'goodaistack_html') {
+    const gs = await crawlGoodAIStackRepositories({
+      endpointUrl: endpoint.url,
+      maxPages,
+      includeNewOnly,
+      minRepos: 1,
+      fetchImpl,
+    });
+    return { rows: gs.rows, source: 'goodaistack' };
+  }
+
+  if (endpoint.kind === 'goodailist_json') {
+    const rows = await fetchJsonDirectoryEndpoint(
+      endpoint.url,
+      maxPages,
+      includeNewOnly,
+      fetchImpl,
+    );
+    return { rows, source: 'goodailist' };
+  }
+
+  // kind === 'auto': probe page 1 once and dispatch based on response format
+  const res = await fetchImpl(endpoint.url, {
+    headers: {
+      Accept: 'application/json,text/html,application/xhtml+xml;q=0.9',
+      'User-Agent': 'GoodAIList-Daily-Radar/2.0',
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const contentType = res.headers.get('content-type') ?? '';
+  const bodyText = await res.text();
+
+  if (looksLikeJsonBody(contentType, bodyText)) {
+    const payload = JSON.parse(bodyText) as unknown;
+    const rows = await fetchJsonDirectoryEndpoint(
+      endpoint.url,
+      maxPages,
+      includeNewOnly,
+      fetchImpl,
+      payload,
+    );
+    return { rows, source: 'goodailist' };
+  }
+
+  const targetUrl = endpoint.url.trim();
+  let usedInitial = false;
+  const reuseFirstFetch: typeof fetch = async (input, init) => {
+    const reqUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (!usedInitial && reqUrl === targetUrl) {
+      usedInitial = true;
+      return new Response(bodyText, {
+        status: res.status,
+        headers: { 'content-type': contentType || 'text/html' },
+      });
+    }
+    return fetchImpl(input, init);
+  };
+  const gs = await crawlGoodAIStackRepositories({
+    endpointUrl: targetUrl,
+    maxPages,
+    includeNewOnly,
+    minRepos: 1,
+    fetchImpl: reuseFirstFetch,
+  });
+  return { rows: gs.rows, source: 'goodaistack' };
+}
+
+export async function testDirectoryEndpoint(
+  input: { url: string; kind: DirectoryEndpointKind },
+  fetchImpl: typeof fetch = fetch,
+): Promise<TestDirectoryEndpointResult> {
+  const url = (input.url ?? '').trim();
+  const kind = input.kind ?? 'auto';
+  const start = Date.now();
+
+  if (!isValidHttpEndpointUrl(url)) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      detectedKind: null,
+      repoCount: 0,
+      sampleTop3: [],
+      message: 'URL không hợp lệ',
+      detail: 'Chỉ hỗ trợ URL http:// hoặc https:// không chứa user/pass.',
+    };
+  }
+
+  try {
+    const probeUrl = kind === 'goodailist_json' ? buildJsonEndpointUrl(url, 1) : url;
+    const headers: Record<string, string> =
+      kind === 'goodailist_json'
+        ? { Accept: 'application/json', 'User-Agent': 'GoodAIList-Daily-Radar/2.0' }
+        : kind === 'goodaistack_html'
+          ? {
+              Accept: 'text/html,application/xhtml+xml',
+              'HX-Request': 'true',
+              'User-Agent': 'GoodAIList-Daily-Radar/2.0',
+            }
+          : {
+              Accept: 'application/json,text/html,application/xhtml+xml;q=0.9',
+              'User-Agent': 'GoodAIList-Daily-Radar/2.0',
+            };
+
+    const res = await fetchImpl(probeUrl, {
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
+    const latencyMs = Date.now() - start;
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        latencyMs,
+        detectedKind: null,
+        repoCount: 0,
+        sampleTop3: [],
+        message: `HTTP ${res.status}`,
+        detail:
+          res.status === 401 || res.status === 403
+            ? 'Endpoint yêu cầu xác thực hoặc chặn truy cập.'
+            : `Endpoint phản hồi lỗi HTTP ${res.status}.`,
+      };
+    }
+
+    const contentType = res.headers.get('content-type') ?? '';
+    const bodyText = await res.text();
+    const useJson =
+      kind === 'goodailist_json' || (kind === 'auto' && looksLikeJsonBody(contentType, bodyText));
+
+    if (useJson) {
+      const payload = JSON.parse(bodyText) as unknown;
+      const rawItems = extractRawReposFromJsonPayload(payload);
+      const rows = parseGoodAIListApiJson(rawItems, { minRepos: 1, includeNewOnly: false });
+      return {
+        ok: true,
+        latencyMs,
+        detectedKind: 'goodailist_json',
+        repoCount: rows.length,
+        sampleTop3: rows.slice(0, 3).map((r) => r.full_name),
+        message: 'Kết nối JSON thành công',
+        detail: `Đọc được ${rows.length} repo từ JSON API.`,
+      };
+    }
+
+    const rows = parseGoodAIStackHtml(bodyText, { minRepos: 1 });
+    return {
+      ok: true,
+      latencyMs,
+      detectedKind: 'goodaistack_html',
+      repoCount: rows.length,
+      sampleTop3: rows.slice(0, 3).map((r) => r.full_name),
+      message: 'Kết nối HTML thành công',
+      detail: `Đọc được ${rows.length} repo từ bảng repository-list.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - start,
+      detectedKind: null,
+      repoCount: 0,
+      sampleTop3: [],
+      message: 'Kiểm tra thất bại',
+      detail: err instanceof Error ? err.message : 'Không kết nối được tới endpoint.',
+    };
+  }
+}
+
 export function upsertCacheRows(
   db: Database.Database,
   rows: GoodAIListRow[],
@@ -205,6 +528,25 @@ export function upsertCacheRows(
   replaceAll = false,
 ): { partial: boolean; warning?: string } {
   const now = new Date().toISOString();
+
+  // Deduplicate incoming rows and guarantee unique positive integer ranks before upsert
+  const dedupedRows: GoodAIListRow[] = [];
+  const seenIncoming = new Set<string>();
+  const usedIncomingRanks = new Set<number>();
+  let maxIncomingRank = 0;
+  for (const r of rows) {
+    const key = r.full_name.trim().toLowerCase();
+    if (!key || seenIncoming.has(key)) continue;
+    seenIncoming.add(key);
+    let rank = Number.isFinite(r.rank) && r.rank > 0 ? Math.floor(r.rank) : 0;
+    if (rank <= 0 || usedIncomingRanks.has(rank)) {
+      rank = maxIncomingRank + 1;
+    }
+    maxIncomingRank = Math.max(maxIncomingRank, rank);
+    usedIncomingRanks.add(rank);
+    dedupedRows.push({ ...r, rank });
+  }
+
   const upsert = db.prepare(`
     INSERT INTO goodailist_cache (
       full_name, owner, name, github_url, rank, stars, stars_1d, stars_1d_pct,
@@ -244,9 +586,9 @@ export function upsertCacheRows(
       const existingCount = (
         db.prepare('SELECT COUNT(*) AS cnt FROM goodailist_cache').get() as { cnt: number }
       ).cnt;
-      if (existingCount >= 20 && rows.length < Math.floor(existingCount * 0.5)) {
+      if (existingCount >= 20 && dedupedRows.length < Math.floor(existingCount * 0.5)) {
         partial = true;
-        warning = `Cache shrink guard: returned ${rows.length} < 50% of ${existingCount} existing rows, merged instead of replacing`;
+        warning = `Cache shrink guard: returned ${dedupedRows.length} < 50% of ${existingCount} existing rows, merged instead of replacing`;
       } else {
         const prevImgs = db
           .prepare('SELECT full_name, preview_image_url, is_hero_image FROM goodailist_cache WHERE preview_image_url IS NOT NULL')
@@ -260,7 +602,7 @@ export function upsertCacheRows(
     const updateImgStmt = db.prepare(
       'UPDATE goodailist_cache SET preview_image_url = ?, is_hero_image = ? WHERE full_name = ?',
     );
-    for (const r of rows) {
+    for (const r of dedupedRows) {
       upsert.run({
         full_name: r.full_name,
         owner: r.owner,
@@ -287,6 +629,24 @@ export function upsertCacheRows(
       const prevImg = existingImages.get(r.full_name);
       if (prevImg) {
         updateImgStmt.run(prevImg.url, prevImg.isHero, r.full_name);
+      }
+    }
+
+    if (replaceAll) {
+      const ordered = db
+        .prepare(`
+          SELECT full_name FROM goodailist_cache
+          ORDER BY
+            CASE WHEN fetched_at = ? THEN 0 ELSE 1 END ASC,
+            rank ASC,
+            stars_1d DESC,
+            stars DESC,
+            full_name ASC
+        `)
+        .all(now) as Array<{ full_name: string }>;
+      const updateRankStmt = db.prepare('UPDATE goodailist_cache SET rank = ? WHERE full_name = ?');
+      for (let i = 0; i < ordered.length; i += 1) {
+        updateRankStmt.run(i + 1, ordered[i]!.full_name);
       }
     }
   });
@@ -341,7 +701,9 @@ export async function refreshDirectoryFromLive(
 ): Promise<{
   ok: boolean;
   count: number;
-  source: 'goodailist' | 'github_trending' | 'github_search' | 'cache';
+  source: 'goodaistack' | 'goodailist' | 'github_trending' | 'github_search' | 'cache';
+  endpointName?: string;
+  endpointUrl?: string;
   fetchedAt: string;
   partial?: boolean;
   warning?: string;
@@ -350,97 +712,46 @@ export async function refreshDirectoryFromLive(
   const backupDir = options.backupDir ?? resolveBackupDir(config.databasePath);
   ensureDirectoryCachePopulated(db, resolveDefaultFixturePath(), backupDir);
 
-  let goodailistErrMsg = '';
-  try {
-    const maxPages = Math.max(1, Math.min(5, config.goodailistMaxPages));
-    const rawItems: GoodAIListApiRawRepo[] = [];
-    const seenKeys = new Set<string>();
+  const configured =
+    Array.isArray(config.directoryEndpoints) && config.directoryEndpoints.length > 0
+      ? config.directoryEndpoints
+      : DEFAULT_DIRECTORY_ENDPOINTS;
+  const activeEndpoints = configured.filter((ep) => ep.enabled && isValidHttpEndpointUrl(ep.url));
 
-    const appendUnique = (items: GoodAIListApiRawRepo[]) => {
-      for (const item of items) {
-        const key = (item.repo || item.github_url || '').trim().toLowerCase();
-        if (!key || seenKeys.has(key)) continue;
-        seenKeys.add(key);
-        rawItems.push(item);
+  const endpointErrors: string[] = [];
+  for (const ep of activeEndpoints) {
+    try {
+      const fetched = await fetchDirectoryFromEndpoint(ep, config, fetchImpl);
+      if (fetched.rows.length === 0) {
+        throw new Error('Không trả về repository nào');
       }
-    };
-
-    // 1. Always fetch Top Trending pages (matches https://goodailist.com/repos default view)
-    for (let page = 1; page <= maxPages; page++) {
-      const qs = new URLSearchParams({
-        taxonomy: 'display',
-        page: String(page),
-        limit: '100',
-        sort_by: 'star_1d',
-        sort_order: 'desc',
-      });
-
-      const res = await fetchImpl(`https://goodailist.com/api/repos?${qs.toString()}`, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'GoodAIList-Daily-Radar/1.0',
-        },
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (!res.ok) {
-        throw new Error(`GoodAIList API HTTP ${res.status}`);
+      const cacheRes = upsertCacheRows(db, fetched.rows, fetched.source, true);
+      if (!cacheRes.partial && (config.databasePath !== ':memory:' || options.backupDir)) {
+        writeDirectoryBackup(backupDir, fetched.rows, fetched.source, config.tz);
       }
-      const payload = (await res.json()) as { repos?: GoodAIListApiRawRepo[] };
-      if (!Array.isArray(payload.repos)) {
-        throw new Error('Dữ liệu GoodAIList API không hợp lệ.');
-      }
-      appendUnique(payload.repos);
-      if (payload.repos.length < 100) break;
+      void refreshDigestImages(db).catch(() => {});
+      const fetchedAt = new Date().toISOString();
+      return {
+        ok: true,
+        count: fetched.rows.length,
+        source: fetched.source,
+        endpointName: ep.name,
+        endpointUrl: ep.url,
+        fetchedAt,
+        ...(cacheRes.partial ? { partial: true, warning: cacheRes.warning } : {}),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'offline';
+      endpointErrors.push(`${ep.name}: ${msg}`);
     }
-
-    // 2. When GOODAILIST_INCLUDE_NEW_ONLY=true, ALSO fetch is_new=1 and merge without dropping trending
-    if (config.goodailistIncludeNewOnly) {
-      const newQs = new URLSearchParams({
-        taxonomy: 'display',
-        page: '1',
-        limit: '100',
-        sort_by: 'star_1d',
-        sort_order: 'desc',
-        is_new: '1',
-      });
-      const newRes = await fetchImpl(`https://goodailist.com/api/repos?${newQs.toString()}`, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'GoodAIList-Daily-Radar/1.0',
-        },
-        signal: AbortSignal.timeout(10000),
-      });
-      if (newRes.ok) {
-        const newPayload = (await newRes.json()) as { repos?: GoodAIListApiRawRepo[] };
-        if (Array.isArray(newPayload.repos)) {
-          appendUnique(newPayload.repos);
-        }
-      }
-    }
-
-    const rows = parseGoodAIListApiJson(rawItems, {
-      minRepos: 1,
-      includeNewOnly: false,
-    });
-    const cacheRes = upsertCacheRows(db, rows, 'goodailist', true);
-    if (!cacheRes.partial && (config.databasePath !== ':memory:' || options.backupDir)) {
-      writeDirectoryBackup(backupDir, rows, 'goodailist', config.tz);
-    }
-    void refreshDigestImages(db).catch(() => {});
-    const fetchedAt = new Date().toISOString();
-    return {
-      ok: true,
-      count: rows.length,
-      source: 'goodailist',
-      fetchedAt,
-      ...(cacheRes.partial ? { partial: true, warning: cacheRes.warning } : {}),
-    };
-  } catch (err) {
-    goodailistErrMsg = err instanceof Error ? err.message : 'GoodAIList offline';
   }
 
-  // Fallback: ONLY triggered when GoodAIList fails
+  const primaryErrSummary =
+    activeEndpoints.length === 0
+      ? 'Không có endpoint nào được bật'
+      : endpointErrors.join(' | ');
+
+  // Fallback: ONLY triggered when all configured primary endpoints fail
   try {
     const fallback = await crawlGitHubFallback({
       githubToken: config.githubToken,
@@ -460,7 +771,7 @@ export async function refreshDirectoryFromLive(
       source: fallback.source,
       fetchedAt,
       ...(cacheRes.partial ? { partial: true, warning: cacheRes.warning } : {}),
-      error: `GoodAIList lỗi (${goodailistErrMsg}); đã chuyển sang dự phòng ${fallback.source}`,
+      error: `Các endpoint chính lỗi (${primaryErrSummary}); đã chuyển sang dự phòng ${fallback.source}`,
     };
   } catch (fbErr) {
     const meta = db
@@ -472,7 +783,7 @@ export async function refreshDirectoryFromLive(
       count: 0,
       source: 'cache',
       fetchedAt: meta?.fetched_at ?? new Date().toISOString(),
-      error: `GoodAIList lỗi (${goodailistErrMsg}); dự phòng GitHub lỗi (${fbMsg})`,
+      error: `Các endpoint chính lỗi (${primaryErrSummary}); dự phòng GitHub lỗi (${fbMsg})`,
     };
   }
 }

@@ -47,8 +47,10 @@ import {
 } from './middleware/auth.js';
 import {
   ensureDirectoryCachePopulated,
+  isValidHttpEndpointUrl,
   queryDirectory,
   refreshDirectoryFromLive,
+  testDirectoryEndpoint,
   trackDirectoryRepo,
 } from './directory.js';
 import { getDigestPayload } from './digest.js';
@@ -941,6 +943,39 @@ export function createApiRouter(
     const effective = getEffectiveConfig(db, config);
     const res = await refreshDirectoryFromLive(db, effective);
     return c.json(res, res.ok ? 200 : 200);
+  });
+
+  const TestDirectoryEndpointSchema = z.object({
+    url: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .refine((v) => isValidHttpEndpointUrl(v), {
+        message: 'URL endpoint phải dùng http:// hoặc https:// hợp lệ và không chứa user/pass.',
+      }),
+    kind: z.enum(['goodaistack_html', 'goodailist_json', 'auto']).default('auto'),
+  });
+
+  api.post('/directory/endpoints/test', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = TestDirectoryEndpointSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          ok: false,
+          latencyMs: 0,
+          detectedKind: null,
+          repoCount: 0,
+          sampleTop3: [],
+          message: 'URL không hợp lệ',
+          detail: 'Chỉ hỗ trợ URL http:// hoặc https:// hợp lệ và không chứa user/pass.',
+        },
+        400,
+      );
+    }
+    const res = await testDirectoryEndpoint(parsed.data);
+    return c.json(res, 200);
   });
 
   const TrackDirectorySchema = z.object({

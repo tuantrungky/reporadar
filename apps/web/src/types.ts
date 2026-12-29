@@ -280,11 +280,32 @@ export interface SecretStatus {
   source: 'db' | 'env' | 'none';
 }
 
+export type DirectoryEndpointKind = 'goodaistack_html' | 'goodailist_json' | 'auto';
+
+export interface DirectoryEndpointConfig {
+  id: string;
+  name: string;
+  url: string;
+  kind: DirectoryEndpointKind;
+  enabled: boolean;
+}
+
+export interface TestDirectoryEndpointResult {
+  ok: boolean;
+  latencyMs: number;
+  detectedKind: 'goodaistack_html' | 'goodailist_json' | null;
+  repoCount: number;
+  sampleTop3: string[];
+  message: string;
+  detail: string;
+}
+
 export interface PublicSettingsResponse {
   values: {
     GOODAILIST_MAX_PAGES: number;
     GOODAILIST_INCLUDE_NEW_ONLY: boolean;
     GOODAILIST_MIN_REPOS: number;
+    DIRECTORY_ENDPOINTS?: DirectoryEndpointConfig[];
     CHECK_TAGS_IF_NO_RELEASE: boolean;
     SYNC_CRON: string;
     TZ: string;
