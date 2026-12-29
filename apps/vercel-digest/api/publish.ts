@@ -91,6 +91,27 @@ export async function handlePublishRequest(
     parsedJson &&
     typeof parsedJson === 'object' &&
     !Array.isArray(parsedJson) &&
+    (parsedJson as { kind?: unknown }).kind === 'weekly'
+  ) {
+    const snap = (parsedJson as { snapshot?: unknown }).snapshot as
+      | { schema_version?: number; period?: { to?: string }; editions?: Record<string, unknown> }
+      | undefined;
+    if (!snap || snap.schema_version !== 1 || !snap.editions || typeof snap.editions !== 'object') {
+      return jsonResponse({ ok: false, error: 'Weekly snapshot validation failed' }, 400);
+    }
+    const serialized = JSON.stringify(snap);
+    const weeklyDate = typeof snap.period?.to === 'string' && /^\d{4}-\d{2}-\d{2}/.test(snap.period.to)
+      ? snap.period.to.slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+    await putFn('weekly/latest.json', serialized, putOpts);
+    await putFn(`weekly/archive/${weeklyDate}.json`, serialized, putOpts);
+    return jsonResponse({ ok: true, kind: 'weekly', edition_date: weeklyDate });
+  }
+
+  if (
+    parsedJson &&
+    typeof parsedJson === 'object' &&
+    !Array.isArray(parsedJson) &&
     (parsedJson as { kind?: unknown }).kind === 'news'
   ) {
     const validatedNews = PublicNewsSnapshotSchema.safeParse(

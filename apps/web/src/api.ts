@@ -352,6 +352,24 @@ export async function publishDigestToVercel(): Promise<{
   }>;
 }
 
+export function fetchWeeklyInfographic(days = 7): Promise<{
+  snapshot: import('./components/weekly/types').WeeklyInfographicSnapshot;
+  cached: boolean;
+}> {
+  return requestJson(`/api/digest/weekly/infographic?days=${days}`);
+}
+
+export function generateWeeklyInfographic(days = 7): Promise<{
+  ok: boolean;
+  snapshot: import('./components/weekly/types').WeeklyInfographicSnapshot;
+  published?: { ok: boolean; error?: string };
+}> {
+  return requestJson('/api/digest/weekly/generate', {
+    method: 'POST',
+    body: JSON.stringify({ days, publish: true }),
+  });
+}
+
 export function fetchNewsSources(): Promise<{ items: NewsSourceItem[] }> {
   return requestJson<{ items: NewsSourceItem[] }>('/api/news/sources');
 }

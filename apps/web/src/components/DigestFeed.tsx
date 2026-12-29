@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { ActionMenu } from './ActionMenu';
+import { WeeklySectionSlot } from './weekly/WeeklySectionSlot';
 import {
   fetchDigest,
   publishDigestToVercel,
@@ -693,6 +694,8 @@ export function DigestFeed({
           </div>
         </div>
       </header>
+
+      <WeeklySectionSlot tab="repo" />
 
       {errorMsg && (
         <div

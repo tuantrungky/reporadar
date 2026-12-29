@@ -21,6 +21,12 @@ import type {
 } from '../types';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
 import {
+  WeeklyInfographicBanner,
+  WeeklyInfographicDrawer,
+  buildVercelWeeklySnapshot,
+  fetchRemoteWeeklySnapshot,
+} from './weekly';
+import {
   PaginationBar,
   persistPageSize,
   readStoredPageSize,
@@ -162,8 +168,31 @@ export function NewsTab({
   const [page, setPage] = useState(1);
   const [drawerCluster, setDrawerCluster] = useState<PublicNewsCluster | null>(null);
   const [openedViaDeepLink, setOpenedViaDeepLink] = useState(false);
+  const [weeklyOpen, setWeeklyOpen] = useState(false);
+  const [remoteWeekly, setRemoteWeekly] = useState<import('./weekly').WeeklyInfographicSnapshot | null>(null);
   const deepLinkOpenedRef = useRef(false);
   const filterWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchRemoteWeeklySnapshot().then((s) => {
+      if (!cancelled && s) setRemoteWeekly(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const weeklyTabKey: 'intl' | 'vn' | 'interests' = interestOnly
+    ? 'interests'
+    : region === 'vn'
+      ? 'vn'
+      : 'intl';
+  const weeklySnapshot = useMemo(() => {
+    if (remoteWeekly) return remoteWeekly;
+    if (!snapshot) return null;
+    return buildVercelWeeklySnapshot(null, snapshot);
+  }, [remoteWeekly, snapshot]);
 
   useEffect(() => {
     if (!filterOpen) return;
@@ -577,6 +606,22 @@ export function NewsTab({
           </div>
         </div>
       </section>
+
+      {!hasActiveFilter && page === 1 && !tagFilter && weeklySnapshot && (
+        <>
+          <WeeklyInfographicBanner
+            snapshot={weeklySnapshot}
+            tab={weeklyTabKey}
+            onOpen={() => setWeeklyOpen(true)}
+          />
+          <WeeklyInfographicDrawer
+            open={weeklyOpen}
+            onClose={() => setWeeklyOpen(false)}
+            snapshot={weeklySnapshot}
+            tab={weeklyTabKey}
+          />
+        </>
+      )}
 
       {focusedCluster && (
         <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3 py-2 text-[12px] text-[var(--accent-text)]">

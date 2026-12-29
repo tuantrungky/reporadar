@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { Hono } from 'hono';
 import { buildWeeklyDigest } from '../../../worker/publish/weekly.js';
+import { getOwnerAvatarUrl } from '../../../worker/digest/images.js';
 import {
   buildCineticNewsBrief,
   buildMultiNewsCineticBrief,
@@ -161,7 +162,7 @@ function executeMcpTool(
       params.push(like, like, like);
     }
 
-    const sql = `SELECT id, region, status, category, trust_level, importance_score, headline_vi, summary_vi, tags_json, updated_at
+    const sql = `SELECT id, region, status, category, trust_level, importance_score, headline_vi, summary_vi, tags_json, hero_image_url, updated_at
                    FROM news_clusters${where.length ? ` WHERE ${where.join(' AND ')}` : ''}
                   ORDER BY updated_at DESC, importance_score DESC
                   LIMIT ?`;
@@ -176,6 +177,7 @@ function executeMcpTool(
         importance_score: r.importance_score,
         headline_vi: r.headline_vi,
         summary_vi: r.summary_vi,
+        hero_image_url: typeof r.hero_image_url === 'string' && r.hero_image_url.startsWith('https://') ? r.hero_image_url : null,
         tags: safeParseJson<string[]>(r.tags_json, []),
         updated_at: r.updated_at,
       })),
@@ -210,6 +212,7 @@ function executeMcpTool(
       key_points: safeParseJson<string[]>(row.key_points_json, []),
       opportunities: safeParseJson<string[]>(row.opportunities_json, []),
       source_links: safeParseJson<unknown[]>(row.source_links_json, []),
+      hero_image_url: typeof row.hero_image_url === 'string' && row.hero_image_url.startsWith('https://') ? row.hero_image_url : null,
       deep_analysis: safeParseJson<unknown>(row.deep_analysis_json, null),
       updated_at: row.updated_at,
     });
@@ -233,13 +236,28 @@ function executeMcpTool(
     }
     const rows = db
       .prepare(
-        `SELECT id, full_name, github_url, description, category, stars, stars_1d, stars_7d, latest_release_tag, user_status, last_seen_at
-           FROM repos${where.length ? ` WHERE ${where.join(' AND ')}` : ''}
-          ORDER BY stars_1d DESC, stars DESC
+        `SELECT r.id, r.full_name, r.github_url, r.description, r.category, r.stars, r.stars_1d, r.stars_7d, r.latest_release_tag, r.user_status, r.last_seen_at,
+                c.preview_image_url AS cached_preview_image_url
+           FROM repos r
+           LEFT JOIN goodailist_cache c ON LOWER(c.full_name) = LOWER(r.full_name)${where.length ? ` WHERE ${where.map((w) => w.replace(/^([a-z_]+)/, 'r.$1')).join(' AND ')}` : ''}
+          ORDER BY r.stars_1d DESC, r.stars DESC
           LIMIT ?`,
       )
-      .all(...params, limit);
-    return textResult(rows);
+      .all(...params, limit) as Array<Record<string, unknown>>;
+    return textResult(
+      rows.map((r) => {
+        const fullName = String(r.full_name ?? '');
+        const avatar = getOwnerAvatarUrl(fullName);
+        const cached = typeof r.cached_preview_image_url === 'string' && r.cached_preview_image_url.startsWith('https://')
+          ? r.cached_preview_image_url
+          : null;
+        return {
+          ...r,
+          preview_image_url: cached || `https://opengraph.githubassets.com/1/${fullName}`,
+          owner_avatar_url: avatar,
+        };
+      }),
+    );
   }
 
   if (name === 'reporadar_get_repo') {
@@ -252,8 +270,20 @@ function executeMcpTool(
     const analysis = db
       .prepare('SELECT * FROM repo_analyses WHERE repo_id = ? ORDER BY created_at DESC LIMIT 1')
       .get(String(repo.id)) as Record<string, unknown> | undefined;
+    const fullName = String(repo.full_name ?? '');
+    const cachedRow = db
+      .prepare('SELECT preview_image_url FROM goodailist_cache WHERE LOWER(full_name) = LOWER(?) LIMIT 1')
+      .get(fullName) as { preview_image_url?: string } | undefined;
+    const cachedImg =
+      typeof cachedRow?.preview_image_url === 'string' && cachedRow.preview_image_url.startsWith('https://')
+        ? cachedRow.preview_image_url
+        : null;
     return textResult({
-      repo,
+      repo: {
+        ...repo,
+        preview_image_url: cachedImg || `https://opengraph.githubassets.com/1/${fullName}`,
+        owner_avatar_url: getOwnerAvatarUrl(fullName),
+      },
       latest_analysis: analysis
         ? {
             mode: analysis.mode,

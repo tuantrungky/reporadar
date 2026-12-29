@@ -27,6 +27,12 @@ import {
   renderDigestAsMarkdown,
 } from '../../../worker/publish/exporter.js';
 import { buildWeeklyDigest } from '../../../worker/publish/weekly.js';
+import {
+  buildDeterministicWeeklyInfographic,
+  enrichWeeklyInfographicWithStrata,
+  publishWeeklySnapshotToVercel,
+  WeeklyInfographicSnapshotSchema,
+} from '../../../worker/publish/weekly-editorial.js';
 import type { AppConfig } from './config.js';
 import { createMcpRouter } from './mcp-routes.js';
 import {
@@ -748,6 +754,63 @@ export function createApiRouter(
     return c.json(digest);
   });
 
+  api.get('/digest/weekly/infographic', (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const rawDays = Number.parseInt(c.req.query('days') || '7', 10);
+    const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(30, rawDays)) : 7;
+    const forceRefresh = c.req.query('refresh') === '1';
+
+    if (!forceRefresh && days === 7) {
+      try {
+        const cachedRow = db
+          .prepare("SELECT value, updated_at FROM app_settings WHERE key = 'WEEKLY_INFOGRAPHIC_SNAPSHOT_JSON' LIMIT 1")
+          .get() as { value: string; updated_at: string } | undefined;
+        if (cachedRow?.value) {
+          const parsed = WeeklyInfographicSnapshotSchema.safeParse(JSON.parse(cachedRow.value));
+          const ageMs = Date.now() - Date.parse(cachedRow.updated_at || '');
+          if (parsed.success && Number.isFinite(ageMs) && ageMs < 24 * 3_600_000) {
+            return c.json({ snapshot: parsed.data, cached: true });
+          }
+        }
+      } catch {
+        // Fall through to deterministic build
+      }
+    }
+
+    const digest = buildWeeklyDigest(db, { days, tz: effective.tz });
+    const snapshot = buildDeterministicWeeklyInfographic(digest);
+    return c.json({ snapshot, cached: false });
+  });
+
+  api.post('/digest/weekly/generate', async (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const body = (await c.req.json().catch(() => ({}))) as { days?: unknown; publish?: unknown };
+    const rawDays = Number.parseInt(String(body?.days ?? 7), 10);
+    const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(30, rawDays)) : 7;
+    const wantPublish = body?.publish !== false;
+
+    const digest = buildWeeklyDigest(db, { days, tz: effective.tz });
+    const snapshot = await enrichWeeklyInfographicWithStrata(digest, effective);
+
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('WEEKLY_INFOGRAPHIC_SNAPSHOT_JSON', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    ).run(JSON.stringify(snapshot), nowIso);
+
+    let published: { ok: boolean; error?: string } | undefined;
+    if (wantPublish && effective.vercelPublishUrl && effective.vercelPublishToken) {
+      published = await publishWeeklySnapshotToVercel(
+        snapshot,
+        effective.vercelPublishUrl,
+        effective.vercelPublishToken,
+      );
+    }
+
+    return c.json({ ok: true, snapshot, ...(published ? { published } : {}) });
+  });
+
   api.post('/digest/refresh-images', async (c) => {
     const res = await refreshDigestImages(db);
     return c.json({ ok: true, ...res });
@@ -825,6 +888,20 @@ export function createApiRouter(
     );
 
     let telegram: Awaited<ReturnType<typeof maybeSendTelegramBroadcast>> | undefined;
+    if (res.ok) {
+      // Best-effort push weekly infographic snapshot to Vercel alongside daily digest
+      try {
+        const weeklyDigest = buildWeeklyDigest(db, { days: 7, tz: effective.tz });
+        const weeklySnapshot = buildDeterministicWeeklyInfographic(weeklyDigest);
+        await publishWeeklySnapshotToVercel(
+          weeklySnapshot,
+          effective.vercelPublishUrl,
+          effective.vercelPublishToken,
+        );
+      } catch {
+        // non-fatal
+      }
+    }
     if (res.ok && wantBroadcast) {
       telegram = await maybeSendTelegramBroadcast(db, effective, snapshot, { force: true });
     }

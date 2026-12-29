@@ -34,6 +34,7 @@ import type { PublicSettingsResponse, SecretStatus, TestConnectionResult } from 
 import { CollapsibleSection } from './CollapsibleSection';
 import { HelpTip } from './HelpTip';
 import { NewsSourcesSettings } from './NewsSourcesSettings';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 interface SettingsViewProps {
   onSettingsSaved: () => void;
@@ -266,6 +267,8 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [mcpTestResult, setMcpTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [mcpTesting, setMcpTesting] = useState(false);
   const [mcpCopied, setMcpCopied] = useState(false);
+  const [mcpCopyFailed, setMcpCopyFailed] = useState(false);
+  const [mcpShowSnippet, setMcpShowSnippet] = useState(false);
   const [authMode, setAuthMode] = useState<'none' | 'basic' | 'passcode'>('none');
   const [authUser, setAuthUser] = useState('admin');
   const [authPassDraft, setAuthPassDraft] = useState('');
@@ -2028,21 +2031,38 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                     mcpServers: {
                       reporadar: {
                         url,
-                        headers: { Authorization: 'Bearer <MCP_API_TOKEN>' },
+                        headers: {
+                          Authorization: `Bearer ${mcpApiTokenDraft.trim() || '<MCP_API_TOKEN>'}`,
+                        },
                       },
                     },
                   },
                   null,
                   2,
                 );
-                void navigator.clipboard?.writeText(snippet);
-                setMcpCopied(true);
-                window.setTimeout(() => setMcpCopied(false), 2000);
+                void copyTextToClipboard(snippet).then((ok) => {
+                  if (ok) {
+                    setMcpCopyFailed(false);
+                    setMcpCopied(true);
+                    window.setTimeout(() => setMcpCopied(false), 2000);
+                  } else {
+                    setMcpCopied(false);
+                    setMcpCopyFailed(true);
+                    setMcpShowSnippet(true);
+                  }
+                });
               }}
               className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
             >
-              <Copy size={13} strokeWidth={1.5} />
+              {mcpCopied ? <Check size={13} strokeWidth={1.75} className="text-[var(--sem-positive)]" /> : <Copy size={13} strokeWidth={1.5} />}
               <span>{mcpCopied ? 'Đã copy JSON!' : 'Copy JSON cho Agent'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMcpShowSnippet((prev) => !prev)}
+              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            >
+              <span>{mcpShowSnippet ? 'Ẩn JSON' : 'Xem JSON'}</span>
             </button>
             <button
               type="button"
@@ -2068,6 +2088,29 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
               <span>{mcpTesting ? 'Đang test…' : 'Test MCP'}</span>
             </button>
           </div>
+          {mcpCopyFailed && (
+            <p className="text-[12px] text-[var(--sem-warning)]">
+              Trình duyệt trên HTTP LAN không cho phép tự copy — hãy bôi đen và copy thủ công khung JSON bên dưới.
+            </p>
+          )}
+          {mcpShowSnippet && (
+            <pre className="mt-2 select-all overflow-x-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--text-primary)]">
+              {JSON.stringify(
+                {
+                  mcpServers: {
+                    reporadar: {
+                      url: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/mcp`,
+                      headers: {
+                        Authorization: `Bearer ${mcpApiTokenDraft.trim() || '<MCP_API_TOKEN>'}`,
+                      },
+                    },
+                  },
+                },
+                null,
+                2,
+              )}
+            </pre>
+          )}
           {mcpTestResult && (
             <p className={`text-[12px] ${mcpTestResult.ok ? 'text-[var(--sem-positive)]' : 'text-[var(--sem-danger)]'}`}>
               {mcpTestResult.message}

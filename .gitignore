@@ -26,3 +26,6 @@ apps/*/.vercel/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local UI prototypes
+prototypes/

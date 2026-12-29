@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { ActionMenu } from './ActionMenu';
+import { WeeklySectionSlot } from './weekly/WeeklySectionSlot';
 import {
   backfillNewsInterests,
   backfillNewsMetadata,
@@ -1123,7 +1124,7 @@ export function NewsView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
           <ActionMenu
             label="Nạp tin"
             icon={<Inbox size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />}
@@ -1229,6 +1230,8 @@ export function NewsView({
           </button>
         </div>
       </header>
+
+      <WeeklySectionSlot tab={interestOnly ? 'interests' : region} />
 
       {feedback && (
         <div

@@ -28,6 +28,13 @@ import { ReaderPreferences } from './components/ReaderPreferences';
 import { RepoThumbnail } from './components/RepoThumbnail';
 import { ThemePicker } from './components/ThemePicker';
 import {
+  WeeklyInfographicBanner,
+  WeeklyInfographicDrawer,
+  buildVercelWeeklySnapshot,
+  fetchRemoteWeeklySnapshot,
+  type WeeklyInfographicSnapshot,
+} from './components/weekly';
+import {
   formatCompactDateVi,
   loadReadRepoIds,
   loadSavedNewsIds,
@@ -153,6 +160,24 @@ export function App() {
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
   const [openScoreHelpKey, setOpenScoreHelpKey] = useState<string | null>(null);
+  const [weeklyOpen, setWeeklyOpen] = useState(false);
+  const [remoteWeekly, setRemoteWeekly] = useState<WeeklyInfographicSnapshot | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchRemoteWeeklySnapshot().then((s) => {
+      if (!cancelled && s) setRemoteWeekly(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const repoWeeklySnapshot = useMemo(() => {
+    if (remoteWeekly) return remoteWeekly;
+    if (!snapshot) return null;
+    return buildVercelWeeklySnapshot(snapshot, null);
+  }, [remoteWeekly, snapshot]);
 
   const exitGuard = useBackExitGuard({
     hasOpenOverlay: Boolean(drawerCard || focusNewsId),
@@ -1154,6 +1179,21 @@ export function App() {
         ) : (
           <>
             {/* Morning 5-minute Lead Section (shown on page 1 when unfiltered) */}
+            {activeTab === 'morning' && !hasActiveFilter && page === 1 && repoWeeklySnapshot && (
+              <>
+                <WeeklyInfographicBanner
+                  snapshot={repoWeeklySnapshot}
+                  tab="repo"
+                  onOpen={() => setWeeklyOpen(true)}
+                />
+                <WeeklyInfographicDrawer
+                  open={weeklyOpen}
+                  onClose={() => setWeeklyOpen(false)}
+                  snapshot={repoWeeklySnapshot}
+                  tab="repo"
+                />
+              </>
+            )}
             {activeTab === 'morning' && !hasActiveFilter && page === 1 && morningFive.length > 0 && (
               <section aria-label="Sáng nay 5 phút" className="space-y-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border-strong)] pb-2">
