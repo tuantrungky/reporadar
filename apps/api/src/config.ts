@@ -95,6 +95,9 @@ export interface AppConfig {
   mcpEnabled?: boolean;
   mcpApiToken?: string;
   weeklyTelegramEnabled?: boolean;
+  weeklyAiAutoEnabled?: boolean;
+  weeklyAiCron?: string;
+  weeklyAiAutoPublish?: boolean;
   readerProfile?: string;
   editorialRulesMd?: string;
   rsshubBaseUrl?: string;
@@ -218,6 +221,9 @@ export function loadConfig(): AppConfig {
     newsMaxClustersPerRun: parseIntSafe(process.env.NEWS_MAX_CLUSTERS_PER_RUN, 8),
     videoMaxPerRun: parseIntSafe(process.env.VIDEO_MAX_PER_RUN, 4),
     newsMaxItemAgeHours: parseIntSafe(process.env.NEWS_MAX_ITEM_AGE_HOURS, 72),
+    weeklyAiAutoEnabled: parseBool(process.env.WEEKLY_AI_AUTO_ENABLED, false),
+    weeklyAiCron: process.env.WEEKLY_AI_CRON || '0 7 * * 0',
+    weeklyAiAutoPublish: parseBool(process.env.WEEKLY_AI_AUTO_PUBLISH, true),
     readerProfile:
       (process.env.READER_PROFILE || '').trim().slice(0, 1500) || DEFAULT_READER_PROFILE,
     rsshubBaseUrl: (process.env.RSSHUB_BASE_URL || '').trim().replace(/\/+$/, ''),

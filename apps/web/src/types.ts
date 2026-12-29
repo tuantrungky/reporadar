@@ -345,6 +345,9 @@ export interface PublicSettingsResponse {
     STRATA_VISION_ENABLED?: boolean;
     MCP_ENABLED?: boolean;
     WEEKLY_TELEGRAM_ENABLED?: boolean;
+    WEEKLY_AI_AUTO_ENABLED?: boolean;
+    WEEKLY_AI_CRON?: string;
+    WEEKLY_AI_AUTO_PUBLISH?: boolean;
     READER_PROFILE: string;
     EDITORIAL_RULES_MD?: string;
     RSSHUB_BASE_URL: string;

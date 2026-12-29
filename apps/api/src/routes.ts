@@ -29,7 +29,6 @@ import {
 import { buildWeeklyDigest } from '../../../worker/publish/weekly.js';
 import {
   buildDeterministicWeeklyInfographic,
-  enrichWeeklyInfographicWithStrata,
   publishWeeklySnapshotToVercel,
   WeeklyInfographicSnapshotSchema,
 } from '../../../worker/publish/weekly-editorial.js';
@@ -65,9 +64,11 @@ import {
 } from './queue.js';
 import {
   executeSyncRun,
+  executeWeeklyInfographicRun,
   requestRepoSyncStop,
   startNewsScheduler,
   startSyncScheduler,
+  startWeeklyInfographicScheduler,
 } from './scheduler.js';
 import { startTelegramIngestBot } from './telegram-bot.js';
 import {
@@ -770,8 +771,12 @@ export function createApiRouter(
         if (cachedRow?.value) {
           const parsed = WeeklyInfographicSnapshotSchema.safeParse(JSON.parse(cachedRow.value));
           const ageMs = Date.now() - Date.parse(cachedRow.updated_at || '');
-          if (parsed.success && Number.isFinite(ageMs) && ageMs < 24 * 3_600_000) {
-            return c.json({ snapshot: parsed.data, cached: true });
+          if (parsed.success && Number.isFinite(ageMs)) {
+            const ttlMs =
+              parsed.data.generated_by === 'strata' ? 7 * 24 * 3_600_000 : 24 * 3_600_000;
+            if (ageMs < ttlMs) {
+              return c.json({ snapshot: parsed.data, cached: true });
+            }
           }
         }
       } catch {
@@ -785,32 +790,20 @@ export function createApiRouter(
   });
 
   api.post('/digest/weekly/generate', async (c) => {
-    const effective = getEffectiveConfig(db, config);
     const body = (await c.req.json().catch(() => ({}))) as { days?: unknown; publish?: unknown };
     const rawDays = Number.parseInt(String(body?.days ?? 7), 10);
     const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(30, rawDays)) : 7;
     const wantPublish = body?.publish !== false;
 
-    const digest = buildWeeklyDigest(db, { days, tz: effective.tz });
-    const snapshot = await enrichWeeklyInfographicWithStrata(digest, effective);
-
-    const nowIso = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO app_settings (key, value, updated_at)
-       VALUES ('WEEKLY_INFOGRAPHIC_SNAPSHOT_JSON', ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    ).run(JSON.stringify(snapshot), nowIso);
-
-    let published: { ok: boolean; error?: string } | undefined;
-    if (wantPublish && effective.vercelPublishUrl && effective.vercelPublishToken) {
-      published = await publishWeeklySnapshotToVercel(
-        snapshot,
-        effective.vercelPublishUrl,
-        effective.vercelPublishToken,
-      );
+    const res = await executeWeeklyInfographicRun(db, config, {
+      days,
+      publish: wantPublish,
+      trigger: 'manual',
+    });
+    if (!res.ok && res.skipped) {
+      return c.json(res, 409);
     }
-
-    return c.json({ ok: true, snapshot, ...(published ? { published } : {}) });
+    return c.json(res, res.ok ? 200 : 500);
   });
 
   api.post('/digest/refresh-images', async (c) => {
@@ -1034,6 +1027,14 @@ export function createApiRouter(
       parsed.data.TZ !== undefined
     ) {
       startNewsScheduler(db, config);
+    }
+    if (
+      parsed.data.WEEKLY_AI_AUTO_ENABLED !== undefined ||
+      parsed.data.WEEKLY_AI_CRON !== undefined ||
+      parsed.data.WEEKLY_AI_AUTO_PUBLISH !== undefined ||
+      parsed.data.TZ !== undefined
+    ) {
+      startWeeklyInfographicScheduler(db, config);
     }
     if (
       parsed.data.TELEGRAM_INGEST_ENABLED !== undefined ||

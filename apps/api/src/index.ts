@@ -10,7 +10,12 @@ import { openDatabase } from './db.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createApiRouter } from './routes.js';
 import { recoverStaleQueueJobs } from './queue.js';
-import { recoverStaleSyncRuns, startNewsScheduler, startSyncScheduler } from './scheduler.js';
+import {
+  recoverStaleSyncRuns,
+  startNewsScheduler,
+  startSyncScheduler,
+  startWeeklyInfographicScheduler,
+} from './scheduler.js';
 import { seedDatabaseIfEmpty } from './seed.js';
 import { getEffectiveConfig } from './settings.js';
 import { startTelegramIngestBot } from './telegram-bot.js';
@@ -88,6 +93,7 @@ if (isDirectRun) {
   }
   startSyncScheduler(db, config);
   startNewsScheduler(db, config);
+  startWeeklyInfographicScheduler(db, config);
   startTelegramIngestBot(db, config);
   console.log(
     `GoodAIList Daily Radar API listening on http://${config.webBindIp}:${config.webPort} (bridge=${config.bridgeMode}, auth=${config.authMode}, cron=${config.syncCron})`,

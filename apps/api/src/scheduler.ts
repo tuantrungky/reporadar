@@ -23,6 +23,12 @@ import {
   buildPublicNewsSnapshot,
   publishNewsSnapshotToVercel,
 } from '../../../worker/publish/news.js';
+import { buildWeeklyDigest } from '../../../worker/publish/weekly.js';
+import {
+  enrichWeeklyInfographicWithStrata,
+  publishWeeklySnapshotToVercel,
+  type WeeklyInfographicSnapshot,
+} from '../../../worker/publish/weekly-editorial.js';
 import {
   formatCronScheduleTimes,
   getEffectiveConfig,
@@ -38,6 +44,8 @@ let syncInFlight = false;
 let activeTasks: ScheduledTask[] = [];
 let newsSyncInFlight = false;
 let activeNewsTasks: ScheduledTask[] = [];
+let weeklyAiInFlight = false;
+let activeWeeklyTasks: ScheduledTask[] = [];
 let newsSyncAbortController: AbortController | null = null;
 let repoSyncAbortController: AbortController | null = null;
 
@@ -1013,4 +1021,105 @@ export function startNewsScheduler(
   }
 
   return activeNewsTasks;
+}
+
+export async function executeWeeklyInfographicRun(
+  db: Database.Database,
+  baseConfig: AppConfig,
+  options: { days?: number; publish?: boolean; trigger?: 'cron' | 'manual' } = {},
+): Promise<{
+  ok: boolean;
+  skipped?: boolean;
+  snapshot?: WeeklyInfographicSnapshot;
+  published?: { ok: boolean; error?: string };
+  error?: string;
+}> {
+  if (weeklyAiInFlight) {
+    return {
+      ok: false,
+      skipped: true,
+      error: 'Đang chạy Biên tập AI Infographic Tuần, vui lòng đợi lượt hiện tại hoàn tất.',
+    };
+  }
+
+  weeklyAiInFlight = true;
+  try {
+    const effective = getEffectiveConfig(db, baseConfig);
+    const days = Number.isFinite(options.days)
+      ? Math.max(1, Math.min(30, Number(options.days)))
+      : 7;
+
+    const digest = buildWeeklyDigest(db, { days, tz: effective.tz });
+    const snapshot = await enrichWeeklyInfographicWithStrata(digest, effective);
+
+    const nowIso = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO app_settings (key, value, updated_at)
+       VALUES ('WEEKLY_INFOGRAPHIC_SNAPSHOT_JSON', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    ).run(JSON.stringify(snapshot), nowIso);
+
+    let published: { ok: boolean; error?: string } | undefined;
+    const wantPublish = options.publish ?? (effective.weeklyAiAutoPublish ?? true);
+    if (wantPublish && effective.vercelPublishUrl && effective.vercelPublishToken) {
+      published = await publishWeeklySnapshotToVercel(
+        snapshot,
+        effective.vercelPublishUrl,
+        effective.vercelPublishToken,
+      );
+    }
+
+    return { ok: true, snapshot, ...(published ? { published } : {}) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    weeklyAiInFlight = false;
+  }
+}
+
+export function startWeeklyInfographicScheduler(
+  db: Database.Database,
+  baseConfig: AppConfig,
+): ScheduledTask[] {
+  for (const t of activeWeeklyTasks) {
+    t.stop();
+  }
+  activeWeeklyTasks = [];
+
+  const effective = getEffectiveConfig(db, baseConfig);
+  if (!effective.weeklyAiAutoEnabled) {
+    return [];
+  }
+
+  const weeklyCron = effective.weeklyAiCron ?? '0 7 * * 0';
+  const exprs = parseCronExpressions(weeklyCron);
+  const validExprs = exprs.filter((e) => cron.validate(e));
+
+  if (validExprs.length === 0) {
+    console.warn(`Invalid WEEKLY_AI_CRON "${weeklyCron}", weekly AI scheduler disabled.`);
+    return [];
+  }
+
+  for (const expr of validExprs) {
+    const task = cron.schedule(
+      expr,
+      () => {
+        void executeWeeklyInfographicRun(db, baseConfig, { trigger: 'cron' }).catch((err) => {
+          console.error(
+            'Scheduled weekly AI infographic run failed:',
+            err instanceof Error ? err.message : err,
+          );
+        });
+      },
+      {
+        timezone: effective.tz,
+      },
+    );
+    activeWeeklyTasks.push(task);
+  }
+
+  return activeWeeklyTasks;
 }

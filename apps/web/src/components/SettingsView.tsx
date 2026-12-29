@@ -20,12 +20,14 @@ import {
   Send,
   Server,
   ShieldCheck,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import {
   discoverStrataModels,
   fetchSettings,
+  generateWeeklyInfographic,
   saveSettings,
   syncAllToObsidian,
   testSettingsConnection,
@@ -273,6 +275,11 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [newsTtlDays, setNewsTtlDays] = useState(7);
   const [newsRawPruneDays, setNewsRawPruneDays] = useState(14);
   const [weeklyTelegramEnabled, setWeeklyTelegramEnabled] = useState(false);
+  const [weeklyAiAutoEnabled, setWeeklyAiAutoEnabled] = useState(false);
+  const [weeklyAiCron, setWeeklyAiCron] = useState('0 7 * * 0');
+  const [weeklyAiAutoPublish, setWeeklyAiAutoPublish] = useState(true);
+  const [runningWeeklyAi, setRunningWeeklyAi] = useState(false);
+  const [weeklyAiFeedback, setWeeklyAiFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [mcpEnabled, setMcpEnabled] = useState(true);
   const [mcpApiTokenDraft, setMcpApiTokenDraft] = useState('');
   const [clearMcpApiToken, setClearMcpApiToken] = useState(false);
@@ -367,6 +374,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setNewsTtlDays(res.values.NEWS_TTL_DAYS ?? 7);
     setNewsRawPruneDays(res.values.NEWS_RAW_PRUNE_DAYS ?? 14);
     setWeeklyTelegramEnabled(Boolean(res.values.WEEKLY_TELEGRAM_ENABLED));
+    setWeeklyAiAutoEnabled(Boolean(res.values.WEEKLY_AI_AUTO_ENABLED));
+    setWeeklyAiCron(res.values.WEEKLY_AI_CRON ?? '0 7 * * 0');
+    setWeeklyAiAutoPublish(res.values.WEEKLY_AI_AUTO_PUBLISH ?? true);
     setMcpEnabled(res.values.MCP_ENABLED ?? true);
     setAuthMode(res.values.AUTH_MODE ?? 'none');
     setAuthUser(res.values.AUTH_USER ?? 'admin');
@@ -486,6 +496,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       Number(newsTtlDays) !== (v.NEWS_TTL_DAYS ?? 7) ||
       Number(newsRawPruneDays) !== (v.NEWS_RAW_PRUNE_DAYS ?? 14) ||
       weeklyTelegramEnabled !== Boolean(v.WEEKLY_TELEGRAM_ENABLED) ||
+      weeklyAiAutoEnabled !== Boolean(v.WEEKLY_AI_AUTO_ENABLED) ||
+      weeklyAiCron.trim() !== (v.WEEKLY_AI_CRON ?? '0 7 * * 0').trim() ||
+      weeklyAiAutoPublish !== (v.WEEKLY_AI_AUTO_PUBLISH ?? true) ||
       mcpEnabled !== (v.MCP_ENABLED ?? true) ||
       authMode !== (v.AUTH_MODE ?? 'none') ||
       authUser.trim() !== (v.AUTH_USER ?? 'admin').trim() ||
@@ -555,6 +568,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     newsTtlDays,
     newsRawPruneDays,
     weeklyTelegramEnabled,
+    weeklyAiAutoEnabled,
+    weeklyAiCron,
+    weeklyAiAutoPublish,
     mcpEnabled,
     authMode,
     authUser,
@@ -639,6 +655,9 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         NEWS_TTL_DAYS: Number(newsTtlDays),
         NEWS_RAW_PRUNE_DAYS: Number(newsRawPruneDays),
         WEEKLY_TELEGRAM_ENABLED: weeklyTelegramEnabled,
+        WEEKLY_AI_AUTO_ENABLED: weeklyAiAutoEnabled,
+        WEEKLY_AI_CRON: weeklyAiCron.trim(),
+        WEEKLY_AI_AUTO_PUBLISH: weeklyAiAutoPublish,
         MCP_ENABLED: mcpEnabled,
         AUTH_MODE: authMode,
         AUTH_USER: authUser.trim() || 'admin',
@@ -749,6 +768,41 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       });
     } finally {
       setSyncingObsidian(false);
+    }
+  };
+
+  const handleRunWeeklyAiNow = async () => {
+    setRunningWeeklyAi(true);
+    setWeeklyAiFeedback(null);
+    try {
+      const res = await generateWeeklyInfographic(7, weeklyAiAutoPublish);
+      if (res.ok) {
+        const modeLabel =
+          res.snapshot.generated_by === 'strata'
+            ? `Strata (${res.snapshot.model ?? 'local'})`
+            : 'bản chuẩn (Strata chưa phản hồi)';
+        const pubLabel = res.published
+          ? res.published.ok
+            ? ' · đã đẩy Vercel'
+            : ` · lỗi đẩy Vercel: ${res.published.error ?? 'failed'}`
+          : '';
+        setWeeklyAiFeedback({
+          ok: true,
+          text: `Hoàn tất biên tập (${modeLabel})${pubLabel}.`,
+        });
+      } else {
+        setWeeklyAiFeedback({
+          ok: false,
+          text: res.error ?? 'Không chạy được Biên tập AI Infographic Tuần.',
+        });
+      }
+    } catch (err) {
+      setWeeklyAiFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Lỗi gọi API Biên tập AI.',
+      });
+    } finally {
+      setRunningWeeklyAi(false);
     }
   };
 
@@ -1431,7 +1485,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           telegramBroadcastEnabled || vercelAutoPublish ? 'Đang bật' : 'Tắt',
           telegramBroadcastEnabled || vercelAutoPublish,
         )}
-        open={isSectionOpen('notify', 'thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly')}
+        open={isSectionOpen('notify', 'thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai')}
         onToggle={() => toggleSection('notify')}
       >
 
@@ -1759,6 +1813,113 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             <Download size={13} strokeWidth={1.5} />
             <span>Tải Tổng kết 7 ngày (.md)</span>
           </a>
+        </div>
+
+        <div className="space-y-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                Tự chạy Biên tập AI — Infographic Tuần
+              </span>
+              <HelpTip
+                title="Biên tập AI theo lịch"
+                hint="Tới giờ hẹn, máy chủ sẽ tổng hợp số liệu thật 7 ngày, gọi Strata local viết lại tiêu đề/đoạn dẫn/lời bình tạp chí cho 3 mục Repo, Quốc Tế và Việt Nam, lưu cache 7 ngày (và tùy chọn đẩy lên Vercel)."
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRunWeeklyAiNow()}
+              disabled={runningWeeklyAi || saving}
+              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            >
+              {runningWeeklyAi ? (
+                <Loader2 size={13} strokeWidth={1.5} className="animate-spin" />
+              ) : (
+                <Sparkles size={13} strokeWidth={1.5} />
+              )}
+              <span>{runningWeeklyAi ? 'Đang biên tập…' : 'Chạy Biên tập AI ngay'}</span>
+            </button>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={weeklyAiAutoEnabled}
+              onChange={(e) => {
+                setWeeklyAiAutoEnabled(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Tự chạy Biên tập AI theo lịch (WEEKLY_AI_AUTO_ENABLED)</span>
+          </label>
+
+          <div className="space-y-1.5">
+            <label htmlFor="weekly-ai-cron" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              WEEKLY_AI_CRON (múi giờ {tz})
+            </label>
+            <input
+              id="weekly-ai-cron"
+              type="text"
+              value={weeklyAiCron}
+              onChange={(e) => {
+                setWeeklyAiCron(e.target.value);
+                markDirty();
+              }}
+              placeholder="0 7 * * 0"
+              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[16px] sm:text-[13px]"
+            />
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {[
+                { label: 'Chủ nhật 07:00', value: '0 7 * * 0' },
+                { label: 'Thứ 2 06:30', value: '30 6 * * 1' },
+                { label: 'Mỗi ngày 06:00', value: '0 6 * * *' },
+              ].map((preset) => (
+                <button
+                  key={preset.value}
+                  type="button"
+                  onClick={() => {
+                    setWeeklyAiCron(preset.value);
+                    markDirty();
+                  }}
+                  className={`radar-transition-surface num-tabular rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${
+                    weeklyAiCron.trim() === preset.value
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={weeklyAiAutoPublish}
+              onChange={(e) => {
+                setWeeklyAiAutoPublish(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Tự đẩy bản Infographic lên Vercel sau khi biên tập (WEEKLY_AI_AUTO_PUBLISH)</span>
+          </label>
+
+          {weeklyAiFeedback && (
+            <div
+              role="status"
+              className={`rounded-[6px] border px-2.5 py-1.5 text-[12px] ${
+                weeklyAiFeedback.ok
+                  ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+                  : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
+              }`}
+            >
+              {weeklyAiFeedback.text}
+            </div>
+          )}
         </div>
       </CollapsibleSection>
 

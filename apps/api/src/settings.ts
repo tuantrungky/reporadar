@@ -117,6 +117,9 @@ export interface PublicSettingsResponse {
     STRATA_VISION_ENABLED: boolean;
     MCP_ENABLED: boolean;
     WEEKLY_TELEGRAM_ENABLED: boolean;
+    WEEKLY_AI_AUTO_ENABLED: boolean;
+    WEEKLY_AI_CRON: string;
+    WEEKLY_AI_AUTO_PUBLISH: boolean;
     READER_PROFILE: string;
     EDITORIAL_RULES_MD: string;
     RSSHUB_BASE_URL: string;
@@ -286,6 +289,23 @@ export const UpdateSettingsSchema = z.object({
   MCP_ENABLED: z.boolean().optional(),
   MCP_API_TOKEN: SecretPatchSchema,
   WEEKLY_TELEGRAM_ENABLED: z.boolean().optional(),
+  WEEKLY_AI_AUTO_ENABLED: z.boolean().optional(),
+  WEEKLY_AI_CRON: z
+    .string()
+    .min(5)
+    .max(300)
+    .refine(
+      (val) => {
+        const exprs = parseCronExpressions(val);
+        return exprs.length > 0 && exprs.every((e) => cron.validate(e));
+      },
+      {
+        message:
+          'Biểu thức WEEKLY_AI_CRON không hợp lệ (hỗ trợ nhiều lịch cách nhau bằng dấu ; , mỗi lịch gồm 5 trường cron chuẩn).',
+      },
+    )
+    .optional(),
+  WEEKLY_AI_AUTO_PUBLISH: z.boolean().optional(),
   AUTH_MODE: z.enum(['none', 'basic', 'passcode']).optional(),
   AUTH_USER: z.string().trim().min(1).max(64).optional(),
   AUTH_PASS: SecretPatchSchema,
@@ -462,6 +482,9 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     mcpEnabled: getBool('MCP_ENABLED', base.mcpEnabled ?? true),
     mcpApiToken: getStr('MCP_API_TOKEN', base.mcpApiToken ?? ''),
     weeklyTelegramEnabled: getBool('WEEKLY_TELEGRAM_ENABLED', base.weeklyTelegramEnabled ?? false),
+    weeklyAiAutoEnabled: getBool('WEEKLY_AI_AUTO_ENABLED', base.weeklyAiAutoEnabled ?? false),
+    weeklyAiCron: getStr('WEEKLY_AI_CRON', base.weeklyAiCron ?? '0 7 * * 0'),
+    weeklyAiAutoPublish: getBool('WEEKLY_AI_AUTO_PUBLISH', base.weeklyAiAutoPublish ?? true),
     authMode: (() => {
       const raw = getStr('AUTH_MODE', base.authMode);
       return raw === 'basic' || raw === 'passcode' ? raw : 'none';
@@ -537,6 +560,9 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       STRATA_VISION_ENABLED: effective.strataVisionEnabled ?? true,
       MCP_ENABLED: effective.mcpEnabled ?? true,
       WEEKLY_TELEGRAM_ENABLED: effective.weeklyTelegramEnabled ?? false,
+      WEEKLY_AI_AUTO_ENABLED: effective.weeklyAiAutoEnabled ?? false,
+      WEEKLY_AI_CRON: effective.weeklyAiCron ?? '0 7 * * 0',
+      WEEKLY_AI_AUTO_PUBLISH: effective.weeklyAiAutoPublish ?? true,
       READER_PROFILE: effective.readerProfile ?? DEFAULT_READER_PROFILE,
       EDITORIAL_RULES_MD: effective.editorialRulesMd ?? '',
       RSSHUB_BASE_URL: effective.rsshubBaseUrl ?? '',
@@ -598,6 +624,9 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       STRATA_VISION_ENABLED: src('STRATA_VISION_ENABLED'),
       MCP_ENABLED: src('MCP_ENABLED'),
       WEEKLY_TELEGRAM_ENABLED: src('WEEKLY_TELEGRAM_ENABLED'),
+      WEEKLY_AI_AUTO_ENABLED: src('WEEKLY_AI_AUTO_ENABLED'),
+      WEEKLY_AI_CRON: src('WEEKLY_AI_CRON'),
+      WEEKLY_AI_AUTO_PUBLISH: src('WEEKLY_AI_AUTO_PUBLISH'),
       AUTH_MODE: src('AUTH_MODE'),
       AUTH_USER: src('AUTH_USER'),
       READER_PROFILE: src('READER_PROFILE'),
@@ -681,6 +710,9 @@ export function updateSettings(
       ['STRATA_VISION_ENABLED', input.STRATA_VISION_ENABLED],
       ['MCP_ENABLED', input.MCP_ENABLED],
       ['WEEKLY_TELEGRAM_ENABLED', input.WEEKLY_TELEGRAM_ENABLED],
+      ['WEEKLY_AI_AUTO_ENABLED', input.WEEKLY_AI_AUTO_ENABLED],
+      ['WEEKLY_AI_CRON', input.WEEKLY_AI_CRON?.trim()],
+      ['WEEKLY_AI_AUTO_PUBLISH', input.WEEKLY_AI_AUTO_PUBLISH],
       ['AUTH_MODE', input.AUTH_MODE],
       ['AUTH_USER', input.AUTH_USER?.trim()],
       ['READER_PROFILE', input.READER_PROFILE?.trim().slice(0, 1500)],

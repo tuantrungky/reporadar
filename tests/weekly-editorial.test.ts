@@ -1,5 +1,14 @@
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
+import type { AppConfig } from '../apps/api/src/config.js';
+import { openDatabase } from '../apps/api/src/db.js';
+import { startWeeklyInfographicScheduler } from '../apps/api/src/scheduler.js';
+import {
+  getEffectiveConfig,
+  getPublicSettings,
+  updateSettings,
+  UpdateSettingsSchema,
+} from '../apps/api/src/settings.js';
 import { buildWeeklyDigest } from '../worker/publish/weekly.js';
 import {
   buildDeterministicWeeklyInfographic,
@@ -133,5 +142,85 @@ describe('weekly digest & editorial infographic', () => {
     expect(snap.editions.vn.articles[0]?.motif).toBe('hardware');
     expect(snap.editions.interests.saved_news[0]?.headline).toBe('OpenMontage video agent');
     db.close();
+  });
+
+  it('validates, persists, and schedules WEEKLY_AI_AUTO_* settings cleanly', () => {
+    expect(
+      UpdateSettingsSchema.safeParse({
+        WEEKLY_AI_AUTO_ENABLED: true,
+        WEEKLY_AI_CRON: '0 7 * * 0',
+        WEEKLY_AI_AUTO_PUBLISH: false,
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdateSettingsSchema.safeParse({
+        WEEKLY_AI_CRON: '0 7 * * 0; 30 6 * * 1',
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdateSettingsSchema.safeParse({
+        WEEKLY_AI_CRON: 'bad-cron-expr',
+      }).success,
+    ).toBe(false);
+
+    const db = openDatabase(':memory:');
+    const base: AppConfig = {
+      webBindIp: '127.0.0.1',
+      webPort: 8088,
+      authMode: 'none',
+      authUser: 'admin',
+      authPass: '',
+      tz: 'Asia/Ho_Chi_Minh',
+      syncCron: '30 5 * * *',
+      maxAnalysesPerRun: 10,
+      databasePath: ':memory:',
+      githubToken: '',
+      goodailistMaxPages: 1,
+      goodailistIncludeNewOnly: true,
+      goodailistMinRepos: 10,
+      checkTagsIfNoRelease: false,
+      analyzerChain: ['mock'],
+      strataBaseUrl: 'http://127.0.0.1:8889/v1',
+      strataModel: 'qwen4-strata',
+      strataMaxConcurrency: 1,
+      strataMaxTokens: 16384,
+      strataConnectTimeoutMs: 3000,
+      strataReadTimeoutMs: 60000,
+      bridgeMode: 'mock',
+      agentBridgeUrl: 'http://127.0.0.1:8991',
+      agentBridgeToken: '',
+      enableHermesNotify: false,
+      webhookUrl: '',
+      vercelPublishUrl: '',
+      vercelPublishToken: '',
+      vercelAutoPublish: false,
+    };
+
+    try {
+      expect(getPublicSettings(db, base).values.WEEKLY_AI_AUTO_ENABLED).toBe(false);
+      expect(getPublicSettings(db, base).values.WEEKLY_AI_CRON).toBe('0 7 * * 0');
+      expect(getPublicSettings(db, base).values.WEEKLY_AI_AUTO_PUBLISH).toBe(true);
+      expect(startWeeklyInfographicScheduler(db, base)).toHaveLength(0);
+
+      updateSettings(db, base, {
+        WEEKLY_AI_AUTO_ENABLED: true,
+        WEEKLY_AI_CRON: '0 7 * * 0; 30 6 * * 1',
+        WEEKLY_AI_AUTO_PUBLISH: false,
+      });
+
+      const effective = getEffectiveConfig(db, base);
+      expect(effective.weeklyAiAutoEnabled).toBe(true);
+      expect(effective.weeklyAiCron).toBe('0 7 * * 0; 30 6 * * 1');
+      expect(effective.weeklyAiAutoPublish).toBe(false);
+
+      const tasks = startWeeklyInfographicScheduler(db, base);
+      expect(tasks).toHaveLength(2);
+
+      // Disable again and verify active tasks are stopped & cleared
+      updateSettings(db, base, { WEEKLY_AI_AUTO_ENABLED: false });
+      expect(startWeeklyInfographicScheduler(db, base)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
   });
 });
