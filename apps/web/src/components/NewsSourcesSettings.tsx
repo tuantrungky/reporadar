@@ -41,6 +41,7 @@ interface NewsSourcesSettingsProps {
   videoMaxPerRun: number;
   newsMaxItemAgeHours: number;
   readerProfile: string;
+  editorialRulesMd?: string;
   rsshubBaseUrl: string;
   testingRsshub?: boolean;
   disableRsshubTest?: boolean;
@@ -54,6 +55,7 @@ interface NewsSourcesSettingsProps {
   onChangeVideoMaxPerRun: (val: number) => void;
   onChangeNewsMaxItemAgeHours: (val: number) => void;
   onChangeReaderProfile: (val: string) => void;
+  onChangeEditorialRulesMd?: (val: string) => void;
   onChangeRsshubBaseUrl: (val: string) => void;
   onTestRsshub: () => void;
 }
@@ -84,6 +86,7 @@ export function NewsSourcesSettings({
   videoMaxPerRun,
   newsMaxItemAgeHours,
   readerProfile,
+  editorialRulesMd = '',
   rsshubBaseUrl,
   testingRsshub = false,
   disableRsshubTest = false,
@@ -97,6 +100,7 @@ export function NewsSourcesSettings({
   onChangeVideoMaxPerRun,
   onChangeNewsMaxItemAgeHours,
   onChangeReaderProfile,
+  onChangeEditorialRulesMd,
   onChangeRsshubBaseUrl,
   onTestRsshub,
 }: NewsSourcesSettingsProps) {
@@ -591,6 +595,29 @@ export function NewsSourcesSettings({
           />
           <p className="text-[11px] text-[var(--text-muted)]">
             Dùng để chấm mức độ liên quan và sinh bảng SWOT theo stack khi bấm Tìm hiểu sâu. Xóa trống và lưu để quay về hồ sơ mặc định.
+          </p>
+        </div>
+
+        <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="editorial-rules-md" className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Luật biên tập tùy chỉnh (Markdown kiểu Horizon) — EDITORIAL_RULES_MD
+            </label>
+            <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+              {editorialRulesMd.length}/3000
+            </span>
+          </div>
+          <textarea
+            id="editorial-rules-md"
+            rows={4}
+            maxLength={3000}
+            value={editorialRulesMd}
+            onChange={(e) => onChangeEditorialRulesMd?.(e.target.value)}
+            placeholder="Ví dụ:&#10;- Ưu tiên tin có benchmark thực tế hoặc mã nguồn mở chạy local.&#10;- Giảm điểm các bài PR gọi vốn không có sản phẩm dùng được.&#10;- Luôn nêu rõ chi phí API nếu bài viết đề cập."
+            className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-[16px] sm:text-[12px] leading-[1.5] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Được nạp vào user prompt khi tóm tắt tin Quốc tế (không làm vỡ KV prefix cache của Strata).
           </p>
         </div>
 

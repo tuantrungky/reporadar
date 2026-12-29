@@ -22,6 +22,7 @@ import { RepoList } from './components/RepoList';
 import { SettingsView } from './components/SettingsView';
 import { SystemLogs } from './components/SystemLogs';
 import { TopBar, type ViewMode } from './components/TopBar';
+import { useBackExitGuard } from './hooks/useBackExitGuard';
 import type {
   ActiveQueueSnapshot,
   AnalysisJob,
@@ -105,6 +106,11 @@ export function App() {
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const exitGuard = useBackExitGuard({
+    hasOpenOverlay: false,
+    onCloseOverlay: () => {},
+  });
 
   const pollTimerRef = useRef<number | null>(null);
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
@@ -582,6 +588,45 @@ export function App() {
         </main>
       )}
       <BackToTopButton />
+      {exitGuard.showExitConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận thoát ứng dụng"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
+          onClick={exitGuard.cancelExit}
+        >
+          <div
+            className="w-full max-w-xs space-y-4 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-5 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                Thoát RepoRadar?
+              </h2>
+              <p className="text-[13px] text-[var(--text-secondary)]">
+                Bạn có chắc muốn rời khỏi ứng dụng không?
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={exitGuard.cancelExit}
+                className="h-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                Ở lại
+              </button>
+              <button
+                type="button"
+                onClick={exitGuard.confirmExit}
+                className="h-9 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3.5 text-[13px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+              >
+                Thoát
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -443,7 +443,15 @@ export function wrapUntrustedNewsContent(sourceId: string, content: string): str
   return `<untrusted_content source="${safeSource}">\n${safeContent}\n</untrusted_content>`;
 }
 
-export function buildNewsClusterUserPrompt(cluster: NewsClusterDraft): string {
+export interface BuildNewsPromptExtras {
+  editorialRulesMd?: string;
+  recentContext?: Array<{ headline_vi: string; summary_vi: string; updated_at: string }>;
+}
+
+export function buildNewsClusterUserPrompt(
+  cluster: NewsClusterDraft,
+  extras: BuildNewsPromptExtras = {},
+): string {
   const items = cluster.items.slice(0, MAX_ITEMS_PER_CLUSTER);
   const blocks: string[] = [];
   let remainingChars = MAX_TOTAL_SNIPPET_CHARS;
@@ -471,10 +479,26 @@ export function buildNewsClusterUserPrompt(cluster: NewsClusterDraft): string {
     blocks.push(wrapUntrustedNewsContent(sourceName, lines.join('\n')));
   });
 
+  const extraSections: string[] = [];
+  const rules = (extras.editorialRulesMd ?? '').trim().slice(0, 2000);
+  if (rules) {
+    extraSections.push(`Custom editorial rules (user-configured Markdown):\n${rules}`);
+  }
+  const recentItems = (extras.recentContext ?? []).slice(0, 3);
+  if (recentItems.length > 0) {
+    const lines = recentItems.map(
+      (rc) => `- [${(rc.updated_at || '').slice(0, 10)}] ${rc.headline_vi}: ${truncateAtWordBoundary(rc.summary_vi, 160)}`,
+    );
+    extraSections.push(
+      `Recent related coverage from previous days (use for continuity, do not copy verbatim):\n${lines.join('\n')}`,
+    );
+  }
+
   const header = [
     'Summarize the following cluster of untrusted news items into the single JSON object defined in the system prompt.',
     buildProfileUserHint(detectEditorialProfile(cluster)),
     'Cite sources naturally by source_name (and author when available) inside detail_vi, and preserve concrete facts, numbers, and quotes from article_content.',
+    ...extraSections,
     `Cluster id: ${cluster.id}`,
     `Primary title: ${truncateAtWordBoundary(cluster.primary_title, MAX_HEADLINE_LEN)}`,
     `Heat score: ${clampScore(cluster.intl_heat_score)}`,
@@ -615,6 +639,8 @@ export interface SummarizeNewsOptions {
   signal?: AbortSignal;
   maxClusters?: number;
   maxVideos?: number;
+  editorialRulesMd?: string;
+  recentContext?: Array<{ headline_vi: string; summary_vi: string; updated_at: string }>;
 }
 
 export interface SummarizeNewsClusterResult {
@@ -636,6 +662,61 @@ function extractJsonBlock(text: string): string {
   const end = trimmed.lastIndexOf('}');
   if (start >= 0 && end > start) return trimmed.slice(start, end + 1);
   return trimmed;
+}
+
+/**
+ * Attempts JSON.parse directly; on syntax error repairs unescaped control
+ * characters inside quoted strings and strips trailing commas before } or ].
+ */
+export function tryParseJsonWithRepair(raw: string): unknown {
+  const extracted = extractJsonBlock(raw);
+  try {
+    return JSON.parse(extracted);
+  } catch {
+    let inString = false;
+    let escaped = false;
+    let cleaned = '';
+    for (let i = 0; i < extracted.length; i += 1) {
+      const ch = extracted[i]!;
+      if (inString) {
+        if (escaped) {
+          cleaned += ch;
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\') {
+          cleaned += ch;
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          cleaned += ch;
+          inString = false;
+          continue;
+        }
+        if (ch === '\n') {
+          cleaned += '\\n';
+          continue;
+        }
+        if (ch === '\r') {
+          cleaned += '\\r';
+          continue;
+        }
+        if (ch === '\t') {
+          cleaned += '\\t';
+          continue;
+        }
+        cleaned += ch;
+      } else {
+        if (ch === '"') {
+          inString = true;
+        }
+        cleaned += ch;
+      }
+    }
+    const noTrailingCommas = cleaned.replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(noTrailingCommas);
+  }
 }
 
 function draftImageCandidate(cluster: NewsClusterDraft): string | null {
@@ -719,7 +800,12 @@ export async function summarizeNewsClusterWithStrata(
         : null;
 
     const callOnce = async (extraCorrection?: string, useVision = Boolean(visionImageDataUrl)): Promise<string> => {
-      const baseUserText = useCasualVn ? buildVnNewsUserPrompt(cluster) : buildNewsClusterUserPrompt(cluster);
+      const baseUserText = useCasualVn
+        ? buildVnNewsUserPrompt(cluster)
+        : buildNewsClusterUserPrompt(cluster, {
+            editorialRulesMd: options.editorialRulesMd,
+            recentContext: options.recentContext,
+          });
       type MsgContent =
         | string
         | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
@@ -748,21 +834,29 @@ export async function summarizeNewsClusterWithStrata(
       if (extraCorrection) {
         messages.push({ role: 'user', content: extraCorrection });
       }
-      const response = await fetchImpl(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          max_tokens: maxTokens,
-          messages,
-        }),
-      });
+      let response: Response;
+      try {
+        response = await fetchImpl(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model,
+            temperature: 0.1,
+            max_tokens: maxTokens,
+            messages,
+          }),
+        });
+      } catch (fetchErr) {
+        if (useVision && !options.signal?.aborted) {
+          return await callOnce(extraCorrection, false);
+        }
+        throw fetchErr;
+      }
 
       if (!response.ok) {
-        // Graceful fallback if the loaded LLM does not support multimodal image_url
-        if (useVision && (response.status === 400 || response.status === 415 || response.status === 422)) {
+        // Graceful fallback if vision call fails with any 4xx/5xx error
+        if (useVision) {
           return await callOnce(extraCorrection, false);
         }
         const body = await response.text().catch(() => '');
@@ -814,7 +908,16 @@ export async function summarizeNewsClusterWithStrata(
       }
     }
 
-    const parsed: unknown = JSON.parse(extractJsonBlock(raw));
+    let parsed: unknown;
+    try {
+      parsed = tryParseJsonWithRepair(raw);
+    } catch {
+      const retryRaw = await callOnce(
+        'JSON trả về trước bị lỗi cú pháp. Hãy trả lại ĐÚNG 1 JSON object hợp lệ ngắn gọn, escape chuẩn mọi dấu ngoặc kép và xuống dòng.',
+        false,
+      );
+      parsed = tryParseJsonWithRepair(retryRaw);
+    }
     if (useCasualVn) {
       const vnSchema = z.object({
         summary_vi: z.string().min(1),

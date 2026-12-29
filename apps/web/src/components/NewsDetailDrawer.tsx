@@ -1557,38 +1557,6 @@ export function NewsDetailDrawer({
             </div>
           )}
 
-          {(() => {
-            const gallery = (cluster.media_images ?? []).filter(
-              (u) => isSafeHttpsUrl(u) && u !== cluster.hero_image_url,
-            );
-            if (gallery.length === 0) return null;
-            return (
-              <section aria-label="Thư viện ảnh trong bài" className="space-y-2">
-                <h3 className="type-small font-semibold text-[var(--text-secondary)]">
-                  Hình ảnh đính kèm ({gallery.length})
-                </h3>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {gallery.slice(0, 9).map((url) => (
-                    <a
-                      key={url}
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] hover:border-[var(--accent-border)]"
-                    >
-                      <img
-                        src={url}
-                        alt={cluster.headline_vi}
-                        loading="lazy"
-                        className="h-32 w-full object-cover"
-                      />
-                    </a>
-                  ))}
-                </div>
-              </section>
-            );
-          })()}
-
           {cluster.media_videos && cluster.media_videos.length > (hasVideo ? 1 : 0) && (
             <section aria-label="Danh sách video liên quan trong bài" className="space-y-1.5">
               <h3 className="type-small font-semibold text-[var(--text-secondary)]">
@@ -1615,42 +1583,113 @@ export function NewsDetailDrawer({
             </section>
           )}
 
-          <section
-            aria-label={isVn ? 'Nội dung gốc từ RSS/Web' : 'Nội dung tóm tắt chi tiết'}
-            className="type-body min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 text-[var(--text-primary)]"
-          >
-            {isVn && (
-              <h3 className="type-small font-semibold text-[var(--text-secondary)]">
-                Nội dung từ nguồn RSS/Web
-              </h3>
-            )}
-            {detailBlocks.length > 0 ? (
-              detailBlocks.map((block, idx) =>
-                block.type === 'list' ? (
-                  <ul
-                    key={idx}
-                    className="list-disc space-y-1.5 pl-5 text-[var(--text-primary)]"
-                  >
-                    {block.items.map((item, itemIdx) => (
-                      <li key={itemIdx} className="break-words">
-                        {item}
-                      </li>
-                    ))}
-                  </ul>
+          {(() => {
+            const gallery = (cluster.media_images ?? [])
+              .filter((u) => isSafeHttpsUrl(u) && u !== cluster.hero_image_url)
+              .slice(0, 8);
+            const inlinePositions = new Map<number, { url: string; index: number }>();
+            let usedInline = 0;
+            if (detailBlocks.length > 0 && gallery.length > 0) {
+              const step =
+                detailBlocks.length >= 4
+                  ? Math.max(2, Math.floor(detailBlocks.length / gallery.length))
+                  : 1;
+              for (
+                let blockIdx = step - 1;
+                blockIdx < detailBlocks.length && usedInline < gallery.length;
+                blockIdx += step
+              ) {
+                inlinePositions.set(blockIdx, { url: gallery[usedInline]!, index: usedInline });
+                usedInline += 1;
+              }
+            }
+            const leftover = gallery.slice(usedInline);
+
+            return (
+              <section
+                aria-label={isVn ? 'Nội dung gốc từ RSS/Web' : 'Nội dung tóm tắt chi tiết'}
+                className="type-body min-w-0 max-w-[70ch] space-y-4 border-b border-[var(--border-hairline)] pb-5 text-[var(--text-primary)]"
+              >
+                {isVn && (
+                  <h3 className="type-small font-semibold text-[var(--text-secondary)]">
+                    Nội dung từ nguồn RSS/Web
+                  </h3>
+                )}
+                {detailBlocks.length > 0 ? (
+                  detailBlocks.map((block, idx) => {
+                    const inlineImg = inlinePositions.get(idx);
+                    return (
+                      <div key={idx} className="space-y-4">
+                        {block.type === 'list' ? (
+                          <ul className="list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
+                            {block.items.map((item, itemIdx) => (
+                              <li key={itemIdx} className="break-words">
+                                {item}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="break-words text-[var(--text-primary)]">{block.text}</p>
+                        )}
+                        {inlineImg && (
+                          <figure className="my-2 space-y-1.5">
+                            <a
+                              href={inlineImg.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="block overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] hover:border-[var(--accent-border)]"
+                            >
+                              <img
+                                src={inlineImg.url}
+                                alt={`${cluster.headline_vi} - Hình ${inlineImg.index + 1}`}
+                                loading="lazy"
+                                className="max-h-96 w-full object-contain"
+                              />
+                            </a>
+                            <figcaption className="text-center text-[11px] text-[var(--text-muted)]">
+                              Hình {inlineImg.index + 1}/{gallery.length}
+                            </figcaption>
+                          </figure>
+                        )}
+                      </div>
+                    );
+                  })
                 ) : (
-                  <p key={idx} className="break-words text-[var(--text-primary)]">
-                    {block.text}
+                  <p className="type-small text-[var(--text-muted)]">
+                    {isVn
+                      ? 'Bản tin RSS gốc không kèm nội dung dài. Mở liên kết nguồn bên dưới để đọc đầy đủ.'
+                      : 'Chưa có nội dung chi tiết mở rộng; xem tóm tắt ở trên hoặc mở liên kết nguồn bên dưới.'}
                   </p>
-                ),
-              )
-            ) : (
-              <p className="type-small text-[var(--text-muted)]">
-                {isVn
-                  ? 'Bản tin RSS gốc không kèm nội dung dài. Mở liên kết nguồn bên dưới để đọc đầy đủ.'
-                  : 'Chưa có nội dung chi tiết mở rộng; xem tóm tắt ở trên hoặc mở liên kết nguồn bên dưới.'}
-              </p>
-            )}
-          </section>
+                )}
+
+                {leftover.length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <h4 className="type-small font-semibold text-[var(--text-secondary)]">
+                      Hình ảnh bổ sung ({leftover.length})
+                    </h4>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {leftover.map((url, idx) => (
+                        <a
+                          key={url}
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] hover:border-[var(--accent-border)]"
+                        >
+                          <img
+                            src={url}
+                            alt={`${cluster.headline_vi} - Hình ${usedInline + idx + 1}`}
+                            loading="lazy"
+                            className="h-32 w-full object-cover"
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })()}
 
           {commentsPlatform && (
             <div ref={commentsSectionRef}>

@@ -317,6 +317,7 @@ export interface PublicSettingsResponse {
     VIDEO_MAX_PER_RUN: number;
     NEWS_MAX_ITEM_AGE_HOURS: number;
     READER_PROFILE: string;
+    EDITORIAL_RULES_MD?: string;
     RSSHUB_BASE_URL: string;
     AUTH_MODE: 'none' | 'passcode' | 'basic';
     AUTH_USER: string;

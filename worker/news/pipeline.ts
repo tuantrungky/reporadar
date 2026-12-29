@@ -19,6 +19,7 @@ import { SafeFetchError } from './safe-fetch.js';
 import { evaluateAiSlopMedia } from './slop-filter.js';
 import { fetchYoutubeTranscript } from './youtube-transcript.js';
 import { detectEditorialProfile } from './profiles.js';
+import { findRelatedNewsClusters, type RelatedNewsCandidate } from './related.js';
 import {
   applyHybridImportanceScore,
   buildFallbackClusterSummary,
@@ -902,22 +903,28 @@ export async function runNewsSyncPipeline(
     draft: NewsClusterDraft,
     summary: NewsClusterSummary,
     trustLevel: NewsTrustLevel,
+    usedFallback = false,
   ) => {
     const finalScore =
       summary.dang === false
         ? 0
         : applyHybridImportanceScore(summary.importance_score, draft, trustLevel);
-    const status = decideClusterStatus({
-      safety_ok: summary.safety_ok,
-      is_ai_slop_media: draft.is_ai_slop_media,
-      importance_score: finalScore,
-      trust_level: trustLevel,
-      has_manual_item: draft.has_manual_item,
-      region: draft.region ?? 'intl',
-      dang: summary.dang,
-      source_weight: draft.items[0]?.source_weight ?? 1.0,
-      source_kind: draft.items[0]?.source_kind,
-    });
+    const status =
+      usedFallback && !draft.has_manual_item
+        ? summary.safety_ok && !draft.is_ai_slop_media && summary.dang !== false
+          ? 'pending'
+          : 'hidden'
+        : decideClusterStatus({
+            safety_ok: summary.safety_ok,
+            is_ai_slop_media: draft.is_ai_slop_media,
+            importance_score: finalScore,
+            trust_level: trustLevel,
+            has_manual_item: draft.has_manual_item,
+            region: draft.region ?? 'intl',
+            dang: summary.dang,
+            source_weight: draft.items[0]?.source_weight ?? 1.0,
+            source_kind: draft.items[0]?.source_kind,
+          });
 
     db.transaction(() => {
       upsertCluster.run(
@@ -970,6 +977,52 @@ export async function runNewsSyncPipeline(
     options.enrichArticles === true ||
     (options.enrichArticles !== false && !options.sourceFetcher);
 
+  // Load recent published clusters from the last 14 days once per run for Horizon-style cross-day context
+  const recentCutoffIso = new Date(now.getTime() - 14 * 86_400_000).toISOString();
+  let recentPublishedCandidates: Array<RelatedNewsCandidate & { summary_vi: string }> = [];
+  try {
+    const recentRows = db
+      .prepare(
+        `SELECT id, headline_vi, summary_vi, category, region, status, updated_at, tags_json
+           FROM news_clusters
+          WHERE status = 'published' AND COALESCE(is_interest, 0) = 0 AND updated_at >= ?
+          ORDER BY updated_at DESC
+          LIMIT 200`,
+      )
+      .all(recentCutoffIso) as Array<{
+      id: string;
+      headline_vi: string;
+      summary_vi: string;
+      category: string;
+      region: 'intl' | 'vn';
+      status: string;
+      updated_at: string;
+      tags_json: string | null;
+    }>;
+    recentPublishedCandidates = recentRows.map((row) => {
+      let tags: string[] = [];
+      try {
+        const parsed = row.tags_json ? JSON.parse(row.tags_json) : [];
+        if (Array.isArray(parsed)) tags = parsed.map(String);
+      } catch {
+        tags = [];
+      }
+      return {
+        id: row.id,
+        headline_vi: row.headline_vi,
+        summary_vi: row.summary_vi,
+        category: row.category || 'AI',
+        region: row.region === 'vn' ? 'vn' : 'intl',
+        status: row.status,
+        updated_at: row.updated_at,
+        tags,
+      };
+    });
+  } catch {
+    recentPublishedCandidates = [];
+  }
+  const summaryById = new Map(recentPublishedCandidates.map((r) => [r.id, r.summary_vi]));
+
   for (let i = 0; i < selected.length; i += 1) {
     if (signal?.aborted) {
       pushLog(`Đã dừng khi đang tóm tắt AI (${i}/${selected.length} cụm).`);
@@ -995,11 +1048,35 @@ export async function runNewsSyncPipeline(
     }
 
     let summary: NewsClusterSummary;
+    let usedFallback = false;
     if (draft.is_ai_slop_media) {
       summary = buildFallbackClusterSummary(draft);
+      usedFallback = true;
     } else {
+      const recentContext =
+        draft.region !== 'vn' && recentPublishedCandidates.length > 0
+          ? findRelatedNewsClusters(
+              {
+                id: draft.id,
+                headline_vi: draft.primary_title,
+                category: draft.primary_media_type === 'video' ? 'Video' : 'AI',
+                region: 'intl',
+                status: 'published',
+                updated_at: nowIso,
+                tags: [],
+              },
+              recentPublishedCandidates,
+              3,
+            ).map((rel) => ({
+              headline_vi: rel.headline_vi,
+              summary_vi: summaryById.get(rel.id) ?? '',
+              updated_at: rel.updated_at,
+            }))
+          : undefined;
+
       const res = await clusterSummarizer(draft, {
         ...(options.summarizeOptions ?? {}),
+        ...(recentContext && recentContext.length > 0 ? { recentContext } : {}),
         signal,
       });
       if (signal?.aborted) {
@@ -1008,6 +1085,7 @@ export async function runNewsSyncPipeline(
         break;
       }
       summary = res.summary;
+      usedFallback = res.usedFallback;
       if (res.usedFallback) {
         fallbackCount += 1;
         const reason = (res.error ?? 'lỗi không rõ').slice(0, 120);
@@ -1025,13 +1103,13 @@ export async function runNewsSyncPipeline(
           ? 'rumor'
           : draft.trust_level;
 
-    persistCluster(draft, summary, finalTrust);
+    persistCluster(draft, summary, finalTrust, usedFallback);
   }
 
   for (const draft of slopVideos) {
     if (signal?.aborted) break;
     const summary = buildFallbackClusterSummary(draft);
-    persistCluster(draft, summary, draft.trust_level);
+    persistCluster(draft, summary, draft.trust_level, true);
   }
 
   if (signal?.aborted && !notes.includes('cancelled=true')) {

@@ -60,6 +60,7 @@ export interface AppConfig {
   videoMaxPerRun?: number;
   newsMaxItemAgeHours?: number;
   readerProfile?: string;
+  editorialRulesMd?: string;
   rsshubBaseUrl?: string;
 }
 

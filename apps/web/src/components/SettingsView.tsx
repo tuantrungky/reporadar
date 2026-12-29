@@ -242,6 +242,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [videoMaxPerRun, setVideoMaxPerRun] = useState(4);
   const [newsMaxItemAgeHours, setNewsMaxItemAgeHours] = useState(72);
   const [readerProfile, setReaderProfile] = useState('');
+  const [editorialRulesMd, setEditorialRulesMd] = useState('');
   const [rsshubBaseUrl, setRsshubBaseUrl] = useState('');
 
   // Secret write-only drafts
@@ -311,6 +312,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setVideoMaxPerRun(res.values.VIDEO_MAX_PER_RUN ?? 4);
     setNewsMaxItemAgeHours(res.values.NEWS_MAX_ITEM_AGE_HOURS ?? 72);
     setReaderProfile(res.values.READER_PROFILE ?? '');
+    setEditorialRulesMd(res.values.EDITORIAL_RULES_MD ?? '');
     setRsshubBaseUrl(res.values.RSSHUB_BASE_URL ?? '');
 
     setGithubTokenDraft('');
@@ -409,6 +411,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       Number(videoMaxPerRun) !== (v.VIDEO_MAX_PER_RUN ?? 4) ||
       Number(newsMaxItemAgeHours) !== (v.NEWS_MAX_ITEM_AGE_HOURS ?? 72) ||
       readerProfile.trim().slice(0, 1500) !== (v.READER_PROFILE ?? '').trim().slice(0, 1500) ||
+      editorialRulesMd.trim().slice(0, 3000) !== (v.EDITORIAL_RULES_MD ?? '').trim().slice(0, 3000) ||
       rsshubBaseUrl.trim() !== (v.RSSHUB_BASE_URL ?? '').trim()
     );
   }, [
@@ -462,6 +465,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     videoMaxPerRun,
     newsMaxItemAgeHours,
     readerProfile,
+    editorialRulesMd,
     rsshubBaseUrl,
   ]);
 
@@ -534,6 +538,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         VIDEO_MAX_PER_RUN: Number(videoMaxPerRun),
         NEWS_MAX_ITEM_AGE_HOURS: Number(newsMaxItemAgeHours),
         READER_PROFILE: readerProfile.trim().slice(0, 1500),
+        EDITORIAL_RULES_MD: editorialRulesMd.trim().slice(0, 3000),
         RSSHUB_BASE_URL: rsshubBaseUrl.trim(),
       };
 
@@ -1509,6 +1514,11 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         readerProfile={readerProfile}
         onChangeReaderProfile={(v) => {
           setReaderProfile(v);
+          markDirty();
+        }}
+        editorialRulesMd={editorialRulesMd}
+        onChangeEditorialRulesMd={(v) => {
+          setEditorialRulesMd(v);
           markDirty();
         }}
         rsshubBaseUrl={rsshubBaseUrl}

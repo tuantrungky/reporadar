@@ -101,6 +101,7 @@ export interface PublicSettingsResponse {
     VIDEO_MAX_PER_RUN: number;
     NEWS_MAX_ITEM_AGE_HOURS: number;
     READER_PROFILE: string;
+    EDITORIAL_RULES_MD: string;
     RSSHUB_BASE_URL: string;
     AUTH_MODE: AppConfig['authMode'];
     AUTH_USER: string;
@@ -201,6 +202,7 @@ export const UpdateSettingsSchema = z.object({
   VIDEO_MAX_PER_RUN: z.number().int().min(0).max(12).optional(),
   NEWS_MAX_ITEM_AGE_HOURS: z.number().int().min(12).max(720).optional(),
   READER_PROFILE: z.string().trim().max(1500).optional(),
+  EDITORIAL_RULES_MD: z.string().trim().max(3000).optional(),
   RSSHUB_BASE_URL: z
     .string()
     .trim()
@@ -376,6 +378,7 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     readerProfile:
       getStr('READER_PROFILE', base.readerProfile ?? DEFAULT_READER_PROFILE).trim().slice(0, 1500) ||
       DEFAULT_READER_PROFILE,
+    editorialRulesMd: getStr('EDITORIAL_RULES_MD', base.editorialRulesMd ?? '').trim().slice(0, 3000),
     rsshubBaseUrl: getStr('RSSHUB_BASE_URL', base.rsshubBaseUrl ?? '')
       .trim()
       .replace(/\/+$/, ''),
@@ -430,6 +433,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       VIDEO_MAX_PER_RUN: effective.videoMaxPerRun ?? 4,
       NEWS_MAX_ITEM_AGE_HOURS: effective.newsMaxItemAgeHours ?? 72,
       READER_PROFILE: effective.readerProfile ?? DEFAULT_READER_PROFILE,
+      EDITORIAL_RULES_MD: effective.editorialRulesMd ?? '',
       RSSHUB_BASE_URL: effective.rsshubBaseUrl ?? '',
       AUTH_MODE: effective.authMode,
       AUTH_USER: effective.authUser,
@@ -480,6 +484,7 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       VIDEO_MAX_PER_RUN: src('VIDEO_MAX_PER_RUN'),
       NEWS_MAX_ITEM_AGE_HOURS: src('NEWS_MAX_ITEM_AGE_HOURS'),
       READER_PROFILE: src('READER_PROFILE'),
+      EDITORIAL_RULES_MD: src('EDITORIAL_RULES_MD'),
       RSSHUB_BASE_URL: src('RSSHUB_BASE_URL'),
     },
   };
@@ -536,6 +541,7 @@ export function updateSettings(
       ['VIDEO_MAX_PER_RUN', input.VIDEO_MAX_PER_RUN],
       ['NEWS_MAX_ITEM_AGE_HOURS', input.NEWS_MAX_ITEM_AGE_HOURS],
       ['READER_PROFILE', input.READER_PROFILE?.trim().slice(0, 1500)],
+      ['EDITORIAL_RULES_MD', input.EDITORIAL_RULES_MD?.trim().slice(0, 3000)],
       ['RSSHUB_BASE_URL', input.RSSHUB_BASE_URL?.trim().replace(/\/+$/, '')],
     ];
 

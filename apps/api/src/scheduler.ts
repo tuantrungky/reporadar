@@ -810,6 +810,7 @@ export async function executeNewsSyncRun(
         model: effective.strataModel,
         readTimeoutMs: effective.strataReadTimeoutMs,
         maxTokens: effective.strataMaxTokens,
+        editorialRulesMd: effective.editorialRulesMd,
         ...options.summarizeOptions,
       },
     });

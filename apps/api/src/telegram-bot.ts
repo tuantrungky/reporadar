@@ -1,4 +1,11 @@
+import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { runNewsDeepDive, type NewsDeepAnalysis } from '../../../worker/news/deep-dive.js';
+import {
+  isYoutubeHandlePageUrl,
+  normalizeRedditTopOrHotUrl,
+  resolveYoutubeChannelFeedUrl,
+} from '../../../worker/news/fetchers/index.js';
 import {
   extractUrlFromText,
   ingestManualNewsLink,
@@ -6,6 +13,12 @@ import {
   type ManualIngestResult,
 } from '../../../worker/news/ingest.js';
 import { assertPublicHttpUrl, SafeFetchError } from '../../../worker/news/safe-fetch.js';
+import {
+  applyHybridImportanceScore,
+  summarizeNewsClusterWithStrata,
+  type NewsClusterSummary,
+} from '../../../worker/news/summarizer.js';
+import type { NewsSourceKind, NewsTrustLevel } from '../../../worker/news/types.js';
 import {
   buildNewsObsidianNote,
   putObsidianVaultNote,
@@ -19,6 +32,11 @@ import {
   publishNewsSnapshotToVercel,
 } from '../../../worker/publish/news.js';
 import { scrubBotToken } from '../../../worker/telegram-broadcast.js';
+import {
+  buildCineticNewsBrief,
+  buildMultiNewsCineticBrief,
+  type BuildCineticNewsInput,
+} from '../../../worker/video/cinetic-brief.js';
 import type { AppConfig } from './config.js';
 import { getNewsBulkTaskStatus, requestNewsBulkTaskStop } from './news-routes.js';
 import { cancelAllActiveJobs } from './queue.js';
@@ -29,8 +47,10 @@ import {
   isRepoSyncRunning,
   requestNewsSyncStop,
   requestRepoSyncStop,
+  startNewsScheduler,
+  startSyncScheduler,
 } from './scheduler.js';
-import { formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
+import { formatCronScheduleTimes, getEffectiveConfig, updateSettings } from './settings.js';
 
 const START_HELP_TEXT = [
   'RepoRadar Bot — Danh sách toàn bộ lệnh "/":',
@@ -47,6 +67,13 @@ const START_HELP_TEXT = [
   '• /top — Xem top 5 tin đã đăng & top 5 repo mới nhất',
   '• /tim <từ khóa> — Tìm kiếm nhanh trong Tin tức & Repo trên NAS',
   '• /obsidian — Đồng bộ tối đa 20 tin đã đăng gần nhất sang Obsidian',
+  '• /nguon — Liệt kê nguồn tin (bật/tắt, khu vực, mã id)',
+  '• /themnguon <url> [intl|vn] — Thêm nguồn RSS / YouTube @handle / Reddit',
+  '• /batnguon <id> | /tatnguon <id> — Bật hoặc tắt nguồn tin theo id/tên',
+  '• /lich [news|repo] [HH:MM ...] — Xem hoặc đổi lịch quét tự động',
+  '• /tomtatlai <id> — Chạy lại AI tóm tắt cho 1 bài viết',
+  '• /phantich <id> — Chạy AI phân tích sâu (Deep Dive + SWOT) cho 1 bài',
+  '• /kichban <id1> [id2 ...] — Xuất kịch bản video Cinetic + SRT (1–5 tin)',
   '• Gửi link http/https bất kỳ (YouTube, Reddit, blog, FB/X kèm đoạn trích) → lưu vào mục Quan tâm',
 ].join('\n');
 const NO_URL_TEXT =
@@ -101,6 +128,15 @@ export interface TelegramBotDeps {
     failed: number;
     error?: string;
   }>;
+  resummarizeClusterFn?: (clusterId: string) => Promise<{
+    ok: boolean;
+    headline_vi: string;
+    importance_score: number;
+    usedFallback?: boolean;
+    error?: string;
+  }>;
+  deepDiveClusterFn?: (clusterId: string) => Promise<NewsDeepAnalysis>;
+  youtubeResolveFn?: typeof resolveYoutubeChannelFeedUrl;
 }
 
 export interface ProcessUpdateResult {
@@ -773,6 +809,424 @@ export async function processTelegramUpdate(
     return { handled: true };
   }
 
+  if (cmd === 'nguon') {
+    const rows = db
+      .prepare(
+        `SELECT id, name, kind, region, enabled, weight
+           FROM news_sources
+          ORDER BY enabled DESC, region ASC, name ASC
+          LIMIT 25`,
+      )
+      .all() as Array<{
+      id: string;
+      name: string;
+      kind: string;
+      region: string;
+      enabled: number;
+      weight: number;
+    }>;
+    if (rows.length === 0) {
+      await reply('Chưa có nguồn tin nào trong cơ sở dữ liệu.');
+      return { handled: true };
+    }
+    const lines = [
+      `Danh sách nguồn tin (tối đa ${rows.length} nguồn):`,
+      ...rows.map((r) => {
+        const st = r.enabled ? 'BẬT' : 'TẮT';
+        const reg = r.region === 'vn' ? 'VN' : 'QT';
+        return `• [${st} · ${reg}] ${r.name} (${r.kind}) — id: ${r.id}`;
+      }),
+      'Dùng /themnguon <url> [intl|vn], /batnguon <id>, /tatnguon <id>.',
+    ];
+    await reply(truncate(lines.join('\n'), 3800));
+    return { handled: true };
+  }
+
+  if (cmd === 'themnguon') {
+    const parts = cmdArg.split(/\s+/).filter(Boolean);
+    const rawUrl = parts[0] ?? '';
+    const rawRegion = (parts[1] ?? '').toLowerCase();
+    if (!rawUrl) {
+      await reply('Cú pháp: /themnguon <url> [intl|vn]');
+      return { handled: true };
+    }
+    try {
+      assertPublicHttpUrl(rawUrl);
+    } catch {
+      await reply(SSRF_TEXT);
+      return { handled: true };
+    }
+
+    const region: 'intl' | 'vn' = rawRegion === 'vn' ? 'vn' : 'intl';
+    let finalUrl = rawUrl;
+    let channelId: string | null = null;
+    let kind: NewsSourceKind = region === 'vn' ? 'vn_rss' : 'rss';
+
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      if (host.includes('youtube.com') || host.includes('youtu.be')) {
+        kind = 'youtube';
+        if (isYoutubeHandlePageUrl(rawUrl) || !rawUrl.includes('feeds/videos.xml')) {
+          const resolver = deps.youtubeResolveFn ?? resolveYoutubeChannelFeedUrl;
+          const resolved = await resolver(rawUrl, null, { fetchImpl });
+          finalUrl = resolved.feedUrl;
+          channelId = resolved.channelId;
+        }
+      } else if (host.includes('reddit.com')) {
+        kind = 'reddit';
+        finalUrl = normalizeRedditTopOrHotUrl(rawUrl);
+      }
+    } catch (err) {
+      const safeErr = truncate(scrubBotToken(errText(err), botToken), 180);
+      await reply(`Không xử lý được URL nguồn: ${safeErr}`);
+      return { handled: true };
+    }
+
+    let sourceName = finalUrl;
+    try {
+      const parsed = new URL(rawUrl);
+      const seg = parsed.pathname.split('/').filter(Boolean)[0];
+      sourceName = seg ? `${parsed.hostname} (${seg})` : parsed.hostname;
+    } catch {
+      sourceName = rawUrl.slice(0, 60);
+    }
+    const id = `src-tg-${crypto.createHash('sha256').update(finalUrl).digest('hex').slice(0, 8)}`;
+    const nowIso = new Date().toISOString();
+    try {
+      db.prepare(
+        `INSERT INTO news_sources (id, name, kind, url, channel_id, weight, enabled, region, created_at)
+         VALUES (?, ?, ?, ?, ?, 1.0, 1, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET enabled = 1, url = excluded.url, region = excluded.region`,
+      ).run(id, sourceName.slice(0, 80), kind, finalUrl, channelId, region, nowIso);
+      await reply(`Đã thêm nguồn [${region === 'vn' ? 'VN' : 'QT'} · ${kind}]: ${sourceName}\nMã id: ${id}`);
+    } catch (err) {
+      await reply(`Không lưu được nguồn: ${truncate(scrubBotToken(errText(err), botToken), 180)}`);
+    }
+    return { handled: true };
+  }
+
+  if (cmd === 'batnguon' || cmd === 'tatnguon') {
+    const enable = cmd === 'batnguon';
+    const token = cmdArg.trim();
+    if (!token) {
+      await reply(`Cú pháp: /${cmd} <id hoặc tên nguồn>`);
+      return { handled: true };
+    }
+    const escaped = escapeLike(token);
+    const exact = db
+      .prepare('SELECT id, name FROM news_sources WHERE id = ?')
+      .get(token) as { id: string; name: string } | undefined;
+    const matches = exact
+      ? [exact]
+      : (db
+          .prepare(
+            `SELECT id, name FROM news_sources
+              WHERE id LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\'
+              LIMIT 2`,
+          )
+          .all(`%${escaped}%`, `%${escaped}%`) as Array<{ id: string; name: string }>);
+    if (matches.length === 0) {
+      await reply(`Không tìm thấy nguồn khớp "${truncate(token, 50)}". Dùng /nguon để xem danh sách.`);
+      return { handled: true };
+    }
+    if (matches.length > 1) {
+      await reply(`Từ khóa "${truncate(token, 50)}" khớp nhiều nguồn. Vui lòng nhập id chính xác hơn.`);
+      return { handled: true };
+    }
+    const target = matches[0]!;
+    db.prepare('UPDATE news_sources SET enabled = ? WHERE id = ?').run(enable ? 1 : 0, target.id);
+    await reply(`${enable ? 'Đã BẬT' : 'Đã TẮT'} nguồn: ${target.name} (${target.id})`);
+    return { handled: true };
+  }
+
+  if (cmd === 'lich') {
+    const parts = cmdArg.split(/\s+/).filter(Boolean);
+    const effective = getEffectiveConfig(db, baseConfig);
+    if (parts.length === 0) {
+      const newsTimes = formatCronScheduleTimes(effective.newsCron ?? '30 5 * * *; 1 15 * * *');
+      const repoTimes = formatCronScheduleTimes(effective.syncCron);
+      await reply(
+        [
+          'Lịch chạy tự động hiện tại (giờ NAS):',
+          `• Tin tức (news): ${newsTimes.join(', ') || effective.newsCron}`,
+          `• Repo (repo): ${repoTimes.join(', ') || effective.syncCron}`,
+          'Đổi lịch: /lich news 06:00 12:00 18:00 hoặc /lich repo 05:30 15:00',
+        ].join('\n'),
+      );
+      return { handled: true };
+    }
+
+    const target = parts[0]!.toLowerCase();
+    if (target !== 'news' && target !== 'repo') {
+      await reply('Cú pháp: /lich [news|repo] [HH:MM ...] (ví dụ: /lich news 06:00 12:30)');
+      return { handled: true };
+    }
+    const timeTokens = parts.slice(1);
+    if (timeTokens.length === 0) {
+      await reply(`Cú pháp: /lich ${target} HH:MM [HH:MM ...]`);
+      return { handled: true };
+    }
+    const cronParts: string[] = [];
+    for (const t of timeTokens) {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+      if (!m) {
+        await reply(`Giờ không hợp lệ "${t}". Dùng định dạng 24h HH:MM (ví dụ 06:30).`);
+        return { handled: true };
+      }
+      const hh = Number(m[1]);
+      const mm = Number(m[2]);
+      if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        await reply(`Giờ ngoài phạm vi "${t}". Giờ 00-23, phút 00-59.`);
+        return { handled: true };
+      }
+      cronParts.push(`${mm} ${hh} * * *`);
+    }
+    const nextCron = cronParts.join('; ');
+    try {
+      if (target === 'news') {
+        updateSettings(db, baseConfig, { NEWS_CRON: nextCron });
+        startNewsScheduler(db, baseConfig);
+      } else {
+        updateSettings(db, baseConfig, { SYNC_CRON: nextCron });
+        startSyncScheduler(db, baseConfig);
+      }
+      await reply(`Đã cập nhật lịch ${target}: ${timeTokens.join(', ')} (${nextCron}).`);
+    } catch (err) {
+      await reply(`Không đổi được lịch: ${truncate(scrubBotToken(errText(err), botToken), 180)}`);
+    }
+    return { handled: true };
+  }
+
+  if (cmd === 'tomtatlai') {
+    if (!cmdArg) {
+      await reply('Cú pháp: /tomtatlai <id>');
+      return { handled: true };
+    }
+    const { cluster, error } = resolveClusterByIdOrShortId(db, cmdArg);
+    if (!cluster) {
+      await reply(error ?? 'Không tìm thấy bài viết.');
+      return { handled: true };
+    }
+    await reply(`Đang tóm tắt lại [${shortClusterId(cluster.id)}]…`);
+    try {
+      if (deps.resummarizeClusterFn) {
+        const res = await deps.resummarizeClusterFn(cluster.id);
+        if (!res.ok) {
+          await reply(`Tóm tắt lại thất bại: ${truncate(scrubBotToken(res.error ?? 'lỗi', botToken), 180)}`);
+          return { handled: true, clusterId: cluster.id };
+        }
+        await reply(
+          `Đã tóm tắt lại [${shortClusterId(cluster.id)}] (${res.importance_score}/100${res.usedFallback ? ' · dự phòng' : ''}): ${truncate(res.headline_vi, 120)}`,
+        );
+        return { handled: true, clusterId: cluster.id };
+      }
+
+      const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(cluster.id) as Record<string, unknown>;
+      const items = db
+        .prepare(
+          `SELECT ni.*, COALESCE(ns.name, ni.source_id) AS source_name,
+                  COALESCE(ns.kind, 'rss') AS source_kind,
+                  COALESCE(ns.weight, 1.0) AS source_weight
+             FROM news_items ni
+             LEFT JOIN news_sources ns ON ns.id = ni.source_id
+            WHERE ni.cluster_id = ?`,
+        )
+        .all(cluster.id) as Array<Record<string, unknown>>;
+      const effective = getEffectiveConfig(db, baseConfig);
+      const trust = (row.trust_level === 'official' || row.trust_level === 'multi_source'
+        ? row.trust_level
+        : 'rumor') as NewsTrustLevel;
+      const draft = {
+        id: cluster.id,
+        region: (row.region === 'vn' ? 'vn' : 'intl') as 'intl' | 'vn',
+        primary_title: String(row.headline_vi ?? ''),
+        primary_media_type: (row.primary_media_type === 'video' ? 'video' : 'article') as 'article' | 'video',
+        hero_image_url: row.hero_image_url ? String(row.hero_image_url) : null,
+        video_embed_url: row.video_embed_url ? String(row.video_embed_url) : null,
+        items: items.map((it) => ({
+          id: String(it.id ?? ''),
+          source_id: String(it.source_id ?? ''),
+          source_name: String(it.source_name ?? ''),
+          source_kind: String(it.source_kind ?? 'rss') as NewsSourceKind,
+          source_weight: Number(it.source_weight ?? 1.0),
+          external_id: null,
+          url: String(it.url ?? ''),
+          canonical_url: String(it.canonical_url ?? it.url ?? ''),
+          title: String(it.title ?? ''),
+          summary_raw: String(it.summary_raw ?? ''),
+          media_type: (it.media_type === 'video' ? 'video' : 'article') as 'article' | 'video',
+          thumbnail_url: it.thumbnail_url ? String(it.thumbnail_url) : null,
+          embed_url: it.embed_url ? String(it.embed_url) : null,
+          engagement_score: Number(it.engagement_score ?? 0),
+          region: (row.region === 'vn' ? 'vn' : 'intl') as 'intl' | 'vn',
+          published_at: it.published_at ? String(it.published_at) : null,
+          is_manual: Number(it.is_manual ?? 0) === 1,
+        })),
+        vn_matches: [],
+        vn_match_count: 0,
+        intl_heat_score: Number(row.importance_score ?? 60),
+        vn_gap_estimate: Number(row.vn_gap_estimate ?? 0),
+        trust_level: trust,
+        is_ai_slop_media: false,
+        has_manual_item: items.some((it) => Number(it.is_manual ?? 0) === 1),
+        source_links: safeJsonArray<{ title: string; url: string; source_id: string; kind: NewsSourceKind }>(
+          row.source_links_json,
+        ),
+      };
+      const sumRes = await summarizeNewsClusterWithStrata(draft, {
+        baseUrl: effective.strataBaseUrl,
+        model: effective.strataModel,
+        readTimeoutMs: effective.strataReadTimeoutMs,
+        maxTokens: effective.strataMaxTokens,
+        editorialRulesMd: effective.editorialRulesMd,
+        fetchImpl,
+      });
+      const summary: NewsClusterSummary = sumRes.summary;
+      const finalScore =
+        summary.dang === false ? 0 : applyHybridImportanceScore(summary.importance_score, draft, trust);
+      db.prepare(
+        `UPDATE news_clusters
+            SET headline_vi = ?, summary_vi = ?, detail_vi = ?, takeaway_vi = ?,
+                category = ?, importance_score = ?, updated_at = ?
+          WHERE id = ?`,
+      ).run(
+        summary.headline_vi,
+        summary.summary_vi,
+        summary.detail_vi,
+        summary.takeaway_vi,
+        summary.category,
+        finalScore,
+        new Date().toISOString(),
+        cluster.id,
+      );
+      await reply(
+        `Đã tóm tắt lại [${shortClusterId(cluster.id)}] (${finalScore}/100${sumRes.usedFallback ? ' · dự phòng' : ''}): ${truncate(summary.headline_vi, 120)}`,
+      );
+    } catch (err) {
+      await reply(`Tóm tắt lại lỗi: ${truncate(scrubBotToken(errText(err), botToken), MAX_ERROR_LEN)}`);
+    }
+    return { handled: true, clusterId: cluster.id };
+  }
+
+  if (cmd === 'phantich') {
+    if (!cmdArg) {
+      await reply('Cú pháp: /phantich <id>');
+      return { handled: true };
+    }
+    const { cluster, error } = resolveClusterByIdOrShortId(db, cmdArg);
+    if (!cluster) {
+      await reply(error ?? 'Không tìm thấy bài viết.');
+      return { handled: true };
+    }
+    await reply(`Đang chạy AI phân tích sâu (SWOT) cho [${shortClusterId(cluster.id)}]…`);
+    try {
+      const effective = getEffectiveConfig(db, baseConfig);
+      let da: NewsDeepAnalysis;
+      if (deps.deepDiveClusterFn) {
+        da = await deps.deepDiveClusterFn(cluster.id);
+      } else {
+        const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(cluster.id) as Record<string, unknown>;
+        const items = db
+          .prepare('SELECT title, url, summary_raw, media_type, source_id, published_at FROM news_items WHERE cluster_id = ?')
+          .all(cluster.id) as Array<{
+          title: string;
+          url: string;
+          summary_raw: string;
+          media_type: 'article' | 'video' | 'social_link';
+          source_id: string;
+          published_at: string | null;
+        }>;
+        da = await runNewsDeepDive(
+          {
+            cluster: {
+              id: cluster.id,
+              headline_vi: String(row.headline_vi ?? ''),
+              summary_vi: String(row.summary_vi ?? ''),
+              detail_vi: String(row.detail_vi ?? ''),
+              takeaway_vi: String(row.takeaway_vi ?? ''),
+              category: String(row.category ?? 'AI'),
+              trust_level: (row.trust_level === 'official' || row.trust_level === 'multi_source'
+                ? row.trust_level
+                : 'rumor') as NewsTrustLevel,
+              importance_score: Number(row.importance_score ?? 60),
+              vn_gap_estimate: row.vn_gap_estimate === null || row.vn_gap_estimate === undefined ? null : Number(row.vn_gap_estimate),
+              primary_media_type: (row.primary_media_type === 'video' ? 'video' : row.primary_media_type === 'social_link' ? 'social_link' : 'article') as 'article' | 'video' | 'social_link',
+              source_links: safeJsonArray<{ title: string; url: string; source_id: string; kind: string }>(
+                row.source_links_json,
+              ),
+            },
+            items,
+            readerProfile: effective.readerProfile ?? '',
+          },
+          {
+            baseUrl: effective.strataBaseUrl,
+            model: effective.strataModel,
+            readTimeoutMs: effective.strataReadTimeoutMs,
+            maxTokens: effective.strataMaxTokens,
+            fetchImpl,
+          },
+        );
+      }
+      db.prepare(
+        `UPDATE news_clusters
+            SET deep_analysis_json = ?, deep_analyzed_at = ?, deep_engine = ?, updated_at = ?
+          WHERE id = ?`,
+      ).run(JSON.stringify(da), da.analyzed_at, da.engine, da.analyzed_at, cluster.id);
+      await reply(
+        [
+          `Phân tích sâu [${shortClusterId(cluster.id)}] · Liên quan ${da.muc_do_lien_quan}/100 (${da.engine}):`,
+          truncate(da.tom_tat_sau, 400),
+          `Hành động đầu tiên: ${da.hanh_dong_de_xuat[0]?.buoc ?? '-'}`,
+        ].join('\n'),
+      );
+    } catch (err) {
+      await reply(`Phân tích sâu lỗi: ${truncate(scrubBotToken(errText(err), botToken), MAX_ERROR_LEN)}`);
+    }
+    return { handled: true, clusterId: cluster.id };
+  }
+
+  if (cmd === 'kichban') {
+    const ids = cmdArg.split(/\s+/).filter(Boolean).slice(0, 5);
+    if (ids.length === 0) {
+      await reply('Cú pháp: /kichban <id1> [id2 ... tối đa 5 id]');
+      return { handled: true };
+    }
+    const inputs: BuildCineticNewsInput[] = [];
+    for (const rawId of ids) {
+      const { cluster, error } = resolveClusterByIdOrShortId(db, rawId);
+      if (!cluster) {
+        await reply(error ?? `Không tìm thấy bài "${rawId}".`);
+        return { handled: true };
+      }
+      const row = db.prepare('SELECT * FROM news_clusters WHERE id = ?').get(cluster.id) as Record<string, unknown>;
+      inputs.push({
+        id: cluster.id,
+        headline_vi: String(row.headline_vi ?? ''),
+        summary_vi: String(row.summary_vi ?? ''),
+        key_points: safeJsonArray<string>(row.key_points_json).map(String),
+        opportunities: safeJsonArray<string>(row.opportunities_json).map(String),
+        takeaway_vi: String(row.takeaway_vi ?? ''),
+        hero_image_url: row.hero_image_url ? String(row.hero_image_url) : null,
+        source_links: safeJsonArray<{ title: string; url: string; source_name?: string }>(row.source_links_json),
+        comments_discussion: safeJsonObject(row.comments_discussion_json) as BuildCineticNewsInput['comments_discussion'],
+      });
+    }
+    const brief =
+      inputs.length === 1 ? buildCineticNewsBrief(inputs[0]!) : buildMultiNewsCineticBrief(inputs);
+    const lines = [
+      `Kịch bản Cinetic (${brief.aspectRatio} · ~${brief.totalDurationSec}s · ${inputs.length} tin):`,
+      `Tiêu đề: ${brief.titleVi}`,
+      '',
+      ...brief.scenes.map(
+        (sc) => `[${sc.startSec}s–${sc.endSec}s] ${sc.label}: ${truncate(sc.narrationVi, 160)}`,
+      ),
+      '',
+      `TTS gợi ý: ${brief.recommendedTts}`,
+    ];
+    await reply(truncate(lines.join('\n'), 3800));
+    return { handled: true, clusterId: inputs[0]?.id };
+  }
+
   if (cmd !== null) {
     await reply(`Lệnh không hợp lệ: /${cmd}. Gửi /help để xem toàn bộ danh sách lệnh.`);
     return { handled: true };
@@ -881,6 +1335,14 @@ export const TELEGRAM_BOT_COMMANDS: ReadonlyArray<{ command: string; description
   { command: 'top', description: 'Top 5 tin đã đăng & top 5 repo mới nhất' },
   { command: 'tim', description: 'Tìm nhanh Tin tức & Repo (/tim <từ khóa>)' },
   { command: 'obsidian', description: 'Đồng bộ tối đa 20 tin đã đăng sang Obsidian' },
+  { command: 'nguon', description: 'Liệt kê nguồn tin hiện có trên NAS' },
+  { command: 'themnguon', description: 'Thêm nguồn RSS/YouTube/Reddit mới' },
+  { command: 'batnguon', description: 'Bật nguồn tin theo id hoặc tên' },
+  { command: 'tatnguon', description: 'Tắt nguồn tin theo id hoặc tên' },
+  { command: 'lich', description: 'Xem hoặc đổi giờ quét tin / sync repo' },
+  { command: 'tomtatlai', description: 'Chạy lại AI tóm tắt cho 1 bài viết' },
+  { command: 'phantich', description: 'Chạy AI phân tích sâu (SWOT) cho 1 bài' },
+  { command: 'kichban', description: 'Xuất kịch bản video Cinetic + SRT (1-5 tin)' },
 ];
 
 export async function registerTelegramBotCommands(

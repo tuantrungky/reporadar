@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 import { trackSafe } from './analytics';
+import { useBackExitGuard } from './hooks/useBackExitGuard';
 import { ArticleDrawer } from './components/ArticleDrawer';
 import { BackToTopButton } from './components/BackToTopButton';
 import { NewsTab } from './components/NewsTab';
@@ -112,6 +113,7 @@ export function App() {
   const [drawerCard, setDrawerCard] = useState<PublicDigestRepoCard | null>(null);
   const [openedViaDeepLink, setOpenedViaDeepLink] = useState(false);
   const initialRepoOpenedRef = useRef(false);
+  const handleCloseDrawerRef = useRef<() => void>(() => {});
 
   const [readRepoIds, setReadRepoIds] = useState<Set<string>>(loadReadRepoIds);
   const [savedRepoIds, setSavedRepoIds] = useState<Set<string>>(loadSavedRepoIds);
@@ -151,6 +153,17 @@ export function App() {
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
   const [openScoreHelpKey, setOpenScoreHelpKey] = useState<string | null>(null);
+
+  const exitGuard = useBackExitGuard({
+    hasOpenOverlay: Boolean(drawerCard || focusNewsId),
+    onCloseOverlay: () => {
+      if (drawerCard) {
+        handleCloseDrawerRef.current();
+      } else {
+        setFocusNewsId(null);
+      }
+    },
+  });
 
   const filterWrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -192,6 +205,7 @@ export function App() {
       // ignore
     }
   }, []);
+  handleCloseDrawerRef.current = handleCloseDrawer;
 
   useEffect(() => {
     try {
@@ -1353,6 +1367,45 @@ export function App() {
         onToggleSave={handleToggleSaveRepo}
         onClose={handleCloseDrawer}
       />
+      {exitGuard.showExitConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận thoát ứng dụng"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
+          onClick={exitGuard.cancelExit}
+        >
+          <div
+            className="w-full max-w-xs space-y-4 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-5 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1">
+              <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                Thoát RepoRadar?
+              </h2>
+              <p className="text-[13px] text-[var(--text-secondary)]">
+                Bạn có chắc muốn rời khỏi ứng dụng không?
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={exitGuard.cancelExit}
+                className="h-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                Ở lại
+              </button>
+              <button
+                type="button"
+                onClick={exitGuard.confirmExit}
+                className="h-9 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3.5 text-[13px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+              >
+                Thoát
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <Analytics />
     </div>
   );
