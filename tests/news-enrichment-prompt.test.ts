@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openDatabase } from '../apps/api/src/db.js';
+import { openDatabase, runMigrations } from '../apps/api/src/db.js';
 import { extractArticleFromHtml } from '../worker/news/article-extract.js';
 import type { NewsClusterDraft } from '../worker/news/clustering.js';
 import { parseFeedXml } from '../worker/news/fetchers/rss.js';
@@ -192,5 +192,160 @@ describe('RSS & article enrichment (no 600-char / 500-char truncation)', () => {
     expect(row.thumbnail_url).toBe('https://demo.vn/cover.jpg');
     expect(row.summary_raw).toContain('Đoạn nội dung đầy đủ thứ hai');
     db.close();
+  });
+
+  it('ignores sidebar promo <article> cards and extracts full .post-content body (9to5Mac layout)', () => {
+    const html = `<!doctype html>
+      <html>
+        <head>
+          <meta property="og:image" content="https://9to5mac.example/hero.jpg" />
+        </head>
+        <body>
+          <aside>
+            <article class="article feature sidebar flex is-clickable-card">
+              <h3>Upgrade to Apple Watch Series 12</h3>
+              <p>Sidebar promo text should never be picked as the main article body.</p>
+            </article>
+          </aside>
+          <article class="article feature sidebar flex is-clickable-card">
+            <h3>Related post card outside aside</h3>
+            <p>Short teaser card appearing before main content.</p>
+          </article>
+          <main>
+            <div class="container med post-content">
+              <p>Whether you just got your first Mac or upgraded to a brand-new machine, here are the first five apps I install right away.</p>
+              <h2>Timery</h2>
+              <p>Timery helps me track every single second I spend working across different projects with clean reports and shortcuts.</p>
+              <h2>TextExpander</h2>
+              <p>TextExpander saves hours every week by expanding short snippets into full responses, links, and formatted templates.</p>
+              <h2>AirBuddy</h2>
+              <p>AirBuddy brings the seamless iOS AirPods pairing popover directly to macOS with quick battery alerts.</p>
+              <h2>Keyboard Maestro</h2>
+              <p>Keyboard Maestro automates repetitive window management, app launches, and clipboard macros on the Mac.</p>
+              <h2>Ulysses</h2>
+              <p>Ulysses is a calm Markdown writing environment that syncs seamlessly across Mac, iPad, and iPhone.</p>
+            </div>
+          </main>
+        </body>
+      </html>`;
+
+    const extracted = extractArticleFromHtml(
+      html,
+      'https://9to5mac.example/2026/12/28/five-mac-apps/',
+    );
+    expect(extracted.imageUrl).toBe('https://9to5mac.example/hero.jpg');
+    expect(extracted.text).not.toContain('Upgrade to Apple Watch Series 12');
+    expect(extracted.text).not.toContain('Related post card outside aside');
+    expect(extracted.text).toContain('Timery');
+    expect(extracted.text).toContain('TextExpander');
+    expect(extracted.text).toContain('AirBuddy');
+    expect(extracted.text).toContain('Keyboard Maestro');
+    expect(extracted.text).toContain('Ulysses');
+    expect(extracted.chars).toBeGreaterThan(500);
+  });
+
+  it('re-fetches full article body when forceRefreshMedia is true even if summary_raw already >= 700 chars', async () => {
+    const db = openDatabase(':memory:');
+    const now = new Date().toISOString();
+    const mediumSeed = 'Old partial RSS excerpt that already exceeded 700 characters. '.repeat(13);
+    db.prepare(
+      `INSERT INTO news_sources (id, name, kind, url, channel_id, weight, sort_order, max_items_per_run, enabled, region, created_at)
+       VALUES ('src-9to5', '9to5Mac', 'rss', 'https://9to5mac.example/feed', NULL, 1, 10, 5, 1, 'intl', ?)`,
+    ).run(now);
+    db.prepare(
+      `INSERT INTO news_items (id, source_id, external_id, url, canonical_url, title, summary_raw, author, media_type, thumbnail_url, embed_url, engagement_score, region, published_at, fetched_at, cluster_id, is_manual)
+       VALUES ('ni-9to5-1', 'src-9to5', '1', 'https://9to5mac.example/five-apps', 'https://9to5mac.example/five-apps', 'Five Mac apps', ?, 'Marcus Mendes', 'article', 'https://9to5mac.example/hero.jpg', NULL, 0, 'intl', ?, ?, NULL, 0)`,
+    ).run(mediumSeed, now, now);
+
+    const draft: NewsClusterDraft = {
+      id: 'clu-9to5',
+      region: 'intl',
+      primary_title: 'Five Mac apps',
+      primary_media_type: 'article',
+      hero_image_url: 'https://9to5mac.example/hero.jpg',
+      video_embed_url: null,
+      items: [
+        {
+          id: 'ni-9to5-1',
+          source_id: 'src-9to5',
+          source_name: '9to5Mac',
+          source_kind: 'rss',
+          source_weight: 1,
+          external_id: '1',
+          url: 'https://9to5mac.example/five-apps',
+          canonical_url: 'https://9to5mac.example/five-apps',
+          title: 'Five Mac apps',
+          summary_raw: mediumSeed,
+          author: 'Marcus Mendes',
+          media_type: 'article',
+          thumbnail_url: 'https://9to5mac.example/hero.jpg',
+          embed_url: null,
+          engagement_score: 0,
+          region: 'intl',
+          published_at: now,
+        },
+      ],
+      vn_matches: [],
+      vn_match_count: 0,
+      intl_heat_score: 70,
+      vn_gap_estimate: 0,
+      trust_level: 'official',
+      is_ai_slop_media: false,
+      has_manual_item: false,
+      source_links: [],
+    };
+
+    const fullParagraph =
+      'Here is a detailed review covering Timery, TextExpander, AirBuddy, Keyboard Maestro, and Ulysses on macOS with practical shortcuts. ';
+    const res = await enrichClusterDraftFromWeb(db, draft, {
+      forceRefreshMedia: true,
+      dnsLookup: async () => ['93.184.216.34'],
+      fetchImpl: async () =>
+        new Response(
+          `<html><body><div class="post-content"><p>${fullParagraph.repeat(18)}</p></div></body></html>`,
+          { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
+        ),
+    });
+
+    expect(res.enrichedTextCount).toBe(1);
+    expect(draft.items[0]?.summary_raw).toContain('Keyboard Maestro');
+    expect(draft.items[0]?.summary_raw.length).toBeGreaterThan(1500);
+    db.close();
+  });
+
+  it('migrates legacy 404 VTV & Dân trí RSS URLs and extracts VN/forum body selectors cleanly', () => {
+    const db = openDatabase(':memory:');
+    const now = new Date().toISOString();
+    db.prepare('DELETE FROM schema_migrations WHERE version = 14').run();
+    db.prepare(
+      `INSERT INTO news_sources (id, name, kind, url, channel_id, weight, sort_order, max_items_per_run, enabled, region, last_error, created_at)
+       VALUES
+         ('src-vn-vtv-congnghe', 'VTV Công nghệ', 'vn_rss', 'https://vtv.vn/cong-nghe.rss', NULL, 1, 1, 5, 1, 'vn', 'HTTP 404', ?),
+         ('src-vn-dantri-sms', 'Dân trí Sức mạnh số', 'vn_rss', 'https://dantri.com.vn/rss/suc-manh-so.rss', NULL, 1, 2, 5, 1, 'vn', 'HTTP 404', ?)`,
+    ).run(now, now);
+
+    runMigrations(db);
+
+    const rows = db
+      .prepare('SELECT id, url, last_error FROM news_sources ORDER BY id ASC')
+      .all() as Array<{ id: string; url: string; last_error: string | null }>;
+    expect(rows).toEqual([
+      { id: 'src-vn-dantri-sms', url: 'https://dantri.com.vn/rss/cong-nghe.rss', last_error: null },
+      { id: 'src-vn-vtv-congnghe', url: 'https://vtv.vn/rss/cong-nghe.rss', last_error: null },
+    ]);
+    db.close();
+
+    for (const cls of ['knc-content', 'detail-content', 'xfBody']) {
+      const html = `<html><body>
+        <article class="sidebar-card"><p>Promo card noise that must be ignored completely.</p></article>
+        <div class="${cls}">
+          <p>Đây là đoạn nội dung bài viết chính thức rất đầy đủ từ nguồn Việt Nam để AI tóm tắt chính xác.</p>
+          <p>Đoạn thứ hai bổ sung số liệu thử nghiệm, bối cảnh thị trường và thời gian áp dụng cụ thể.</p>
+        </div>
+      </body></html>`;
+      const extracted = extractArticleFromHtml(html, 'https://example.vn/post');
+      expect(extracted.text).toContain('nội dung bài viết chính thức');
+      expect(extracted.text).not.toContain('Promo card noise');
+    }
   });
 });

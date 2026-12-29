@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import cron from 'node-cron';
 import { z } from 'zod';
@@ -358,6 +359,26 @@ function scrubSecretsFromText(text: string, config: AppConfig): string {
     }
   }
   return out;
+}
+
+export function getOrCreateSessionSecret(db: Database.Database): string {
+  const row = db
+    .prepare("SELECT value FROM app_settings WHERE key = 'SESSION_SECRET' LIMIT 1")
+    .get() as { value: string } | undefined;
+  const existing = (row?.value ?? '').trim();
+  if (existing.length >= 32) {
+    return existing;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  db.prepare(`
+    INSERT INTO app_settings (key, value, is_secret, updated_at)
+    VALUES ('SESSION_SECRET', ?, 1, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      value = excluded.value,
+      is_secret = 1,
+      updated_at = excluded.updated_at
+  `).run(generated, new Date().toISOString());
+  return generated;
 }
 
 export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppConfig {

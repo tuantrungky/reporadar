@@ -8,7 +8,11 @@ import {
   type BuildCineticNewsInput,
 } from '../../../worker/video/cinetic-brief.js';
 import type { AppConfig } from './config.js';
-import { safeCompareSecret } from './middleware/auth.js';
+import {
+  extractClientIp,
+  mcpAuthRateLimiter,
+  safeCompareSecret,
+} from './middleware/auth.js';
 import { getEffectiveConfig } from './settings.js';
 
 interface JsonRpcRequest {
@@ -358,7 +362,37 @@ export function createMcpRouter(db: Database.Database, config: AppConfig): Hono 
         403,
       );
     }
-    if (!isMcpAuthorized(c.req.header('authorization'), effective)) {
+    const authHeader = c.req.header('authorization');
+    const ip = extractClientIp(c, { trustProxy: Boolean(effective.trustProxy) });
+    if (authHeader) {
+      const rate = mcpAuthRateLimiter.check(ip);
+      if (!rate.allowed) {
+        c.header('Retry-After', String(rate.retryAfterSec));
+        return c.json(
+          {
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32001, message: `Too many failed auth attempts. Retry in ${rate.retryAfterSec}s.` },
+          },
+          429,
+        );
+      }
+    }
+    if (!isMcpAuthorized(authHeader, effective)) {
+      if (authHeader) {
+        const fail = mcpAuthRateLimiter.recordFailure(ip);
+        if (fail.locked) {
+          c.header('Retry-After', String(fail.retryAfterSec));
+          return c.json(
+            {
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32001, message: `Too many failed auth attempts. Locked for ${fail.retryAfterSec}s.` },
+            },
+            429,
+          );
+        }
+      }
       return c.json(
         {
           jsonrpc: '2.0',
@@ -367,6 +401,9 @@ export function createMcpRouter(db: Database.Database, config: AppConfig): Hono 
         },
         401,
       );
+    }
+    if (authHeader) {
+      mcpAuthRateLimiter.reset(ip);
     }
 
     let req: JsonRpcRequest;

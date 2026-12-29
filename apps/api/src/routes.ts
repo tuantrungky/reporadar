@@ -38,6 +38,7 @@ import {
   createSessionToken,
   DEFAULT_SESSION_TTL_SECONDS,
   defaultLoginRateLimiter,
+  deriveSessionSigningKey,
   extractClientIp,
   parseCookieHeader,
   safeCompareSecret,
@@ -172,7 +173,7 @@ function getStorageStats(dbPath: string): {
 export function createApiRouter(
   db: Database.Database,
   config: AppConfig,
-  deps: { news?: NewsRouterDeps } = {},
+  deps: { news?: NewsRouterDeps; sessionSecret?: string } = {},
 ): Hono {
   const api = new Hono();
 
@@ -187,7 +188,10 @@ export function createApiRouter(
       return c.json({ auth_mode: 'none', authenticated: true, user: 'local', security_warning: securityWarning });
     }
     const token = parseCookieHeader(c.req.header('cookie'), SESSION_COOKIE_NAME);
-    const verified = token && effective.authPass ? verifySessionToken(token, effective.authPass) : { valid: false };
+    const signingKey = effective.authPass
+      ? deriveSessionSigningKey(effective.authPass, deps.sessionSecret)
+      : '';
+    const verified = token && signingKey ? verifySessionToken(token, signingKey) : { valid: false };
     return c.json({
       auth_mode: effective.authMode,
       authenticated: verified.valid,
@@ -204,7 +208,7 @@ export function createApiRouter(
     if (!effective.authPass) {
       return c.json({ ok: false, error: 'AUTH_PASS chưa được cấu hình trên máy chủ.' }, 500);
     }
-    const ip = extractClientIp(c);
+    const ip = extractClientIp(c, { trustProxy: Boolean(effective.trustProxy) });
     const rate = defaultLoginRateLimiter.check(ip);
     if (!rate.allowed) {
       c.header('Retry-After', String(rate.retryAfterSec));
@@ -240,9 +244,11 @@ export function createApiRouter(
 
     defaultLoginRateLimiter.reset(ip);
     const user = effective.authMode === 'basic' ? effective.authUser : 'passcode';
-    const token = createSessionToken(user, effective.authPass, DEFAULT_SESSION_TTL_SECONDS);
+    const signingKey = deriveSessionSigningKey(effective.authPass, deps.sessionSecret);
+    const token = createSessionToken(user, signingKey, DEFAULT_SESSION_TTL_SECONDS);
     const isHttps =
-      (c.req.header('x-forwarded-proto') || '').toLowerCase() === 'https' ||
+      (Boolean(effective.trustProxy) &&
+        (c.req.header('x-forwarded-proto') || '').toLowerCase() === 'https') ||
       c.req.url.startsWith('https://');
     const cookieParts = [
       `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,

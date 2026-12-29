@@ -6,16 +6,26 @@ export const SESSION_COOKIE_NAME = 'radar_session';
 export const DEFAULT_SESSION_TTL_SECONDS = 14 * 86_400;
 
 /**
- * Constant-time string comparison with explicit byte-length check before timingSafeEqual
- * to avoid RangeError on differing secret lengths.
+ * Constant-time secret comparison by hashing both inputs with SHA-256 first so
+ * byte length mismatches never short-circuit timing.
  */
 export function safeCompareSecret(provided: string, expected: string): boolean {
-  const bufA = Buffer.from(provided, 'utf8');
-  const bufB = Buffer.from(expected, 'utf8');
-  if (bufA.length !== bufB.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(bufA, bufB);
+  const hashA = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+/**
+ * Derives a dedicated HMAC signing key for session cookies from AUTH_PASS and
+ * a persistent random server salt so the raw password is never used directly as
+ * the JWT/cookie signing key.
+ */
+export function deriveSessionSigningKey(authPass: string, sessionSalt?: string): string {
+  const salt = (sessionSalt ?? '').trim() || 'reporadar-session-kdf-v1';
+  return crypto
+    .createHmac('sha256', salt)
+    .update(`session-v1:${authPass}`, 'utf8')
+    .digest('hex');
 }
 
 function signPayload(encodedPayload: string, secret: string): string {
@@ -79,15 +89,25 @@ export function parseCookieHeader(cookieHeader: string | undefined, name: string
   return null;
 }
 
-export function extractClientIp(c: Context): string {
-  const fwd = c.req.header('x-forwarded-for');
-  if (fwd) {
-    const first = fwd.split(',')[0]?.trim();
-    if (first) return first;
+export function extractClientIp(
+  c: Context,
+  options: { trustProxy?: boolean } = {},
+): string {
+  const rawSocketIp = (
+    c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
+  )?.incoming?.socket?.remoteAddress;
+  const socketIp = rawSocketIp ? rawSocketIp.replace(/^::ffff:/i, '').trim() : '';
+
+  if (options.trustProxy) {
+    const fwd = c.req.header('x-forwarded-for');
+    if (fwd) {
+      const first = fwd.split(',')[0]?.trim();
+      if (first) return first;
+    }
+    const realIp = c.req.header('x-real-ip')?.trim();
+    if (realIp) return realIp;
   }
-  const realIp = c.req.header('x-real-ip')?.trim();
-  if (realIp) return realIp;
-  return 'local';
+  return socketIp || 'local';
 }
 
 export function isSameOriginWriteAllowed(c: Context): boolean {
@@ -114,12 +134,35 @@ export class LoginRateLimiter {
   private readonly maxAttempts: number;
   private readonly windowMs: number;
   private readonly lockMs: number;
+  private readonly maxTrackedIps: number;
   private readonly entries = new Map<string, RateLimitEntry>();
 
-  constructor(options: { maxAttempts?: number; windowMs?: number; lockMs?: number } = {}) {
+  constructor(
+    options: {
+      maxAttempts?: number;
+      windowMs?: number;
+      lockMs?: number;
+      maxTrackedIps?: number;
+    } = {},
+  ) {
     this.maxAttempts = options.maxAttempts ?? 5;
     this.windowMs = options.windowMs ?? 10 * 60_000;
     this.lockMs = options.lockMs ?? 10 * 60_000;
+    this.maxTrackedIps = options.maxTrackedIps ?? 5000;
+  }
+
+  private pruneIfFull(nowMs: number): void {
+    if (this.entries.size < this.maxTrackedIps) return;
+    for (const [k, v] of this.entries) {
+      if (v.lockedUntil <= nowMs && v.failures.every((t) => nowMs - t >= this.windowMs)) {
+        this.entries.delete(k);
+      }
+    }
+    while (this.entries.size >= this.maxTrackedIps) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
   }
 
   check(ip: string, nowMs = Date.now()): { allowed: boolean; retryAfterSec: number } {
@@ -141,6 +184,9 @@ export class LoginRateLimiter {
 
   recordFailure(ip: string, nowMs = Date.now()): { locked: boolean; retryAfterSec: number } {
     const key = ip || 'local';
+    if (!this.entries.has(key)) {
+      this.pruneIfFull(nowMs);
+    }
     const entry = this.entries.get(key) ?? { failures: [], lockedUntil: 0 };
     entry.failures = entry.failures.filter((t) => nowMs - t < this.windowMs);
     entry.failures.push(nowMs);
@@ -160,11 +206,18 @@ export class LoginRateLimiter {
 }
 
 export const defaultLoginRateLimiter = new LoginRateLimiter();
+export const mcpAuthRateLimiter = new LoginRateLimiter({
+  maxAttempts: 10,
+  windowMs: 10 * 60_000,
+  lockMs: 10 * 60_000,
+});
 
 export interface AuthMiddlewareOptions {
   mode: AuthMode;
   user: string;
   pass: string;
+  sessionSecret?: string;
+  trustProxy?: boolean;
 }
 
 const PUBLIC_API_PATHS = new Set<string>([
@@ -207,9 +260,10 @@ export function createAuthMiddleware(
     }
 
     // 1. Check signed HttpOnly session cookie (Web UI)
+    const signingKey = deriveSessionSigningKey(options.pass, options.sessionSecret);
     const sessionToken = parseCookieHeader(c.req.header('cookie'), SESSION_COOKIE_NAME);
     if (sessionToken) {
-      const verified = verifySessionToken(sessionToken, options.pass);
+      const verified = verifySessionToken(sessionToken, signingKey);
       if (verified.valid) {
         if (!isSameOriginWriteAllowed(c)) {
           return c.json({ error: 'CSRF check failed: Origin does not match Host.' }, 403);
@@ -218,18 +272,37 @@ export function createAuthMiddleware(
       }
     }
 
-    // 2. Fallback to legacy Basic / Passcode headers for CLI & automated scripts
+    // 2. Fallback to Basic / Passcode headers for CLI & automated scripts (rate-limited; no ?passcode= query param)
+    const ip = extractClientIp(c, { trustProxy: options.trustProxy });
+
     if (options.mode === 'basic') {
       const header = c.req.header('authorization') || '';
       if (header.startsWith('Basic ')) {
+        const rate = defaultLoginRateLimiter.check(ip);
+        if (!rate.allowed) {
+          c.header('Retry-After', String(rate.retryAfterSec));
+          return c.json(
+            { error: `Too many failed auth attempts. Retry in ${rate.retryAfterSec}s.` },
+            429,
+          );
+        }
         const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8');
         const colonIdx = decoded.indexOf(':');
         if (colonIdx !== -1) {
           const u = decoded.slice(0, colonIdx);
           const p = decoded.slice(colonIdx + 1);
           if (safeCompareSecret(u, options.user) && safeCompareSecret(p, options.pass)) {
+            defaultLoginRateLimiter.reset(ip);
             return next();
           }
+        }
+        const fail = defaultLoginRateLimiter.recordFailure(ip);
+        if (fail.locked) {
+          c.header('Retry-After', String(fail.retryAfterSec));
+          return c.json(
+            { error: `Too many failed auth attempts. Locked for ${fail.retryAfterSec}s.` },
+            429,
+          );
         }
       }
 
@@ -239,15 +312,32 @@ export function createAuthMiddleware(
     if (options.mode === 'passcode') {
       const bearer = c.req.header('authorization');
       const headerPass = c.req.header('x-radar-passcode');
-      const queryPass = c.req.query('passcode');
       const candidate =
         (bearer && bearer.startsWith('Bearer ') ? bearer.slice(7).trim() : '') ||
         headerPass ||
-        queryPass ||
         '';
 
-      if (candidate && safeCompareSecret(candidate, options.pass)) {
-        return next();
+      if (candidate) {
+        const rate = defaultLoginRateLimiter.check(ip);
+        if (!rate.allowed) {
+          c.header('Retry-After', String(rate.retryAfterSec));
+          return c.json(
+            { error: `Too many failed auth attempts. Retry in ${rate.retryAfterSec}s.` },
+            429,
+          );
+        }
+        if (safeCompareSecret(candidate, options.pass)) {
+          defaultLoginRateLimiter.reset(ip);
+          return next();
+        }
+        const fail = defaultLoginRateLimiter.recordFailure(ip);
+        if (fail.locked) {
+          c.header('Retry-After', String(fail.retryAfterSec));
+          return c.json(
+            { error: `Too many failed auth attempts. Locked for ${fail.retryAfterSec}s.` },
+            429,
+          );
+        }
       }
 
       return c.json({ error: 'Unauthorized' }, 401);

@@ -94,6 +94,7 @@ describe('Chặng 5A-lite Bước 1: Migration v4 & Seed Sources', () => {
       { version: 11, name: '011_news_sync_runs_history' },
       { version: 12, name: '012_tech_news_sources' },
       { version: 13, name: '013_news_tags_media_profiles' },
+      { version: 14, name: '014_fix_vn_rss_urls' },
     ]);
 
     const tables = (
@@ -130,7 +131,7 @@ describe('Chặng 5A-lite Bước 1: Migration v4 & Seed Sources', () => {
         version: number;
       }>
     ).map((r) => r.version);
-    expect(legacyVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(legacyVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     legacy.close();
   });
 

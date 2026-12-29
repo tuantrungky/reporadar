@@ -462,6 +462,18 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 14,
+    name: '014_fix_vn_rss_urls',
+    sql: `
+      UPDATE news_sources
+      SET url = 'https://vtv.vn/rss/cong-nghe.rss', last_error = NULL
+      WHERE url = 'https://vtv.vn/cong-nghe.rss';
+      UPDATE news_sources
+      SET url = 'https://dantri.com.vn/rss/cong-nghe.rss', last_error = NULL
+      WHERE url = 'https://dantri.com.vn/rss/suc-manh-so.rss';
+    `,
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

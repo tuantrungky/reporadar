@@ -17,7 +17,7 @@ import {
   startWeeklyInfographicScheduler,
 } from './scheduler.js';
 import { seedDatabaseIfEmpty } from './seed.js';
-import { getEffectiveConfig } from './settings.js';
+import { getEffectiveConfig, getOrCreateSessionSecret } from './settings.js';
 import { startTelegramIngestBot } from './telegram-bot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -30,6 +30,7 @@ export function createApp() {
   recoverStaleQueueJobs(db, config);
 
   const app = new Hono();
+  const sessionSecret = getOrCreateSessionSecret(db);
 
   app.use(
     '/api/*',
@@ -54,11 +55,13 @@ export function createApp() {
         mode: effective.authMode,
         user: effective.authUser,
         pass: effective.authPass,
+        sessionSecret,
+        trustProxy: Boolean(effective.trustProxy),
       };
     }),
   );
 
-  app.route('/api', createApiRouter(db, config));
+  app.route('/api', createApiRouter(db, config, { sessionSecret }));
 
   const candidates = [
     path.resolve(__dirname, '../../web/dist'),

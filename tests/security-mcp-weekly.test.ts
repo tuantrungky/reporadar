@@ -6,12 +6,20 @@ import {
   createAuthMiddleware,
   createSessionToken,
   defaultLoginRateLimiter,
+  deriveSessionSigningKey,
+  extractClientIp,
   LoginRateLimiter,
+  mcpAuthRateLimiter,
+  safeCompareSecret,
   SESSION_COOKIE_NAME,
   verifySessionToken,
 } from '../apps/api/src/middleware/auth.js';
 import { createApiRouter } from '../apps/api/src/routes.js';
-import { getEffectiveConfig, updateSettings } from '../apps/api/src/settings.js';
+import {
+  getEffectiveConfig,
+  getOrCreateSessionSecret,
+  updateSettings,
+} from '../apps/api/src/settings.js';
 import { processTelegramUpdate } from '../apps/api/src/telegram-bot.js';
 import { decideClusterStatus } from '../worker/news/publish-gate.js';
 import { buildWeeklyDigest } from '../worker/publish/weekly.js';
@@ -169,6 +177,137 @@ describe('Security hardening: HMAC sessions, rate limit & CSRF', () => {
     // Logout clears cookie
     const logoutRes = await app.request('http://nas.local/api/auth/logout', { method: 'POST' });
     expect(logoutRes.headers.get('set-cookie')).toContain('Max-Age=0');
+    db.close();
+  });
+
+  it('rejects ?passcode= query param, rate-limits direct header brute force, ignores spoofed XFF without trustProxy, and isolates session secrets', async () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    defaultLoginRateLimiter.reset('local');
+    defaultLoginRateLimiter.reset('10.20.30.40');
+    mcpAuthRateLimiter.reset('10.20.30.41');
+
+    // Constant-time SHA-256 compare handles equal and differing lengths
+    expect(safeCompareSecret('abc', 'abc')).toBe(true);
+    expect(safeCompareSecret('abc', 'abcd')).toBe(false);
+    expect(safeCompareSecret('abc', 'xyz')).toBe(false);
+
+    // Persistent 64-hex SESSION_SECRET generated once and reused
+    const sec1 = getOrCreateSessionSecret(db);
+    const sec2 = getOrCreateSessionSecret(db);
+    expect(sec1).toMatch(/^[0-9a-f]{64}$/);
+    expect(sec2).toBe(sec1);
+    expect(deriveSessionSigningKey('passA', sec1)).not.toBe(deriveSessionSigningKey('passB', sec1));
+    expect(deriveSessionSigningKey('passA', sec1)).not.toBe(deriveSessionSigningKey('passA', 'other-salt'));
+
+    const cfg = makeConfig({
+      authMode: 'passcode',
+      authPass: 'strong-pass-1234',
+      trustProxy: false,
+      agentBridgeToken: 'mcp-valid-tok-99',
+    });
+
+    // Test extractClientIp ignores spoofed X-Forwarded-For when trustProxy is false
+    const probeApp = new Hono();
+    probeApp.get('/ip-no-trust', (c) =>
+      c.json({ ip: extractClientIp(c, { trustProxy: false }) }),
+    );
+    probeApp.get('/ip-trust', (c) =>
+      c.json({ ip: extractClientIp(c, { trustProxy: true }) }),
+    );
+    const noTrustRes = await probeApp.request(
+      'http://nas.local/ip-no-trust',
+      { headers: { 'x-forwarded-for': '1.2.3.4' } },
+      { incoming: { socket: { remoteAddress: '::ffff:192.168.1.50' } } } as Record<string, unknown>,
+    );
+    expect(((await noTrustRes.json()) as { ip: string }).ip).toBe('192.168.1.50');
+    const trustRes = await probeApp.request(
+      'http://nas.local/ip-trust',
+      { headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1' } },
+      { incoming: { socket: { remoteAddress: '10.0.0.1' } } } as Record<string, unknown>,
+    );
+    expect(((await trustRes.json()) as { ip: string }).ip).toBe('203.0.113.9');
+
+    const app = new Hono();
+    app.use(
+      '*',
+      createAuthMiddleware(() => ({
+        mode: cfg.authMode,
+        user: cfg.authUser,
+        pass: cfg.authPass,
+        sessionSecret: sec1,
+        trustProxy: false,
+      })),
+    );
+    app.route('/api', createApiRouter(db, cfg, { sessionSecret: sec1 }));
+
+    // Query-string passcode is rejected completely
+    const qsRes = await app.request('http://nas.local/api/repos?passcode=strong-pass-1234');
+    expect(qsRes.status).toBe(401);
+
+    // Direct X-Radar-Passcode brute-force gets locked (429) even when rotating spoofed X-Forwarded-For
+    const socketEnv = { incoming: { socket: { remoteAddress: '10.20.30.40' } } } as Record<string, unknown>;
+    for (let i = 0; i < 4; i += 1) {
+      const r = await app.request(
+        'http://nas.local/api/repos',
+        {
+          headers: {
+            'x-radar-passcode': `wrong-${i}`,
+            'x-forwarded-for': `198.51.100.${i + 10}`,
+          },
+        },
+        socketEnv,
+      );
+      expect(r.status).toBe(401);
+    }
+    const lockedRes = await app.request(
+      'http://nas.local/api/repos',
+      {
+        headers: {
+          'x-radar-passcode': 'wrong-final',
+          'x-forwarded-for': '198.51.100.99',
+        },
+      },
+      socketEnv,
+    );
+    expect(lockedRes.status).toBe(429);
+    expect(lockedRes.headers.get('retry-after')).toBeTruthy();
+
+    // Even valid passcode is blocked while locked out
+    const blockedValidRes = await app.request(
+      'http://nas.local/api/repos',
+      { headers: { 'x-radar-passcode': 'strong-pass-1234' } },
+      socketEnv,
+    );
+    expect(blockedValidRes.status).toBe(429);
+
+    // MCP Bearer brute-force gets locked out after 10 failures
+    const mcpEnv = { incoming: { socket: { remoteAddress: '10.20.30.41' } } } as Record<string, unknown>;
+    for (let i = 0; i < 9; i += 1) {
+      const mr = await app.request(
+        'http://nas.local/api/mcp',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer bad-${i}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: i, method: 'ping' }),
+        },
+        mcpEnv,
+      );
+      expect(mr.status).toBe(401);
+    }
+    const mcpLocked = await app.request(
+      'http://nas.local/api/mcp',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer bad-final' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'ping' }),
+      },
+      mcpEnv,
+    );
+    expect(mcpLocked.status).toBe(429);
+
+    defaultLoginRateLimiter.reset('10.20.30.40');
+    mcpAuthRateLimiter.reset('10.20.30.41');
     db.close();
   });
 });

@@ -4,6 +4,7 @@
  * timeouts are strictly enforced. Zero headless browser / external dependencies.
  */
 
+import * as cheerio from 'cheerio';
 import { detectUrlPlatform } from './ingest.js';
 import { safeFetchText, type SafeFetchOptions } from './safe-fetch.js';
 import { decodeXmlEntities } from './fetchers/rss.js';
@@ -25,18 +26,35 @@ export interface ExtractedArticleData {
 
 const DEFAULT_FETCH_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_BYTES = 1_500_000;
-const DEFAULT_MAX_TEXT_CHARS = 5_000;
+const DEFAULT_MAX_TEXT_CHARS = 5_500;
 const MIN_PARAGRAPH_CHARS = 30;
 
-const BLOCK_STRIP_RE = /<(script|style|noscript|svg|iframe|form|nav|header|footer|aside|button|select|textarea)\b[\s\S]*?<\/\1\s*>/gi;
 const COMMENT_RE = /<!--[\s\S]*?-->/g;
 const META_TAG_RE = /<meta\b[^>]*>/gi;
 const LINK_TAG_RE = /<link\b[^>]*>/gi;
 const ATTR_RE = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
-const ARTICLE_CONTAINER_RE = /<article\b[^>]*>([\s\S]*?)<\/article>/i;
-const MAIN_CONTAINER_RE = /<main\b[^>]*>([\s\S]*?)<\/main>/i;
-const BODY_CONTAINER_RE = /<body\b[^>]*>([\s\S]*?)<\/body>/i;
-const BLOCK_ELEMENT_RE = /<(p|h2|h3|blockquote|li)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+const EXPLICIT_BODY_SELECTORS = [
+  '[itemprop="articleBody"]',
+  '.post-content',
+  '.entry-content',
+  '.article-content',
+  '.article-body',
+  '.article__body',
+  '.post-body',
+  '.story-body',
+  '.content-detail',
+  '.detail-content',
+  '.detail__content',
+  '.knc-content',
+  '.fck_detail',
+  '.singular-content',
+  '.c-entry-content',
+  '.xfBody',
+  '[data-role="content"]',
+];
+const NOISE_SUBTREE_SELECTOR =
+  'script, style, noscript, svg, iframe, form, nav, header, footer, aside, button, select, textarea, .sidebar, .related-posts, .related-articles, [role="complementary"]';
+const SIDEBAR_CARD_CLASS_RE = /\b(?:sidebar|related|promo|widget|teaser|card-list)\b/i;
 const NOISE_LINE_RE = /^(?:đọc thêm|xem thêm|tin liên quan|bài viết liên quan|chia sẻ|theo dõi chúng tôi|bản quyền|cookie|đăng ký nhận bản tin|advertisement|quảng cáo|read more|related posts|share this|subscribe)/i;
 
 function parseAttrs(tag: string): Record<string, string> {
@@ -272,6 +290,58 @@ function extractAllVideoLinks(containerHtml: string, pageUrl: string): Extracted
   return out;
 }
 
+function extractBlocksFromNode(
+  $: cheerio.CheerioAPI,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  $node: cheerio.Cheerio<any>,
+  maxChars: number,
+  stripSidebarArticles: boolean,
+): string {
+  const clone = $node.clone();
+  clone.find(NOISE_SUBTREE_SELECTOR).remove();
+  if (stripSidebarArticles) {
+    clone.find('article').each((_i, el) => {
+      const cls = $(el).attr('class') ?? '';
+      if (SIDEBAR_CARD_CLASS_RE.test(cls)) {
+        $(el).remove();
+      }
+    });
+  }
+
+  const blocks: string[] = [];
+  const seen = new Set<string>();
+  clone.find('p, h2, h3, blockquote, li').each((_i, el) => {
+    if (blocks.join('\n\n').length >= maxChars + 400) return;
+    const tag = String(el.tagName ?? '').toLowerCase();
+    const $el = $(el);
+    // Skip pure hyperlink list items (typical "Tin liên quan" / nav link lists)
+    if (tag === 'li') {
+      const liClone = $el.clone();
+      liClone.find('a').remove();
+      if (liClone.text().replace(/\s+/g, ' ').trim().length < 15) return;
+    }
+    const text = stripInlineHtml($el.html() ?? '');
+    if (!text) return;
+    const isHeading = tag === 'h2' || tag === 'h3';
+    if (!isHeading && text.length < MIN_PARAGRAPH_CHARS) return;
+    if (NOISE_LINE_RE.test(text)) return;
+    const normKey = text.toLowerCase().slice(0, 120);
+    if (seen.has(normKey)) return;
+    seen.add(normKey);
+    blocks.push(tag === 'li' ? `• ${text}` : text);
+  });
+
+  let text = blocks.join('\n\n');
+  if (text.length < 120) {
+    // Fallback for pages that put copy in <div> elements without semantic <p> tags
+    const fallback = stripInlineHtml(clone.html() ?? '');
+    if (fallback.length > text.length) {
+      text = fallback;
+    }
+  }
+  return text;
+}
+
 export function extractArticleFromHtml(
   html: string,
   pageUrl: string,
@@ -280,50 +350,80 @@ export function extractArticleFromHtml(
   const rawHtml = String(html ?? '');
   const imageUrl = extractCoverImage(rawHtml, pageUrl);
 
-  const cleanedDoc = rawHtml.replace(COMMENT_RE, ' ');
-  const containerMatch =
-    ARTICLE_CONTAINER_RE.exec(cleanedDoc) ??
-    MAIN_CONTAINER_RE.exec(cleanedDoc) ??
-    BODY_CONTAINER_RE.exec(cleanedDoc);
-  const rawContainer = containerMatch?.[1] ?? cleanedDoc;
-  const imageUrls = extractAllImages(rawContainer, imageUrl, pageUrl);
-  const videoLinks = extractAllVideoLinks(rawContainer, pageUrl);
-  const container = rawContainer.replace(BLOCK_STRIP_RE, ' ');
+  const $ = cheerio.load(rawHtml.replace(COMMENT_RE, ' '));
+  const candidates: Array<{ rawHtml: string; text: string; priority: number }> = [];
 
-  const blocks: string[] = [];
-  const seen = new Set<string>();
-  BLOCK_ELEMENT_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = BLOCK_ELEMENT_RE.exec(container)) !== null) {
-    const tag = (match[1] ?? '').toLowerCase();
-    const rawInner = match[2] ?? '';
-    // Skip pure hyperlink list items (typical "Tin liên quan" / nav link lists)
-    if (tag === 'li') {
-      const strippedLinkless = stripInlineHtml(rawInner.replace(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi, ' '));
-      if (strippedLinkless.length < 15) continue;
+  const isInsideNoise = (el: Parameters<typeof $>[0]) =>
+    $(el).parents('aside, nav, footer, header, .sidebar, [role="complementary"]').length > 0;
+
+  // Priority 3: explicit article body containers (.post-content, .entry-content, [itemprop="articleBody"], ...)
+  $(EXPLICIT_BODY_SELECTORS.join(', ')).each((_i, el) => {
+    if (isInsideNoise(el)) return;
+    const $el = $(el);
+    const text = extractBlocksFromNode($, $el, maxChars, false);
+    if (text) {
+      candidates.push({ rawHtml: $el.html() ?? '', text, priority: 3 });
     }
-    const text = stripInlineHtml(rawInner);
-    if (!text) continue;
-    const isHeading = tag === 'h2' || tag === 'h3';
-    if (!isHeading && text.length < MIN_PARAGRAPH_CHARS) continue;
-    if (NOISE_LINE_RE.test(text)) continue;
-    const normKey = text.toLowerCase().slice(0, 120);
-    if (seen.has(normKey)) continue;
-    seen.add(normKey);
-    blocks.push(tag === 'li' ? `• ${text}` : text);
-    if (blocks.join('\n\n').length >= maxChars + 400) break;
+  });
+
+  // Priority 2: semantic <article> containers excluding sidebar/promo cards
+  $('article').each((_i, el) => {
+    if (isInsideNoise(el)) return;
+    const cls = $(el).attr('class') ?? '';
+    if (SIDEBAR_CARD_CLASS_RE.test(cls)) return;
+    const $el = $(el);
+    const text = extractBlocksFromNode($, $el, maxChars, false);
+    if (text) {
+      candidates.push({ rawHtml: $el.html() ?? '', text, priority: 2 });
+    }
+  });
+
+  // Priority 1: <main> / [role="main"]
+  $('main, [role="main"]').each((_i, el) => {
+    if (isInsideNoise(el)) return;
+    const $el = $(el);
+    const text = extractBlocksFromNode($, $el, maxChars, true);
+    if (text) {
+      candidates.push({ rawHtml: $el.html() ?? '', text, priority: 1 });
+    }
+  });
+
+  // Priority 0: <body> fallback
+  const bodyEl = $('body');
+  if (bodyEl.length > 0) {
+    const $body = bodyEl.first();
+    candidates.push({
+      rawHtml: $body.html() ?? rawHtml,
+      text: extractBlocksFromNode($, $body, maxChars, true),
+      priority: 0,
+    });
+  } else {
+    const rootClone = cheerio.load(rawHtml.replace(COMMENT_RE, ' '));
+    rootClone(NOISE_SUBTREE_SELECTOR).remove();
+    candidates.push({
+      rawHtml,
+      text: stripInlineHtml(rootClone.html() ?? rawHtml),
+      priority: 0,
+    });
   }
 
-  let text = blocks.join('\n\n');
-  if (text.length < 120) {
-    // Fallback for pages that put copy in <div> elements without semantic <p> tags
-    const fallback = stripInlineHtml(container);
-    if (fallback.length > text.length) {
-      text = fallback;
+  const maxTextLen = candidates.reduce((acc, c) => Math.max(acc, c.text.length), 0);
+  const viable = candidates.filter(
+    (c) => c.text.length >= 250 && c.text.length >= Math.floor(maxTextLen * 0.55),
+  );
+  const pool = viable.length > 0 ? viable : candidates;
+  pool.sort((a, b) => {
+    if (viable.length > 0 && b.priority !== a.priority) {
+      return b.priority - a.priority;
     }
-  }
+    return b.text.length - a.text.length;
+  });
 
-  const capped = capAtWordBoundary(text.trim(), maxChars);
+  const winner = pool[0] ?? { rawHtml, text: '', priority: 0 };
+  const imageUrls = extractAllImages(winner.rawHtml, imageUrl, pageUrl);
+  const videoLinks = extractAllVideoLinks(winner.rawHtml, pageUrl);
+  const capped = capAtWordBoundary(winner.text.trim(), maxChars);
+
   return {
     url: pageUrl,
     imageUrl,

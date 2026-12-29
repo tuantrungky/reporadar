@@ -425,7 +425,8 @@ export async function enrichClusterDraftFromWeb(
       }
     }
 
-    const needsText = (item.summary_raw ?? '').trim().length < 700;
+    const needsText =
+      Boolean(options.forceRefreshMedia) || (item.summary_raw ?? '').trim().length < 1200;
     const needsImage = !item.thumbnail_url || !draft.hero_image_url;
     if (!needsText && !needsImage) continue;
 
@@ -433,12 +434,15 @@ export async function enrichClusterDraftFromWeb(
       fetchImpl: options.fetchImpl,
       dnsLookup: options.dnsLookup,
       signal: options.signal,
-      maxChars: draft.region === 'vn' ? 5000 : 3500,
+      maxChars: 5500,
     });
     if (!extracted) continue;
 
+    const prevTextLen = (item.summary_raw ?? '').trim().length;
     const nextText =
-      extracted.text && extracted.text.length > (item.summary_raw ?? '').trim().length
+      extracted.text &&
+      (extracted.text.length > prevTextLen ||
+        (Boolean(options.forceRefreshMedia) && extracted.text.length >= 400 && prevTextLen < 1200))
         ? extracted.text
         : '';
     if (nextText) {

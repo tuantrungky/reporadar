@@ -43,6 +43,7 @@ export interface AppConfig {
   authMode: AuthMode;
   authUser: string;
   authPass: string;
+  trustProxy?: boolean;
   tz: string;
   syncCron: string;
   maxAnalysesPerRun: number;
@@ -175,6 +176,7 @@ export function loadConfig(): AppConfig {
     authMode: parseAuthMode(process.env.AUTH_MODE),
     authUser: process.env.AUTH_USER || 'admin',
     authPass: process.env.AUTH_PASS || '',
+    trustProxy: parseBool(process.env.TRUST_PROXY, false),
     tz: normalizeTimezone(process.env.TZ, 'Asia/Ho_Chi_Minh'),
     syncCron: process.env.SYNC_CRON || '30 5 * * *; 1 12 * * *; 1 15 * * *',
     maxAnalysesPerRun: parseIntSafe(process.env.MAX_ANALYSES_PER_RUN, 10),
