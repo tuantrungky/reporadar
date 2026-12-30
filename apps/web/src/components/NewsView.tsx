@@ -11,7 +11,9 @@ import {
   EyeOff,
   FileSearch,
   Inbox,
+  LayoutGrid,
   Link2,
+  List,
   Loader2,
   MessageSquare,
   MoreHorizontal,
@@ -205,6 +207,21 @@ export function NewsView({
   const [allSources, setAllSources] = useState<NewsSourceItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('recent');
+  const [layoutMode, setLayoutMode] = useState<'msn' | 'list'>(() => {
+    try {
+      return window.localStorage.getItem('rr_nas_news_layout') === 'list' ? 'list' : 'msn';
+    } catch {
+      return 'msn';
+    }
+  });
+  const toggleLayoutMode = (mode: 'msn' | 'list') => {
+    setLayoutMode(mode);
+    try {
+      window.localStorage.setItem('rr_nas_news_layout', mode);
+    } catch {
+      // ignore
+    }
+  };
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
   const [showRawModal, setShowRawModal] = useState(false);
@@ -593,11 +610,16 @@ export function NewsView({
     setBulkBusy(true);
     setFeedback(null);
     try {
-      const res = await bulkUpdateNewsClusterStatus(ids, nextStatus);
+      let updated = 0;
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = ids.slice(i, i + 500);
+        const res = await bulkUpdateNewsClusterStatus(chunk, nextStatus);
+        updated += res.updated;
+      }
       setSelectedIds(new Set());
       setFeedback({
         kind: 'ok',
-        text: `Đã cập nhật ${res.updated} cụm tin sang trạng thái "${nextStatus}".`,
+        text: `Đã cập nhật ${updated} cụm tin sang trạng thái "${nextStatus}".`,
       });
       await loadClusters();
     } catch (err) {
@@ -1757,6 +1779,20 @@ export function NewsView({
                 <span>Chọn tất cả ({displayedItems.length})</span>
               </label>
 
+              {statusTab === 'pending' && displayedItems.length > 0 && selectedVisibleCount === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const top = displayedItems.slice(0, 50).map((it) => it.id);
+                    setSelectedIds(new Set(top));
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90"
+                >
+                  <Check size={12} strokeWidth={1.75} />
+                  <span>Chọn nhanh {Math.min(displayedItems.length, 50)} bài chờ</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setOnlyNeedsRefresh((v) => !v)}
@@ -1780,6 +1816,42 @@ export function NewsView({
                   <X size={12} strokeWidth={1.5} />
                 </button>
               )}
+
+              <div
+                role="group"
+                aria-label="Kiểu hiển thị tin"
+                className="inline-flex h-7 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleLayoutMode('msn')}
+                  title="Kiểu lưới MSN (giảm cuộn trang)"
+                  aria-label="Kiểu lưới MSN"
+                  aria-pressed={layoutMode === 'msn'}
+                  className={`inline-flex h-full items-center gap-1 rounded-[4px] px-2 text-[11px] font-medium ${
+                    layoutMode === 'msn'
+                      ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <LayoutGrid size={12} />
+                  <span className="hidden sm:inline">MSN</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleLayoutMode('list')}
+                  title="Kiểu danh sách chi tiết"
+                  aria-label="Kiểu danh sách"
+                  aria-pressed={layoutMode === 'list'}
+                  className={`inline-flex h-full items-center gap-1 rounded-[4px] px-2 text-[11px] font-medium ${
+                    layoutMode === 'list'
+                      ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <List size={12} />
+                </button>
+              </div>
             </div>
 
             {selectedVisibleCount > 0 && (
@@ -1787,6 +1859,18 @@ export function NewsView({
                 <span className="num-tabular pr-1 font-medium text-[var(--accent-text)]">
                   {selectedVisibleCount} đã chọn
                 </span>
+
+                {statusTab === 'pending' && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy || isBulkTaskRunning}
+                    onClick={() => void handleBulkModerate('published')}
+                    className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2.5 text-[12px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Check size={12} strokeWidth={2} />
+                    <span>Duyệt &amp; đăng ({selectedVisibleCount})</span>
+                  </button>
+                )}
 
                 <ActionMenu
                   size="sm"
@@ -1858,7 +1942,13 @@ export function NewsView({
             )}
           </div>
 
-          <div className="divide-y divide-[var(--border-hairline)]">
+          <div
+            className={
+              layoutMode === 'msn'
+                ? 'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3'
+                : 'divide-y divide-[var(--border-hairline)]'
+            }
+          >
             {pagedItems.map((item, idx) => {
               const badge = resolveTrustBadgeMeta(item);
               const commentsPlatform = detectCommentsPlatform(item.source_links);
@@ -1867,6 +1957,195 @@ export function NewsView({
               const isBusy = busyId === item.id;
               const isFirst = idx === 0;
               const isSelected = selectedIds.has(item.id);
+
+              if (layoutMode === 'msn') {
+                const isHeroLead = page === 1 && pagedItems.length >= 3 && idx === 0;
+                return (
+                  <article
+                    key={item.id}
+                    onClick={() => {
+                      setDeepDiveError(null);
+                      setDrawerInitialScroll(null);
+                      setDrawerClusterId(item.id);
+                    }}
+                    className={`radar-transition-surface group flex cursor-pointer flex-col overflow-hidden rounded-[10px] border bg-[var(--bg-card)] hover:border-[var(--accent-border)] ${
+                      isSelected ? 'border-[var(--accent-border)] ring-1 ring-[var(--accent-border)]' : 'border-[var(--border-hairline)]'
+                    } ${isHeroLead ? 'md:col-span-2 xl:col-span-2' : ''}`}
+                  >
+                    {(hasVideo || item.hero_image_url) && (
+                      <div className="relative w-full shrink-0 overflow-hidden bg-[var(--bg-surface)]">
+                        {hasVideo && item.video_embed_url ? (
+                          <YoutubeLiteFacade
+                            embedUrl={item.video_embed_url}
+                            thumbUrl={item.hero_image_url}
+                            title={item.headline_vi}
+                            priority={isFirst}
+                          />
+                        ) : item.hero_image_url ? (
+                          <img
+                            src={item.hero_image_url}
+                            alt={item.headline_vi}
+                            loading={idx < 3 ? 'eager' : 'lazy'}
+                            className={`w-full object-cover ${
+                              isHeroLead ? 'aspect-[16/9] max-h-[260px]' : 'aspect-[16/9] max-h-[168px]'
+                            }`}
+                          />
+                        ) : null}
+                      </div>
+                    )}
+
+                    <div className="flex flex-1 flex-col gap-2 p-3">
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          aria-label={`Chọn ${item.headline_vi}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => toggleSelectRow(item.id)}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                        />
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                          {item.region !== 'vn' && (
+                            <span className={`rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          )}
+                          {item.source_links[0]?.source_name && (
+                            <span className="truncate font-medium text-[var(--text-secondary)]">
+                              {item.source_links[0].source_name}
+                            </span>
+                          )}
+                          {item.region !== 'vn' && (
+                            <span className="num-tabular font-medium text-[var(--accent-text)]">
+                              {item.importance_score}đ
+                            </span>
+                          )}
+                          <span className="num-tabular">{formatUpdatedAtVi(item.updated_at)}</span>
+                        </div>
+                      </div>
+
+                      <h2
+                        className={`line-clamp-2 font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)] ${
+                          isHeroLead ? 'text-[18px]' : 'text-[14.5px]'
+                        }`}
+                      >
+                        {item.headline_vi}
+                      </h2>
+
+                      <p
+                        className={`text-[12.5px] leading-relaxed text-[var(--text-secondary)] ${
+                          isHeroLead ? 'line-clamp-3' : 'line-clamp-2'
+                        }`}
+                      >
+                        {item.summary_vi}
+                      </p>
+
+                      {needsRefresh(item) && (
+                        <span className="inline-flex w-fit items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--sem-warning)]">
+                          <TriangleAlert size={10} />
+                          <span>Cần làm lại</span>
+                        </span>
+                      )}
+
+                      <div
+                        className="mt-auto flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-hairline)] pt-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={interestBusyId === item.id || isBusy || bulkBusy || isBulkTaskRunning}
+                            aria-pressed={Boolean(item.is_interest)}
+                            onClick={() => void handleToggleInterest(item.id, !item.is_interest)}
+                            aria-label={item.is_interest ? 'Bỏ quan tâm' : 'Đánh dấu quan tâm'}
+                            className={`inline-flex h-7 items-center gap-1 rounded-[6px] border px-2 text-[11px] font-medium disabled:opacity-50 ${
+                              item.is_interest
+                                ? 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <Bookmark size={12} className={item.is_interest ? 'fill-current' : ''} />
+                          </button>
+
+                          {commentsPlatform && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeepDiveError(null);
+                                setDrawerInitialScroll('comments');
+                                setDrawerClusterId(item.id);
+                              }}
+                              aria-label="Mở bình luận"
+                              className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-text)]"
+                            >
+                              <MessageSquare size={12} />
+                              {item.comments && item.comments.length > 0 && (
+                                <span className="num-tabular">{item.comments.length}</span>
+                              )}
+                            </button>
+                          )}
+
+                          {item.status !== 'published' && (
+                            <button
+                              type="button"
+                              disabled={isBusy || bulkBusy || isBulkTaskRunning}
+                              onClick={() => void handleModerate(item.id, 'published')}
+                              className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] px-2 text-[11px] font-medium text-[var(--sem-positive)] hover:opacity-90 disabled:opacity-50"
+                            >
+                              <Check size={12} />
+                              <span>Duyệt</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <ActionMenu
+                          size="sm"
+                          hideChevron
+                          ariaLabel="Thao tác khác"
+                          icon={<MoreHorizontal size={14} strokeWidth={1.75} />}
+                          disabled={isBusy || bulkBusy || isBulkTaskRunning}
+                          items={[
+                            ...(item.status !== 'pending'
+                              ? [
+                                  {
+                                    key: 'pending',
+                                    label: 'Chuyển Chờ duyệt',
+                                    icon: <Clock size={13} strokeWidth={1.5} />,
+                                    onSelect: () => void handleModerate(item.id, 'pending'),
+                                  },
+                                ]
+                              : []),
+                            ...(item.status !== 'hidden'
+                              ? [
+                                  {
+                                    key: 'hide',
+                                    label: 'Ẩn nhanh',
+                                    icon: <EyeOff size={13} strokeWidth={1.5} />,
+                                    danger: true,
+                                    onSelect: () => void handleModerate(item.id, 'hidden'),
+                                  },
+                                ]
+                              : []),
+                            ...(interestOnly
+                              ? [
+                                  {
+                                    key: 'delete',
+                                    label: 'Xóa vĩnh viễn',
+                                    icon: <Trash2 size={13} strokeWidth={1.5} />,
+                                    danger: true,
+                                    separatorBefore: true,
+                                    onSelect: () =>
+                                      void handleDeleteCluster(item.id, item.headline_vi),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  </article>
+                );
+              }
 
               return (
                 <article

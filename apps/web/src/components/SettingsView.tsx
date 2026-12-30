@@ -908,19 +908,24 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       )}
 
       {/* Group 1: Data Source & Schedule */}
+      {matchSection('nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses backfill github token') && (
       <CollapsibleSection
         title="Nguồn dữ liệu & Lịch quét"
         description={`GoodAIList ${maxPages} trang · tối đa ${maxAnalysesPerRun} repo/lượt · lịch ${syncCron}`}
         icon={<Database size={16} strokeWidth={1.5} />}
         badge={sectionPill(`${maxPages} trang · ${tz}`)}
-        open={isSectionOpen('data', 'nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses')}
+        open={isSectionOpen('data', 'nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses backfill github token')}
         onToggle={() => toggleSection('data')}
       >
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
-            <label htmlFor="max-pages" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              GOODAILIST_MAX_PAGES
+            <label htmlFor="max-pages" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>GOODAILIST_MAX_PAGES</span>
+              <HelpTip
+                title="Số trang GoodAIList mỗi lượt"
+                hint="Mỗi trang chứa khoảng 100 repo. Tăng lên 3–5 nếu muốn bao phủ rộng hơn danh sách mới."
+              />
             </label>
             <input
               id="max-pages"
@@ -937,8 +942,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="min-repos" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              GOODAILIST_MIN_REPOS
+            <label htmlFor="min-repos" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>GOODAILIST_MIN_REPOS</span>
+              <HelpTip
+                title="Ngưỡng an toàn tối thiểu"
+                hint="Nếu endpoint trả về ít hơn số repo này, hệ thống coi như phản hồi bất thường và không ghi đè dữ liệu cũ."
+              />
             </label>
             <input
               id="min-repos"
@@ -955,14 +964,18 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="max-analyses" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Tối đa repo phân tích/lần (1–30)
+            <label htmlFor="max-analyses" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Tối đa repo phân tích/lần (1–60)</span>
+              <HelpTip
+                title="Trần phân tích repo mỗi lượt sync"
+                hint="Giới hạn số repo mới/release mới được đẩy qua AI trong 1 lượt cron để tránh quá tải Strata."
+              />
             </label>
             <input
               id="max-analyses"
               type="number"
               min={1}
-              max={30}
+              max={60}
               value={maxAnalysesPerRun}
               onChange={(e) => {
                 setMaxAnalysesPerRun(Number(e.target.value));
@@ -973,14 +986,18 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="idle-backfill" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Bù rảnh tối đa (0–20)
+            <label htmlFor="idle-backfill" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Bù rảnh tối đa (0–40)</span>
+              <HelpTip
+                title="Phân tích bù khi ít repo mới"
+                hint="Nếu lượt sync có ít hơn trần phân tích, hệ thống sẽ tự lấy thêm tối đa N repo cũ chưa được AI phân tích để làm đầy bản tin."
+              />
             </label>
             <input
               id="idle-backfill"
               type="number"
               min={0}
-              max={20}
+              max={40}
               value={idleBackfillCount}
               onChange={(e) => {
                 setIdleBackfillCount(Number(e.target.value));
@@ -993,8 +1010,13 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1">
-            <label htmlFor="sync-cron" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              SYNC_CRON (cách nhau bằng dấu ;)
+            <label htmlFor="sync-cron" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>SYNC_CRON (cách nhau bằng dấu ;)</span>
+              <HelpTip
+                title="Lịch chạy sync Repo tự động"
+                hint="Dùng cú pháp cron 5 trường. Có thể khai báo nhiều khung giờ cách nhau bằng dấu chấm phẩy (;)."
+                steps={['Mặc định: 30 5 * * *; 1 12 * * *; 1 15 * * * (05:30, 12:01, 15:01).']}
+              />
             </label>
             <input
               id="sync-cron"
@@ -1010,8 +1032,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="tz-input" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Múi giờ (TZ)
+            <label htmlFor="tz-input" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Múi giờ (TZ)</span>
+              <HelpTip
+                title="Múi giờ hệ thống"
+                hint="Dùng để tính lịch cron và hiển thị ngày giờ trên bản tin (mặc định Asia/Ho_Chi_Minh)."
+              />
             </label>
             <input
               id="tz-input"
@@ -1027,6 +1053,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         </div>
 
         <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
               <input
                 type="checkbox"
@@ -1039,6 +1066,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
               />
               <span>Chỉ lấy repo gắn nhãn NEW khi sync tự động</span>
             </label>
+            <HelpTip
+              title="Lọc nhanh nhãn NEW"
+              hint="Bật để ưu tiên repo mới xuất hiện trên bảng xếp hạng. Tắt nếu muốn quét rộng cả các repo cũ có thay đổi."
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
             <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
               <input
                 type="checkbox"
@@ -1049,26 +1082,40 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 }}
                 className="h-4 w-4 accent-[var(--accent)]"
               />
-            <span>Kiểm tra Git tags nếu repo không có GitHub Releases</span>
-          </label>
+              <span>Kiểm tra Git tags nếu repo không có GitHub Releases</span>
+            </label>
+            <HelpTip
+              title="Theo dõi phiên bản qua Git tags"
+              hint="Một số repo chỉ gắn tag mà không tạo trang Release. Bật tùy chọn này giúp phát hiện phiên bản mới nhưng tốn thêm 1 request GitHub API/repo."
+            />
+          </div>
         </div>
 
         {settings && (
-          <SecretField
-            id="github-token"
-            label="GITHUB_TOKEN (Fine-grained PAT public read-only)"
-            secret={settings.secrets.GITHUB_TOKEN}
-            draftValue={githubTokenDraft}
-            markedClear={clearGithubToken}
-            onChangeDraft={(v) => {
-              setGithubTokenDraft(v);
-              markDirty();
-            }}
-            onToggleClear={() => {
-              setClearGithubToken((c) => !c);
-              markDirty();
-            }}
-          />
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <span>Tăng hạn mức GitHub API (60 → 5,000 req/giờ)</span>
+              <HelpTip
+                title="GitHub Fine-grained PAT"
+                hint="Không cần quyền ghi — chỉ cần chọn Public Repositories (read-only) để quét README, stars và release ổn định hơn."
+              />
+            </div>
+            <SecretField
+              id="github-token"
+              label="GITHUB_TOKEN (Fine-grained PAT public read-only)"
+              secret={settings.secrets.GITHUB_TOKEN}
+              draftValue={githubTokenDraft}
+              markedClear={clearGithubToken}
+              onChangeDraft={(v) => {
+                setGithubTokenDraft(v);
+                markDirty();
+              }}
+              onToggleClear={() => {
+                setClearGithubToken((c) => !c);
+                markDirty();
+              }}
+            />
+          </div>
         )}
 
         <DirectoryEndpointsManager
@@ -1099,20 +1146,26 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           />
         </div>
       </CollapsibleSection>
+      )}
 
       {/* Group 2: AI Engine & Strata */}
+      {matchSection('ai engine strata analyzer chain model concurrency max tokens timeout vision factcheck tu kiem chung') && (
       <CollapsibleSection
         title="AI Engine & Strata"
         description={`Chuỗi: ${chain.join(' → ')} · Model: ${strataModel || 'chưa đặt'}`}
         icon={<Cpu size={16} strokeWidth={1.5} />}
         badge={sectionPill(strataModel || 'Chưa đặt', Boolean(strataModel))}
-        open={openSections.ai}
+        open={isSectionOpen('ai', 'ai engine strata analyzer chain model concurrency max tokens timeout vision factcheck tu kiem chung')}
         onToggle={() => toggleSection('ai')}
       >
 
         <div className="space-y-2">
-          <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-            Thứ tự ưu tiên ANALYZER_CHAIN
+          <div className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+            <span>Thứ tự ưu tiên ANALYZER_CHAIN</span>
+            <HelpTip
+              title="Chuỗi dự phòng AI Engine"
+              hint="Hệ thống thử lần lượt từ engine số 1. Nếu engine trước lỗi hoặc không phản hồi, tự chuyển sang engine kế tiếp."
+            />
           </div>
           <div className="flex flex-wrap gap-2">
             {ALL_ENGINES.map((eng) => {
@@ -1166,8 +1219,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1">
-            <label htmlFor="strata-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              STRATA_BASE_URL
+            <label htmlFor="strata-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>STRATA_BASE_URL</span>
+              <HelpTip
+                title="Địa chỉ API Strata (OpenAI-compatible)"
+                hint="Đường dẫn gốc kết thúc bằng /v1 (ví dụ http://10.170.112.115:8889/v1)."
+              />
             </label>
             <input
               id="strata-url"
@@ -1182,8 +1239,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="strata-model" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              STRATA_MODEL
+            <label htmlFor="strata-model" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>STRATA_MODEL</span>
+              <HelpTip
+                title="Tên model đang load trên Strata"
+                hint="Bấm nút Quét model để lấy đúng ID model đang chạy trên server tránh lỗi 404 model."
+              />
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -1256,8 +1317,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
-            <label htmlFor="strata-conc" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              STRATA_MAX_CONCURRENCY
+            <label htmlFor="strata-conc" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>STRATA_MAX_CONCURRENCY</span>
+              <HelpTip
+                title="Số request đồng thời tới Strata"
+                hint="Đặt 1 nếu GPU chỉ có 1 slot xử lý tuần tự để tránh tranh VRAM và tăng tỷ lệ trúng KV cache."
+              />
             </label>
             <input
               id="strata-conc"
@@ -1301,8 +1366,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="strata-conn" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Connect timeout (ms)
+            <label htmlFor="strata-conn" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Connect timeout (ms)</span>
+              <HelpTip
+                title="Thời gian chờ mở kết nối"
+                hint="Nếu Strata không phản hồi TCP trong thời gian này, hệ thống coi như offline để fallback nhanh (mặc định 3000 ms)."
+              />
             </label>
             <input
               id="strata-conn"
@@ -1319,8 +1388,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="strata-read" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Read timeout (ms)
+            <label htmlFor="strata-read" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Read timeout (ms)</span>
+              <HelpTip
+                title="Thời gian chờ sinh xong văn bản"
+                hint="Các bài phân tích dài hoặc model suy luận cần 120000–240000 ms (2–4 phút)."
+              />
             </label>
             <input
               id="strata-read"
@@ -1379,18 +1452,24 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           />
         </label>
 
-        <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
-          <input
-            type="checkbox"
-            checked={enableAiFactcheck}
-            onChange={(e) => {
-              setEnableAiFactcheck(e.target.checked);
-              markDirty();
-            }}
-            className="h-4 w-4 rounded border-[var(--border-strong)]"
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={enableAiFactcheck}
+              onChange={(e) => {
+                setEnableAiFactcheck(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 rounded border-[var(--border-strong)]"
+            />
+            <span>Bật lượt tự kiểm chứng AI (ENABLE_AI_FACTCHECK) cho bài Fit từ 75 trở lên</span>
+          </label>
+          <HelpTip
+            title="Lượt AI tự phản biện số liệu"
+            hint="Chạy thêm 1 vòng rà soát số liệu và claims cho các bài repo điểm cao (>=75). Giảm ảo giác nhưng tốn gần gấp đôi thời gian phân tích bài đó."
           />
-          <span>Bật lượt tự kiểm chứng AI (ENABLE_AI_FACTCHECK) cho bài Fit từ 75 trở lên</span>
-        </label>
+        </div>
 
         <TestButtonWithResult
           target="strata"
@@ -1401,21 +1480,27 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           onTest={handleTest}
         />
       </CollapsibleSection>
+      )}
 
       {/* Group 3: Agent Bridge */}
+      {matchSection('agent bridge linux host mock http token hermes agy opencode') && (
       <CollapsibleSection
         title="Agent Bridge (Linux host)"
         description={`Chế độ ${bridgeMode} · ${bridgeUrl || 'chưa đặt URL'}`}
         icon={<Server size={16} strokeWidth={1.5} />}
         badge={sectionPill(bridgeMode, bridgeMode === 'http')}
-        open={openSections.bridge}
+        open={isSectionOpen('bridge', 'agent bridge linux host mock http token hermes agy opencode')}
         onToggle={() => toggleSection('bridge')}
       >
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1">
-            <label htmlFor="bridge-mode" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              BRIDGE_MODE
+            <label htmlFor="bridge-mode" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>BRIDGE_MODE</span>
+              <HelpTip
+                title="Chế độ cầu nối CLI"
+                hint="Chọn mock khi chạy local dev trên Windows. Chọn http khi triển khai trên NAS/Linux có chạy dịch vụ radar-agent-bridge."
+              />
             </label>
             <select
               id="bridge-mode"
@@ -1432,8 +1517,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="bridge-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              AGENT_BRIDGE_URL
+            <label htmlFor="bridge-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>AGENT_BRIDGE_URL</span>
+              <HelpTip
+                title="URL của Agent Bridge"
+                hint="Địa chỉ nội bộ dịch vụ cầu nối chạy CLI hermes / agy / opencode (mặc định cổng 8991)."
+              />
             </label>
             <input
               id="bridge-url"
@@ -1449,21 +1538,30 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         </div>
 
         {settings && (
-          <SecretField
-            id="bridge-token"
-            label="AGENT_BRIDGE_TOKEN"
-            secret={settings.secrets.AGENT_BRIDGE_TOKEN}
-            draftValue={bridgeTokenDraft}
-            markedClear={clearBridgeToken}
-            onChangeDraft={(v) => {
-              setBridgeTokenDraft(v);
-              markDirty();
-            }}
-            onToggleClear={() => {
-              setClearBridgeToken((c) => !c);
-              markDirty();
-            }}
-          />
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <span>Bearer token xác thực giữa API và Bridge</span>
+              <HelpTip
+                title="AGENT_BRIDGE_TOKEN"
+                hint="Phải khớp chính xác với biến môi trường của service radar-agent-bridge trên Linux host."
+              />
+            </div>
+            <SecretField
+              id="bridge-token"
+              label="AGENT_BRIDGE_TOKEN"
+              secret={settings.secrets.AGENT_BRIDGE_TOKEN}
+              draftValue={bridgeTokenDraft}
+              markedClear={clearBridgeToken}
+              onChangeDraft={(v) => {
+                setBridgeTokenDraft(v);
+                markDirty();
+              }}
+              onToggleClear={() => {
+                setClearBridgeToken((c) => !c);
+                markDirty();
+              }}
+            />
+          </div>
         )}
 
         <TestButtonWithResult
@@ -1475,8 +1573,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           onTest={handleTest}
         />
       </CollapsibleSection>
+      )}
 
       {/* Group 4: Notifications & Auth */}
+      {matchSection('thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook') && (
       <CollapsibleSection
         title="Thông báo, Vercel, Telegram & Xác thực"
         description={`Vercel: ${vercelAutoPublish ? 'tự động' : 'thủ công'} · Telegram: ${telegramBroadcastEnabled ? 'bật' : 'tắt'} · Auth: ${settings?.values.AUTH_MODE ?? 'none'}`}
@@ -1485,39 +1585,54 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           telegramBroadcastEnabled || vercelAutoPublish ? 'Đang bật' : 'Tắt',
           telegramBroadcastEnabled || vercelAutoPublish,
         )}
-        open={isSectionOpen('notify', 'thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai')}
+        open={isSectionOpen('notify', 'thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook')}
         onToggle={() => toggleSection('notify')}
       >
 
-        <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-          <input
-            type="checkbox"
-            checked={enableNotify}
-            onChange={(e) => {
-              setEnableNotify(e.target.checked);
-              markDirty();
-            }}
-            className="h-4 w-4 accent-[var(--accent)]"
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={enableNotify}
+              onChange={(e) => {
+                setEnableNotify(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Bật gửi tóm tắt sáng qua Webhook / Hermes (ENABLE_HERMES_NOTIFY)</span>
+          </label>
+          <HelpTip
+            title="Thông báo qua Webhook"
+            hint="Gửi payload JSON tóm tắt sau mỗi lượt sync hoàn tất tới Discord / n8n / Hermes webhook."
           />
-          <span>Bật gửi tóm tắt sáng qua Webhook / Hermes (ENABLE_HERMES_NOTIFY)</span>
-        </label>
+        </div>
 
         {settings && (
-          <SecretField
-            id="webhook-url"
-            label="WEBHOOK_URL"
-            secret={settings.secrets.WEBHOOK_URL}
-            draftValue={webhookUrlDraft}
-            markedClear={clearWebhookUrl}
-            onChangeDraft={(v) => {
-              setWebhookUrlDraft(v);
-              markDirty();
-            }}
-            onToggleClear={() => {
-              setClearWebhookUrl((c) => !c);
-              markDirty();
-            }}
-          />
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <span>Endpoint nhận POST JSON</span>
+              <HelpTip
+                title="WEBHOOK_URL"
+                hint="Dán URL webhook đích (lưu dạng secret, được ẩn ký tự sau khi lưu)."
+              />
+            </div>
+            <SecretField
+              id="webhook-url"
+              label="WEBHOOK_URL"
+              secret={settings.secrets.WEBHOOK_URL}
+              draftValue={webhookUrlDraft}
+              markedClear={clearWebhookUrl}
+              onChangeDraft={(v) => {
+                setWebhookUrlDraft(v);
+                markDirty();
+              }}
+              onToggleClear={() => {
+                setClearWebhookUrl((c) => !c);
+                markDirty();
+              }}
+            />
+          </div>
         )}
 
         <TestButtonWithResult
@@ -1644,8 +1759,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           )}
 
           <div className="space-y-1">
-            <label htmlFor="telegram-channel-id" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              TELEGRAM_CHANNEL_ID (@ten_kenh hoặc -100xxxxxxxxxx)
+            <label htmlFor="telegram-channel-id" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>TELEGRAM_CHANNEL_ID (@ten_kenh hoặc -100xxxxxxxxxx)</span>
+              <HelpTip
+                title="ID kênh Telegram nhận bản tin"
+                hint="Kênh công khai dùng @ten_kenh. Kênh riêng tư dùng ID số bắt đầu bằng -100 (lấy bằng cách forward 1 tin sang @userinfobot)."
+              />
             </label>
             <input
               id="telegram-channel-id"
@@ -1686,8 +1805,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             </label>
 
             <div className="space-y-1">
-              <label htmlFor="telegram-allowed-users" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                TELEGRAM_ALLOWED_USER_ID (whitelist ID số Telegram)
+              <label htmlFor="telegram-allowed-users" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+                <span>TELEGRAM_ALLOWED_USER_ID (whitelist ID số Telegram)</span>
+                <HelpTip
+                  title="Danh sách tài khoản được phép nạp link"
+                  hint="Chỉ những User ID Telegram liệt kê tại đây mới gửi link cho bot xử lý. Ngăn người lạ lạm dụng quota Strata."
+                />
               </label>
               <input
                 id="telegram-allowed-users"
@@ -1856,8 +1979,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </label>
 
           <div className="space-y-1.5">
-            <label htmlFor="weekly-ai-cron" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              WEEKLY_AI_CRON (múi giờ {tz})
+            <label htmlFor="weekly-ai-cron" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>WEEKLY_AI_CRON (múi giờ {tz})</span>
+              <HelpTip
+                title="Lịch chạy Biên tập AI Infographic Tuần"
+                hint="Dùng cú pháp cron 5 trường. Bấm nhanh các nút gợi ý bên dưới (Chủ nhật 07:00, Thứ 2 06:30, hoặc mỗi ngày 06:00)."
+              />
             </label>
             <input
               id="weekly-ai-cron"
@@ -1922,8 +2049,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           )}
         </div>
       </CollapsibleSection>
+      )}
 
       {/* Group 5: AI News Pipeline & Sources */}
+      {matchSection('tin tuc ai nguon rss youtube reddit nguong ttl kho tho horizon markdown profile') && (
       <CollapsibleSection
         title="Tin tức AI & Nguồn tin"
         description={`Lịch: ${newsCron} · ${newsMaxClusters} cụm/lượt · ${videoMaxPerRun} video/lượt`}
@@ -2006,27 +2135,38 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         onTestRsshub={() => void handleTest('rsshub')}
         youtubeApiKeySlot={
           settings ? (
-            <SecretField
-              id="youtube-api-key"
-              label="YOUTUBE_API_KEY (YouTube Data API v3 — tùy chọn lấy comments/video)"
-              secret={settings.secrets.YOUTUBE_API_KEY}
-              draftValue={youtubeApiKeyDraft}
-              markedClear={clearYoutubeApiKey}
-              onChangeDraft={(v) => {
-                setYoutubeApiKeyDraft(v);
-                markDirty();
-              }}
-              onToggleClear={() => {
-                setClearYoutubeApiKey((c) => !c);
-                markDirty();
-              }}
-            />
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                <span>Tùy chọn lấy bình luận &amp; metadata YouTube</span>
+                <HelpTip
+                  title="YOUTUBE_API_KEY"
+                  hint="Tạo trên Google Cloud Console (bật YouTube Data API v3). Nếu để trống, hệ thống vẫn lấy được video qua Atom feed & transcript."
+                />
+              </div>
+              <SecretField
+                id="youtube-api-key"
+                label="YOUTUBE_API_KEY (YouTube Data API v3 — tùy chọn lấy comments/video)"
+                secret={settings.secrets.YOUTUBE_API_KEY}
+                draftValue={youtubeApiKeyDraft}
+                markedClear={clearYoutubeApiKey}
+                onChangeDraft={(v) => {
+                  setYoutubeApiKeyDraft(v);
+                  markDirty();
+                }}
+                onToggleClear={() => {
+                  setClearYoutubeApiKey((c) => !c);
+                  markDirty();
+                }}
+              />
+            </div>
           ) : null
         }
         />
       </CollapsibleSection>
+      )}
 
       {/* Group 6: Obsidian (AISSUbuntu · Local REST API) */}
+      {matchSection('obsidian vault rest api aissubuntu graph note') && (
       <CollapsibleSection
         title="Obsidian (AISSUbuntu · Local REST API)"
         description={obsidianApiUrl || 'Chưa cấu hình URL Local REST API'}
@@ -2092,8 +2232,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="obsidian-vault-folder" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              OBSIDIAN_VAULT_FOLDER
+            <label htmlFor="obsidian-vault-folder" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>OBSIDIAN_VAULT_FOLDER</span>
+              <HelpTip
+                title="Thư mục gốc trong Obsidian Vault"
+                hint="Mọi ghi chú tin tức và repo xuất sang Obsidian sẽ nằm gọn trong thư mục con này (mặc định RepoRadar)."
+              />
             </label>
             <input
               id="obsidian-vault-folder"
@@ -2127,18 +2271,24 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           />
         )}
 
-        <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-          <input
-            type="checkbox"
-            checked={obsidianAutoSync}
-            onChange={(e) => {
-              setObsidianAutoSync(e.target.checked);
-              markDirty();
-            }}
-            className="h-4 w-4 accent-[var(--accent)]"
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={obsidianAutoSync}
+              onChange={(e) => {
+                setObsidianAutoSync(e.target.checked);
+                markDirty();
+              }}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Tự động đồng bộ tin &amp; repo mới sang Obsidian sau mỗi lượt quét (OBSIDIAN_AUTO_SYNC)</span>
+          </label>
+          <HelpTip
+            title="Đồng bộ tự động Obsidian"
+            hint="Khi bật, mỗi lần hoàn tất quét tin hoặc repo mới hệ thống sẽ tự đẩy note Markdown sang máy chủ Obsidian."
           />
-          <span>Tự động đồng bộ tin &amp; repo mới sang Obsidian sau mỗi lượt quét (OBSIDIAN_AUTO_SYNC)</span>
-        </label>
+        </div>
 
         <TestButtonWithResult
           target="obsidian"
@@ -2168,8 +2318,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           </div>
         )}
       </CollapsibleSection>
+      )}
 
       {/* Group 7: MCP Server API */}
+      {matchSection('mcp server api agent token claude antigravity') && (
       <CollapsibleSection
         title="MCP Server API (AI Agents)"
         description="Cho phép Antigravity / Claude Code tra cứu thẳng tin tức, repo, tổng kết tuần & kịch bản video"
@@ -2326,23 +2478,50 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 markDirty();
               }}
             />
-            <button
-              type="button"
-              onClick={() => {
-                const bytes = new Uint8Array(18);
-                crypto.getRandomValues(bytes);
-                const tok = `rr_mcp_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
-                setMcpApiTokenDraft(tok);
-                setClearMcpApiToken(false);
-                markDirty();
-              }}
-              className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)]"
-            >
-              <span>Tạo token ngẫu nhiên</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const bytes = new Uint8Array(18);
+                  crypto.getRandomValues(bytes);
+                  const tok = `rr_mcp_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+                  setMcpApiTokenDraft(tok);
+                  setClearMcpApiToken(false);
+                  markDirty();
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)]"
+              >
+                <span>Tạo token ngẫu nhiên</span>
+              </button>
+              <HelpTip
+                title="Bảo mật MCP_API_TOKEN"
+                hint="Bắt buộc đặt token riêng khi mở RepoRadar ngoài LAN. Trình client gửi qua header Authorization: Bearer <token>."
+              />
+            </div>
           </div>
         )}
       </CollapsibleSection>
+      )}
+
+      {qNorm &&
+        !matchSection('nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses backfill github token') &&
+        !matchSection('ai engine strata analyzer chain model concurrency max tokens timeout vision factcheck tu kiem chung') &&
+        !matchSection('agent bridge linux host mock http token hermes agy opencode') &&
+        !matchSection('thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook') &&
+        !matchSection('tin tuc ai nguon rss youtube reddit nguong ttl kho tho horizon markdown profile') &&
+        !matchSection('obsidian vault rest api aissubuntu graph note') &&
+        !matchSection('mcp server api agent token claude antigravity') && (
+          <div className="flex flex-col items-center gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-8 text-center text-[13px] text-[var(--text-muted)]">
+            <p>Không tìm thấy mục cài đặt nào khớp “{settingsSearch.trim()}”.</p>
+            <button
+              type="button"
+              onClick={() => setSettingsSearch('')}
+              className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)]"
+            >
+              Xóa từ khóa tìm kiếm
+            </button>
+          </div>
+        )}
 
       {/* Sticky Bottom Save / Cancel Bar */}
       <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border-t border-[var(--border-strong)] bg-[var(--bg-card)] px-4 py-3 shadow-lg">

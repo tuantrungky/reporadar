@@ -55,9 +55,9 @@ describe('Chặng 5A-lite Bước 3: News Settings & Scheduler', () => {
     expect(UpdateSettingsSchema.safeParse({ NEWS_CRON: 'not-a-cron' }).success).toBe(false);
     expect(UpdateSettingsSchema.safeParse({ NEWS_CRON: '30 5 * * *; invalid' }).success).toBe(false);
     expect(UpdateSettingsSchema.safeParse({ NEWS_MAX_CLUSTERS_PER_RUN: 0 }).success).toBe(false);
-    expect(UpdateSettingsSchema.safeParse({ NEWS_MAX_CLUSTERS_PER_RUN: 21 }).success).toBe(false);
+    expect(UpdateSettingsSchema.safeParse({ NEWS_MAX_CLUSTERS_PER_RUN: 61 }).success).toBe(false);
     expect(UpdateSettingsSchema.safeParse({ VIDEO_MAX_PER_RUN: -1 }).success).toBe(false);
-    expect(UpdateSettingsSchema.safeParse({ VIDEO_MAX_PER_RUN: 13 }).success).toBe(false);
+    expect(UpdateSettingsSchema.safeParse({ VIDEO_MAX_PER_RUN: 31 }).success).toBe(false);
 
     const good = UpdateSettingsSchema.safeParse({
       NEWS_ENABLED: false,

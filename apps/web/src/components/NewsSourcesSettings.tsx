@@ -169,7 +169,7 @@ export function NewsSourcesSettings({
   );
   const normalizedEditMaxItems = Math.max(
     0,
-    Math.min(50, Math.round(Number.isFinite(editMaxItems) ? editMaxItems : 10)),
+    Math.min(100, Math.round(Number.isFinite(editMaxItems) ? editMaxItems : 10)),
   );
 
   const isSourceEditDirty = useMemo(() => {
@@ -375,7 +375,7 @@ export function NewsSourcesSettings({
   };
 
   const handleUpdateMaxItems = async (src: NewsSourceItem, nextVal: number) => {
-    const clamped = Math.max(0, Math.min(50, Math.round(Number.isFinite(nextVal) ? nextVal : 10)));
+    const clamped = Math.max(0, Math.min(100, Math.round(Number.isFinite(nextVal) ? nextVal : 10)));
     if ((src.max_items_per_run ?? 10) === clamped) return;
     setBusySourceId(src.id);
     setSourceError(null);
@@ -471,43 +471,50 @@ export function NewsSourcesSettings({
     <Wrapper className={wrapperClass}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
         {!embedded ? (
-          <div className="flex items-center gap-2">
-            <Newspaper size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-              Cài đặt Tin tức AI
-            </h2>
-          </div>
-        ) : (
-          <span className="text-[12px] text-[var(--text-muted)]">
-            {timeEstimate.activeCount}/{sources.length} nguồn đang bật · quota {timeEstimate.totalQuota} tin/lượt
-          </span>
-        )}
+          <>
+            <div className="flex items-center gap-2">
+              <Newspaper size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+              <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                Cài đặt Tin tức AI
+              </h2>
+            </div>
 
-        <div className="flex items-center gap-2">
-          {syncing && (
-            <button
-              type="button"
-              onClick={() => void stopNewsSync()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
-            >
-              <Square size={12} strokeWidth={2} />
-              <span>Dừng quét</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleNewsSync}
-            disabled={syncing}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-          >
-            {syncing ? (
-              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-            ) : (
-              <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            )}
-            <span>{syncing ? 'Đang quét tin…' : 'Quét tin ngay'}</span>
-          </button>
-        </div>
+            <div className="flex items-center gap-2">
+              {syncing && (
+                <button
+                  type="button"
+                  onClick={() => void stopNewsSync()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
+                >
+                  <Square size={12} strokeWidth={2} />
+                  <span>Dừng quét</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleNewsSync}
+                disabled={syncing}
+                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+              >
+                {syncing ? (
+                  <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
+                ) : (
+                  <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+                )}
+                <span>{syncing ? 'Đang quét tin…' : 'Quét tin ngay'}</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+            <span className="text-[12px] text-[var(--text-muted)]">
+              {timeEstimate.activeCount}/{sources.length} nguồn đang bật · quota {timeEstimate.totalQuota} tin/lượt
+            </span>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Chạy hoặc dừng quét tin tại tab Quốc tế / Việt Nam hoặc Hệ thống &amp; Logs.
+            </span>
+          </div>
+        )}
       </div>
 
       {syncToast && (
@@ -525,20 +532,31 @@ export function NewsSourcesSettings({
 
       {/* Pipeline config fields (saved via main Save Settings button) */}
       <div className="space-y-3">
-        <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-          <input
-            type="checkbox"
-            checked={newsEnabled}
-            onChange={(e) => onChangeNewsEnabled(e.target.checked)}
-            className="h-4 w-4 accent-[var(--accent)]"
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
+            <input
+              type="checkbox"
+              checked={newsEnabled}
+              onChange={(e) => onChangeNewsEnabled(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span>Bật lịch quét Tin tức AI tự động (NEWS_ENABLED)</span>
+          </label>
+          <HelpTip
+            title="Lịch quét tin tự động"
+            hint="Khi tắt, hệ thống ngừng chạy cron nền cho RSS/YouTube/Reddit nhưng bạn vẫn quét thủ công được."
           />
-          <span>Bật lịch quét Tin tức AI tự động (NEWS_ENABLED)</span>
-        </label>
+        </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-1">
-            <label htmlFor="news-cron" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              NEWS_CRON (mặc định 2 lượt/ngày)
+            <label htmlFor="news-cron" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>NEWS_CRON</span>
+              <HelpTip
+                title="Biểu thức lịch quét tin"
+                hint="Gồm 5 trường cron chuẩn (phút giờ ngày tháng thứ). Hỗ trợ nhiều khung giờ cách nhau bằng dấu chấm phẩy (;)."
+                steps={['Ví dụ: 30 5 * * *; 1 15 * * * = chạy lúc 05:30 và 15:01 mỗi ngày.']}
+              />
             </label>
             <input
               id="news-cron"
@@ -551,14 +569,18 @@ export function NewsSourcesSettings({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="news-max-clusters" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Cụm tin tối đa/lượt (1–20)
+            <label htmlFor="news-max-clusters" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Cụm tin tối đa/lượt (1–60)</span>
+              <HelpTip
+                title="Trần cụm bài viết tóm tắt AI mỗi lượt"
+                hint="Số cụm bài viết tối đa đưa qua Strata mỗi lần quét (tin vượt trần vẫn nằm trong Kho tin thô để chọn thêm)."
+              />
             </label>
             <input
               id="news-max-clusters"
               type="number"
               min={1}
-              max={20}
+              max={60}
               value={newsMaxClusters}
               onChange={(e) => onChangeNewsMaxClusters(Number(e.target.value))}
               className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
@@ -566,14 +588,18 @@ export function NewsSourcesSettings({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="video-max-run" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Video tối đa/lượt (0–12)
+            <label htmlFor="video-max-run" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Video tối đa/lượt (0–30)</span>
+              <HelpTip
+                title="Trần video YouTube mỗi lượt"
+                hint="Đặt 0 nếu không muốn tự động tải transcript & tóm tắt video trong cron."
+              />
             </label>
             <input
               id="video-max-run"
               type="number"
               min={0}
-              max={12}
+              max={30}
               value={videoMaxPerRun}
               onChange={(e) => onChangeVideoMaxPerRun(Number(e.target.value))}
               className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
@@ -581,8 +607,12 @@ export function NewsSourcesSettings({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="news-max-age-hours" className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Tin mới tối đa (giờ, 12–720)
+            <label htmlFor="news-max-age-hours" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+              <span>Tin mới tối đa (giờ, 12–720)</span>
+              <HelpTip
+                title="Độ tuổi tối đa của tin được nạp"
+                hint="Chỉ lấy bài xuất bản trong vòng số giờ này (72h = 3 ngày, 168h = 7 ngày). Reddit có thể nới rộng hơn theo từng nguồn."
+              />
             </label>
             <input
               id="news-max-age-hours"
@@ -749,8 +779,12 @@ export function NewsSourcesSettings({
         </div>
 
         <div className="space-y-2 border-t border-[var(--border-hairline)] pt-3">
-          <label htmlFor="rsshub-base-url" className="text-[12px] font-medium text-[var(--text-secondary)]">
-            RSSHUB_BASE_URL (tùy chọn, dùng sidecar nội bộ cho YouTube &amp; Reddit)
+          <label htmlFor="rsshub-base-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
+            <span>RSSHUB_BASE_URL (tùy chọn, dùng sidecar nội bộ cho YouTube &amp; Reddit)</span>
+            <HelpTip
+              title="RSSHub nội bộ"
+              hint="Dịch vụ sidecar chuyển các nguồn hay chặn bot (Reddit, YouTube) sang RSS ổn định hơn. Để trống sẽ tự tải trực tiếp."
+            />
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -1062,7 +1096,7 @@ export function NewsSourcesSettings({
                             key={`${src.id}-${src.max_items_per_run ?? 10}`}
                             type="number"
                             min={0}
-                            max={50}
+                            max={100}
                             defaultValue={src.max_items_per_run ?? 10}
                             disabled={isBusy}
                             onBlur={(e) => void handleUpdateMaxItems(src, Number(e.target.value))}
@@ -1273,7 +1307,7 @@ export function NewsSourcesSettings({
                             id={`edit-src-max-${src.id}`}
                             type="number"
                             min={0}
-                            max={50}
+                            max={100}
                             value={editMaxItems}
                             onChange={(e) => setEditMaxItems(Number(e.target.value))}
                             className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"

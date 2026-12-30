@@ -102,7 +102,7 @@ describe('Settings & Secret Masking', () => {
     db.close();
   });
 
-  it('parses multi-window SYNC_CRON expressions and validates MAX_ANALYSES_PER_RUN (1..30)', () => {
+  it('parses multi-window SYNC_CRON expressions and validates MAX_ANALYSES_PER_RUN (1..60)', () => {
     expect(parseCronExpressions('30 5 * * *; 1 12 * * *; 1 15 * * *')).toEqual([
       '30 5 * * *',
       '1 12 * * *',
@@ -123,7 +123,7 @@ describe('Settings & Secret Masking', () => {
     const badLowMax = UpdateSettingsSchema.safeParse({ MAX_ANALYSES_PER_RUN: 0 });
     expect(badLowMax.success).toBe(false);
 
-    const badHighMax = UpdateSettingsSchema.safeParse({ MAX_ANALYSES_PER_RUN: 31 });
+    const badHighMax = UpdateSettingsSchema.safeParse({ MAX_ANALYSES_PER_RUN: 61 });
     expect(badHighMax.success).toBe(false);
 
     const badLowTokens = UpdateSettingsSchema.safeParse({ STRATA_MAX_TOKENS: 512 });

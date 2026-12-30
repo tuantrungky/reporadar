@@ -96,7 +96,7 @@ const createSourceSchema = z.object({
   channel_id: z.string().trim().max(120).nullable().optional(),
   weight: z.number().min(0.1).max(5).optional(),
   sort_order: z.number().int().min(0).max(10000).optional(),
-  max_items_per_run: z.number().int().min(0).max(50).optional(),
+  max_items_per_run: z.number().int().min(0).max(100).optional(),
   enabled: enabledSchema.optional(),
   region: regionSchema,
 });
@@ -108,7 +108,7 @@ const updateSourceSchema = z.object({
   channel_id: z.string().trim().max(120).nullable().optional(),
   weight: z.number().min(0.1).max(5).optional(),
   sort_order: z.number().int().min(0).max(10000).optional(),
-  max_items_per_run: z.number().int().min(0).max(50).optional(),
+  max_items_per_run: z.number().int().min(0).max(100).optional(),
   enabled: enabledSchema.optional(),
   region: regionSchema.optional(),
 });
@@ -118,7 +118,7 @@ const reorderSourcesSchema = z.object({
 });
 
 const promoteRawItemsSchema = z.object({
-  ids: z.array(z.string().min(1)).min(1).max(20),
+  ids: z.array(z.string().min(1)).min(1).max(60),
 });
 
 const manualIngestSchema = z.object({
@@ -128,7 +128,7 @@ const manualIngestSchema = z.object({
 });
 
 const bulkClusterStatusSchema = z.object({
-  ids: z.array(z.string().min(1)).min(1).max(200),
+  ids: z.array(z.string().min(1)).min(1).max(500),
   status: clusterStatusSchema,
 });
 
@@ -1696,9 +1696,9 @@ export function createNewsRouter(
           ? reasonParamRaw
           : 'all';
       const q = (c.req.query('q') ?? '').trim().toLowerCase();
-      const limitRaw = Number.parseInt(c.req.query('limit') ?? '120', 10);
-      const limit = Number.isFinite(limitRaw) ? Math.min(300, Math.max(1, limitRaw)) : 120;
-      const fetchLimit = Math.max(limit, 300);
+      const limitRaw = Number.parseInt(c.req.query('limit') ?? '200', 10);
+      const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(1, limitRaw)) : 200;
+      const fetchLimit = Math.max(limit, 500);
 
       const sourceCounts = db
         .prepare(

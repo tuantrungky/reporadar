@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
@@ -26,6 +27,9 @@ import {
   publishSnapshotToVercel,
   renderDigestAsMarkdown,
 } from '../../../worker/publish/exporter.js';
+import { getCachedMarketSnapshot } from '../../../worker/widgets/market.js';
+import { fetchWeatherSnapshot } from '../../../worker/widgets/weather.js';
+import { sendTelegramBroadcast } from '../../../worker/telegram-broadcast.js';
 import { buildWeeklyDigest } from '../../../worker/publish/weekly.js';
 import {
   buildDeterministicWeeklyInfographic,
@@ -283,6 +287,91 @@ export function createApiRouter(
     const effective = getEffectiveConfig(db, config);
     const snap = getHealthSnapshot(effective);
 
+    // Real GoodAIList status from configured directory endpoints, cached count & latest sync run
+    const goodailistSvc = snap.services.find((s) => s.key === 'goodailist');
+    if (goodailistSvc) {
+      const enabledEndpoints = (effective.directoryEndpoints ?? []).filter((ep) => ep.enabled);
+      const dirCountRow = db
+        .prepare('SELECT COUNT(*) AS cnt FROM goodailist_cache')
+        .get() as { cnt: number } | undefined;
+      const dirCount = dirCountRow?.cnt ?? 0;
+      const latestSyncRow = db
+        .prepare('SELECT status, started_at FROM sync_runs ORDER BY started_at DESC LIMIT 1')
+        .get() as { status: string; started_at: string } | undefined;
+
+      goodailistSvc.latency_ms = undefined;
+      if (enabledEndpoints.length === 0) {
+        goodailistSvc.status = 'degraded';
+        goodailistSvc.detail = 'Chưa bật endpoint nguồn Kho GoodAIList nào.';
+      } else if (latestSyncRow?.status === 'failed') {
+        goodailistSvc.status = 'degraded';
+        goodailistSvc.detail = `${enabledEndpoints[0]!.name} · Lượt sync gần nhất lỗi (${dirCount} repo lưu kho)`;
+      } else {
+        goodailistSvc.status = effective.bridgeMode === 'mock' ? 'mock' : 'ok';
+        goodailistSvc.detail = `${enabledEndpoints.length} endpoint bật (${enabledEndpoints[0]!.name}) · ${dirCount} repo lưu kho`;
+      }
+    }
+
+    const integrations = [
+      {
+        key: 'vercel',
+        name: 'Vercel Publish',
+        enabled: Boolean(effective.vercelPublishUrl),
+        configured: Boolean(effective.vercelPublishUrl && effective.vercelPublishToken),
+        detail: effective.vercelAutoPublish
+          ? 'Tự động đẩy sau cron'
+          : effective.vercelPublishUrl
+            ? 'Xuất bản thủ công'
+            : 'Chưa cấu hình URL',
+      },
+      {
+        key: 'telegram',
+        name: 'Telegram Bot',
+        enabled: Boolean(effective.telegramBroadcastEnabled || effective.telegramIngestEnabled),
+        configured: Boolean(
+          effective.telegramBotToken &&
+            (effective.telegramChannelId || effective.telegramAllowedUserId),
+        ),
+        detail:
+          effective.telegramBroadcastEnabled && effective.telegramIngestEnabled
+            ? 'Broadcast + Nạp link'
+            : effective.telegramBroadcastEnabled
+              ? 'Broadcast sáng'
+              : effective.telegramIngestEnabled
+                ? 'Nạp link qua bot'
+                : 'Đang tắt',
+      },
+      {
+        key: 'obsidian',
+        name: 'Obsidian Vault',
+        enabled: Boolean(effective.obsidianEnabled),
+        configured: Boolean(effective.obsidianApiUrl && effective.obsidianApiKey),
+        detail: effective.obsidianEnabled
+          ? effective.obsidianAutoSync
+            ? 'Tự động đồng bộ'
+            : 'Đồng bộ thủ công'
+          : 'Đang tắt',
+      },
+      {
+        key: 'rsshub',
+        name: 'RSSHub',
+        enabled: Boolean(effective.rsshubBaseUrl),
+        configured: Boolean(effective.rsshubBaseUrl),
+        detail: effective.rsshubBaseUrl || 'Chưa cấu hình (tải nguồn trực tiếp)',
+      },
+      {
+        key: 'mcp',
+        name: 'MCP Server',
+        enabled: Boolean(effective.mcpEnabled),
+        configured: Boolean(effective.mcpEnabled),
+        detail: effective.mcpEnabled
+          ? effective.mcpApiToken
+            ? 'Đang bật (có Bearer token)'
+            : 'Đang bật (chưa đặt token)'
+          : 'Đang tắt',
+      },
+    ];
+
     // Strata runs live independently of BRIDGE_MODE=mock
     const strata = new StrataAnalyzer({
       baseUrl: effective.strataBaseUrl,
@@ -335,6 +424,7 @@ export function createApiRouter(
     }
     return c.json({
       ...snap,
+      integrations,
       schedule_times: formatCronScheduleTimes(effective.syncCron),
       max_analyses_per_run: effective.maxAnalysesPerRun,
       storage: getStorageStats(config.databasePath),
@@ -1377,6 +1467,221 @@ export function createApiRouter(
     }
     const result = await testSettingConnection(db, config, parsed.data.target);
     return c.json(result);
+  });
+
+  // --- Utility Widgets: Market (SJC / VCB USD / World XAU & XAG / VN Silver), Weather & Hot News ---
+  api.get('/widgets/market', async (c) => {
+    const force = c.req.query('refresh') === '1';
+    try {
+      const data = await getCachedMarketSnapshot({ force });
+      return c.json(data);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : 'Không tải được dữ liệu thị trường.' },
+        502,
+      );
+    }
+  });
+
+  api.get('/widgets/weather', async (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const force = c.req.query('refresh') === '1';
+    const rawLat = c.req.query('lat');
+    const rawLon = c.req.query('lon');
+    const qCity = c.req.query('city')?.trim() || undefined;
+    const lat = rawLat !== undefined ? Number(rawLat) : undefined;
+    const lon = rawLon !== undefined ? Number(rawLon) : undefined;
+    const hasCoords = Number.isFinite(lat) && Number.isFinite(lon);
+    const clientIp = extractClientIp(c, { trustProxy: Boolean(effective.trustProxy) });
+    try {
+      const data = await fetchWeatherSnapshot({
+        lat: hasCoords ? lat : undefined,
+        lon: hasCoords ? lon : undefined,
+        city: qCity,
+        clientIp,
+        locationSource: hasCoords ? 'gps' : undefined,
+        force,
+      });
+      return c.json(data);
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : 'Không tải được dữ liệu thời tiết.' },
+        502,
+      );
+    }
+  });
+
+  api.get('/widgets/hot-news', (c) => {
+    const nowIso = new Date().toISOString();
+    const newsRows = db
+      .prepare(
+        `SELECT id, region, headline_vi, importance_score, updated_at, source_links_json
+         FROM news_clusters
+         WHERE status = 'published'
+           AND safety_ok = 1
+           AND is_ai_slop_media = 0
+           AND COALESCE(is_interest, 0) = 0
+           AND expires_at >= ?
+         ORDER BY updated_at DESC, importance_score DESC
+         LIMIT 5`,
+      )
+      .all(nowIso) as Array<{
+      id: string;
+      region: string;
+      headline_vi: string;
+      importance_score: number;
+      updated_at: string;
+      source_links_json: string;
+    }>;
+
+    const items: Array<{
+      id: string;
+      kind: 'news' | 'repo';
+      region: 'intl' | 'vn' | 'repo';
+      title: string;
+      source: string;
+      score: number | null;
+      updated_at: string;
+    }> = newsRows.map((row) => {
+      let source = row.region === 'vn' ? 'Việt Nam' : 'Quốc tế';
+      try {
+        const links = JSON.parse(row.source_links_json || '[]') as Array<{ source_name?: string }>;
+        if (links[0]?.source_name) source = links[0].source_name;
+      } catch {
+        // keep default
+      }
+      return {
+        id: row.id,
+        kind: 'news',
+        region: row.region === 'vn' ? 'vn' : 'intl',
+        title: row.headline_vi,
+        source,
+        score: row.importance_score,
+        updated_at: row.updated_at,
+      };
+    });
+
+    if (items.length < 5) {
+      const repoRows = db
+        .prepare(
+          `SELECT id, full_name, description, stars_1d, last_seen_at
+           FROM repos
+           WHERE user_status != 'ignored'
+           ORDER BY is_new_badge DESC, stars_1d DESC, last_seen_at DESC
+           LIMIT ?`,
+        )
+        .all(5 - items.length) as Array<{
+        id: string;
+        full_name: string;
+        description: string;
+        stars_1d: number;
+        last_seen_at: string;
+      }>;
+      for (const r of repoRows) {
+        items.push({
+          id: r.id,
+          kind: 'repo',
+          region: 'repo',
+          title: `${r.full_name}${r.description ? ` — ${r.description}` : ''}`.slice(0, 140),
+          source: r.stars_1d > 0 ? `+${r.stars_1d} ★` : 'Repo',
+          score: r.stars_1d,
+          updated_at: r.last_seen_at,
+        });
+      }
+    }
+
+    return c.json({ items });
+  });
+
+  // --- Shoutouts (quick 200-char reader feedback -> SQLite + optional Telegram) ---
+  const shoutoutRateHits = new Map<string, number[]>();
+  const ShoutoutBodySchema = z.object({
+    message: z.string().trim().min(2, 'Nội dung tối thiểu 2 ký tự').max(200, 'Tối đa 200 ký tự'),
+    author: z.string().trim().max(40).optional(),
+    page: z.string().trim().max(60).optional(),
+    website: z.string().optional(),
+  });
+
+  api.get('/shoutouts', (c) => {
+    const items = db
+      .prepare('SELECT id, author, message, source, page, created_at FROM shoutouts ORDER BY created_at DESC LIMIT 50')
+      .all() as Array<{
+      id: string;
+      author: string;
+      message: string;
+      source: string;
+      page: string | null;
+      created_at: string;
+    }>;
+    const totalRow = db.prepare('SELECT COUNT(*) AS cnt FROM shoutouts').get() as { cnt: number };
+    return c.json({ items, total: totalRow?.cnt ?? items.length });
+  });
+
+  api.post('/shoutouts', async (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const ip = extractClientIp(c, { trustProxy: Boolean(effective.trustProxy) });
+    const now = Date.now();
+    const prevHits = (shoutoutRateHits.get(ip) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (prevHits.length >= 5) {
+      return c.json({ ok: false, error: 'Bạn gửi quá nhanh. Vui lòng thử lại sau ít phút.' }, 429);
+    }
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = ShoutoutBodySchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { ok: false, error: parsed.error.issues[0]?.message || 'Nội dung góp ý không hợp lệ.' },
+        400,
+      );
+    }
+
+    if (parsed.data.website && parsed.data.website.trim().length > 0) {
+      return c.json({ ok: true, id: 'ignored', telegram_sent: false });
+    }
+
+    prevHits.push(now);
+    shoutoutRateHits.set(ip, prevHits);
+
+    const id = `sh-${crypto.randomUUID().slice(0, 10)}`;
+    const author = parsed.data.author?.trim() || 'Ẩn danh';
+    const message = parsed.data.message.trim();
+    const page = parsed.data.page?.trim() || null;
+    const createdAt = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO shoutouts (id, author, message, source, page, created_at)
+       VALUES (?, ?, ?, 'nas', ?, ?)`,
+    ).run(id, author, message, page, createdAt);
+
+    let telegramSent = false;
+    const botToken = (effective.telegramBotToken ?? '').trim();
+    const firstAllowed = (effective.telegramAllowedUserId ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .find(Boolean);
+    const targetChatId = firstAllowed || (effective.telegramChannelId ?? '').trim();
+    if (botToken && targetChatId) {
+      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const html = [
+        '<b>Góp ý nhanh (RepoRadar NAS)</b>',
+        `Từ: <b>${esc(author)}</b>${page ? ` · mục ${esc(page)}` : ''}`,
+        '',
+        esc(message),
+      ].join('\n');
+      const tg = await sendTelegramBroadcast({ botToken, channelId: targetChatId, html });
+      telegramSent = tg.ok;
+    }
+
+    return c.json({ ok: true, id, telegram_sent: telegramSent }, 201);
+  });
+
+  api.delete('/shoutouts/:id', (c) => {
+    const id = c.req.param('id');
+    const res = db.prepare('DELETE FROM shoutouts WHERE id = ?').run(id);
+    if (res.changes === 0) {
+      return c.json({ ok: false, error: 'Not found' }, 404);
+    }
+    return c.json({ ok: true, id });
   });
 
   return api;

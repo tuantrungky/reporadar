@@ -6,18 +6,22 @@ import {
   History,
   ListOrdered,
   Loader2,
+  MessageSquare,
   Play,
   RefreshCw,
   RotateCw,
   ScrollText,
   Server,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
+  deleteShoutout,
   fetchNewsBulkTaskStatus,
   fetchNewsRuns,
   fetchNewsStatus,
+  fetchShoutouts,
   stopAllJobs,
   stopNewsBulkTask,
   stopNewsSync,
@@ -30,10 +34,12 @@ import type {
   NewsBulkTaskStatus,
   NewsSyncRun,
   NewsSyncStatus,
+  ShoutoutItem,
   SyncRun,
 } from '../types';
 import { formatDateTime } from '../utils/format';
 import { CollapsibleSection } from './CollapsibleSection';
+import { HelpTip } from './HelpTip';
 
 interface SystemLogsProps {
   health: HealthResponse | null;
@@ -186,9 +192,12 @@ export function SystemLogs({
   const [expandedNewsRunId, setExpandedNewsRunId] = useState<string | null>(null);
   const [bulkStatus, setBulkStatus] = useState<NewsBulkTaskStatus | null>(null);
   const [logTab, setLogTab] = useState<LogTabKey>('news_sync');
+  const [shoutouts, setShoutouts] = useState<ShoutoutItem[]>([]);
+  const [shoutoutTotal, setShoutoutTotal] = useState(0);
+  const [deletingShoutoutId, setDeletingShoutoutId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
-  const SYS_SECTION_KEYS = ['tasks', 'queue', 'services', 'repo_history', 'news_history', 'logs'] as const;
+  const SYS_SECTION_KEYS = ['tasks', 'queue', 'services', 'repo_history', 'news_history', 'logs', 'shoutouts'] as const;
   type SysSectionKey = (typeof SYS_SECTION_KEYS)[number];
   const [openSections, setOpenSections] = useState<Record<SysSectionKey, boolean>>({
     tasks: true,
@@ -197,6 +206,7 @@ export function SystemLogs({
     repo_history: false,
     news_history: false,
     logs: false,
+    shoutouts: false,
   });
   const toggleSection = (key: SysSectionKey) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -210,6 +220,7 @@ export function SystemLogs({
       repo_history: next,
       news_history: next,
       logs: next,
+      shoutouts: next,
     });
   };
 
@@ -229,6 +240,14 @@ export function SystemLogs({
       fetchNewsBulkTaskStatus()
         .then((b) => {
           if (alive) setBulkStatus(b);
+        })
+        .catch(() => {});
+      fetchShoutouts()
+        .then((sh) => {
+          if (alive) {
+            setShoutouts(sh.items ?? []);
+            setShoutoutTotal(sh.total ?? 0);
+          }
         })
         .catch(() => {});
     };
@@ -816,7 +835,7 @@ export function SystemLogs({
       {/* SECTION 3: INFRASTRUCTURE & AI SERVICES */}
       <CollapsibleSection
         title="Dịch vụ hạ tầng & AI"
-        description="GoodAIList, GitHub API, Strata, Agent Bridge, hermes, agy, opencode"
+        description="GoodAIList, GitHub API, Strata, Agent Bridge và các tích hợp đang bật"
         icon={<Server size={16} strokeWidth={1.5} />}
         badge={
           health
@@ -834,7 +853,7 @@ export function SystemLogs({
             Chưa có dữ liệu health. Bấm “Làm mới” để kiểm tra kết nối.
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               {CORE_SERVICES.map((entry) => {
                 const svc = findService(entry.key, entry.label);
@@ -849,20 +868,69 @@ export function SystemLogs({
                 );
               })}
             </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+
+            <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px]">
+              <span className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)]">
+                <span>CLI qua Agent Bridge:</span>
+                <HelpTip
+                  title="CLI engines dự phòng"
+                  hint="hermes, agy và opencode chỉ hoạt động khi BRIDGE_MODE=http trên Linux host. Khi dùng Strata local thì không bắt buộc."
+                />
+              </span>
               {ENGINE_SERVICES.map((entry) => {
                 const svc = findService(entry.key, entry.label);
+                const meta = STATUS_META[svc?.status ?? 'offline'] ?? STATUS_META.offline;
                 return (
-                  <ServiceCard
+                  <span
                     key={entry.key}
-                    label={entry.label}
-                    status={svc?.status ?? 'offline'}
-                    detail={svc?.detail ?? 'Chưa có thông tin'}
-                    latencyMs={svc?.latency_ms}
-                  />
+                    title={svc?.detail || 'Chưa có thông tin'}
+                    className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium ${meta.pill}`}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: meta.color }}
+                      aria-hidden="true"
+                    />
+                    <span>{entry.label}</span>
+                  </span>
                 );
               })}
             </div>
+
+            {health.integrations && health.integrations.length > 0 && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {health.integrations.map((intg) => {
+                  const tone = !intg.enabled
+                    ? 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                    : intg.configured
+                      ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
+                      : 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]';
+                  const stateText = !intg.enabled
+                    ? 'Đang tắt'
+                    : intg.configured
+                      ? 'Sẵn sàng'
+                      : 'Thiếu cấu hình';
+                  return (
+                    <div
+                      key={intg.key}
+                      className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                          {intg.name}
+                        </span>
+                        <span className={`shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>
+                          {stateText}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-[11px] text-[var(--text-muted)]" title={intg.detail}>
+                        {intg.detail}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </CollapsibleSection>
@@ -1017,13 +1085,13 @@ export function SystemLogs({
         </div>
       </CollapsibleSection>
 
-      {/* SECTION 5: CATEGORIZED LOG VIEWER */}
+      {/* SECTION 5: CATEGORIZED LOG VIEWER (LIVE CONSOLE) */}
       <CollapsibleSection
-        title="Nhật ký hoạt động chi tiết"
-        description="Log quét tin, tác vụ AI hàng loạt và phân tích Repo"
+        title="Nhật ký trực tiếp (Live Console)"
+        description="Log phiên hiện tại cho quét tin, tác vụ AI hàng loạt và phân tích Repo"
         icon={<ScrollText size={16} strokeWidth={1.5} />}
         badge={pill(
-          `${((newsStatus?.recentLogs.length || newsRuns[0]?.logs.length) ?? 0) + (bulkStatus?.recentLogs.length ?? 0) + recentCompleted.length} dòng`,
+          `${(newsStatus?.recentLogs.length ?? 0) + (bulkStatus?.recentLogs.length ?? 0) + recentCompleted.length} dòng`,
         )}
         open={openSections.logs}
         onToggle={() => toggleSection('logs')}
@@ -1047,7 +1115,7 @@ export function SystemLogs({
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              Quét tin ({(newsStatus?.recentLogs.length || newsRuns[0]?.logs.length) ?? 0})
+              Quét tin ({newsStatus?.recentLogs.length ?? 0})
             </button>
             <button
               type="button"
@@ -1087,25 +1155,34 @@ export function SystemLogs({
         <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 text-[12px]">
           {logTab === 'news_sync' && (() => {
             const liveLines = newsStatus?.recentLogs ?? [];
-            const fallbackLines = liveLines.length === 0 ? (newsRuns[0]?.logs ?? []) : [];
-            const lines = liveLines.length > 0 ? liveLines : fallbackLines;
-            return lines.length > 0 ? (
-              <div className="space-y-2">
-                {liveLines.length === 0 && newsRuns[0] && (
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    Đang hiển thị log đã lưu từ lượt quét gần nhất ({formatDateTime(newsRuns[0].started_at)} · {newsRuns[0].trigger}).
-                  </p>
-                )}
-                <ul className="space-y-1.5 text-[var(--text-secondary)]">
-                  {lines.map((line, i) => (
-                    <li key={i} className="break-words border-b border-[var(--border-hairline)] pb-1.5 last:border-b-0 last:pb-0">
-                      {line}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+            return liveLines.length > 0 ? (
+              <ul className="space-y-1.5 text-[var(--text-secondary)]">
+                {liveLines.map((line, i) => (
+                  <li key={i} className="break-words border-b border-[var(--border-hairline)] pb-1.5 last:border-b-0 last:pb-0">
+                    {line}
+                  </li>
+                ))}
+              </ul>
             ) : (
-              <p className="text-[var(--text-muted)]">Chưa có nhật ký quét tin nào được lưu.</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--text-muted)]">
+                <span>
+                  {newsRuns[0]
+                    ? `Chưa có log live trong phiên này. Lượt quét gần nhất: ${formatDateTime(newsRuns[0].started_at)} (${newsRuns[0].status}).`
+                    : 'Chưa có nhật ký quét tin live trong phiên này.'}
+                </span>
+                {newsRuns[0] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandedNewsRunId(newsRuns[0]!.id);
+                      setOpenSections((prev) => ({ ...prev, news_history: true }));
+                    }}
+                    className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)]"
+                  >
+                    Mở lịch sử quét tin
+                  </button>
+                )}
+              </div>
             );
           })()}
 
@@ -1155,6 +1232,62 @@ export function SystemLogs({
             )
           )}
         </div>
+      </CollapsibleSection>
+
+      {/* SECTION 6: READER SHOUTOUTS / FEEDBACK */}
+      <CollapsibleSection
+        title="Góp ý độc giả (Shoutouts)"
+        description="Tin nhắn góp ý nhanh (≤200 ký tự) gửi từ chân trang"
+        icon={<MessageSquare size={16} strokeWidth={1.5} />}
+        badge={pill(`${shoutoutTotal} góp ý`, shoutoutTotal > 0 ? 'ok' : 'muted')}
+        open={openSections.shoutouts}
+        onToggle={() => toggleSection('shoutouts')}
+      >
+        {shoutouts.length === 0 ? (
+          <p className="text-[13px] text-[var(--text-muted)]">
+            Chưa có góp ý nào được gửi từ ô Shoutout ở chân trang.
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border-hairline)] rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+            {shoutouts.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start justify-between gap-3 px-3.5 py-2.5 text-[12.5px]"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                    <span className="font-semibold text-[var(--text-primary)]">{item.author}</span>
+                    <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 uppercase">
+                      {item.source}
+                    </span>
+                    {item.page && <span>mục {item.page}</span>}
+                    <span className="num-tabular">{formatDateTime(item.created_at)}</span>
+                  </div>
+                  <p className="break-words text-[var(--text-secondary)]">{item.message}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={deletingShoutoutId === item.id}
+                  onClick={() => {
+                    if (!window.confirm('Xóa góp ý này?')) return;
+                    setDeletingShoutoutId(item.id);
+                    void deleteShoutout(item.id)
+                      .then(() => {
+                        setShoutouts((prev) => prev.filter((s) => s.id !== item.id));
+                        setShoutoutTotal((t) => Math.max(0, t - 1));
+                      })
+                      .catch(() => {})
+                      .finally(() => setDeletingShoutoutId(null));
+                  }}
+                  aria-label="Xóa góp ý"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-muted)] hover:border-[var(--sem-danger-border)] hover:text-[var(--sem-danger)] disabled:opacity-50"
+                >
+                  <Trash2 size={13} strokeWidth={1.5} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </CollapsibleSection>
     </div>
   );

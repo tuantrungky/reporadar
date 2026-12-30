@@ -7,7 +7,7 @@ export interface DrawerBackTrapOptions {
   /** True when opened directly via deep link (/r/:owner/:repo or /tin/:id). */
   isDeepLink: boolean;
   /** Query parameter name representing this drawer in the URL (e.g. 'repo' or 'tin'). */
-  urlParam: 'repo' | 'tin';
+  urlParam: 'repo' | 'tin' | 'weekly';
   /** Raw query parameter value for this drawer item. */
   urlValue: string | null;
   /** Optional extra query parameter to set when pushing (e.g. view=news). */

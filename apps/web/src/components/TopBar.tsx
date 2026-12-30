@@ -2,7 +2,6 @@ import {
   Activity,
   Archive,
   Bookmark,
-  Columns2,
   Database,
   Loader2,
   LogOut,
@@ -91,6 +90,38 @@ export function TopBar({
             </button>
           )}
 
+          <button
+            type="button"
+            onClick={() => onChangeView('system')}
+            title="Hệ thống & Logs"
+            aria-label="Hệ thống & Logs"
+            aria-pressed={viewMode === 'system'}
+            className={`radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[6px] border px-2 text-[12px] font-medium ${
+              viewMode === 'system'
+                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Activity size={14} strokeWidth={1.5} />
+            <span className="hidden xl:inline">Hệ thống &amp; Logs</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeView('settings')}
+            title="Cài đặt"
+            aria-label="Cài đặt"
+            aria-pressed={viewMode === 'settings'}
+            className={`radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[6px] border px-2 text-[12px] font-medium ${
+              viewMode === 'settings'
+                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Settings size={14} strokeWidth={1.5} />
+            <span className="hidden xl:inline">Cài đặt</span>
+          </button>
+
           <ReaderPreferences />
 
           <ThemePicker />
@@ -122,11 +153,11 @@ export function TopBar({
           >
             <button
               type="button"
-              className={navBtn(viewMode === 'digest')}
+              className={navBtn(viewMode === 'digest' || viewMode === 'split')}
               onClick={() => onChangeView('digest')}
             >
               <Newspaper size={16} strokeWidth={1.5} />
-              <span>Repo sáng</span>
+              <span>Repo</span>
             </button>
             <button
               type="button"
@@ -160,55 +191,33 @@ export function TopBar({
               <Database size={16} strokeWidth={1.5} />
               <span>Kho GoodAIList</span>
             </button>
-            <button
-              type="button"
-              className={navBtn(viewMode === 'split')}
-              onClick={() => onChangeView('split')}
-            >
-              <Columns2 size={16} strokeWidth={1.5} />
-              <span>Split-Pane</span>
-            </button>
-            <button
-              type="button"
-              className={navBtn(viewMode === 'system')}
-              onClick={() => onChangeView('system')}
-            >
-              <Activity size={16} strokeWidth={1.5} />
-              <span>Hệ thống &amp; Logs</span>
-            </button>
-            <button
-              type="button"
-              className={navBtn(viewMode === 'settings')}
-              onClick={() => onChangeView('settings')}
-            >
-              <Settings size={16} strokeWidth={1.5} />
-              <span>Cài đặt</span>
-            </button>
           </HorizontalScrollStrip>
 
-          <div className="hidden shrink-0 items-center gap-2 text-[12px] text-[var(--text-muted)] 2xl:flex">
-            <span className="inline-flex items-center gap-1">
-              <Keycap>j</Keycap>
-              <Keycap>k</Keycap>
-              <span>chọn</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Keycap>m</Keycap>
-              <span>đã đọc</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Keycap>w</Keycap>
-              <span>watchlist</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Keycap>i</Keycap>
-              <span>bỏ qua</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Keycap>o</Keycap>
-              <span>GitHub</span>
-            </span>
-          </div>
+          {viewMode === 'split' && (
+            <div className="hidden shrink-0 items-center gap-2 text-[12px] text-[var(--text-muted)] xl:flex">
+              <span className="inline-flex items-center gap-1">
+                <Keycap>j</Keycap>
+                <Keycap>k</Keycap>
+                <span>chọn</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Keycap>m</Keycap>
+                <span>đã đọc</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Keycap>w</Keycap>
+                <span>watchlist</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Keycap>i</Keycap>
+                <span>bỏ qua</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Keycap>o</Keycap>
+                <span>GitHub</span>
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </header>

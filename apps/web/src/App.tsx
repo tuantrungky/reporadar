@@ -3,6 +3,7 @@ import {
   cancelJob,
   fetchActiveQueue,
   fetchHealth,
+  fetchHotNewsWidget,
   fetchJob,
   fetchRepoDetail,
   fetchRepos,
@@ -16,19 +17,23 @@ import { BackToTopButton } from './components/BackToTopButton';
 import { DigestFeed } from './components/DigestFeed';
 import { DirectoryView } from './components/DirectoryView';
 import { FilterBar } from './components/FilterBar';
+import { HotNewsTicker } from './components/HotNewsTicker';
 import { KnowledgeArchiveModal } from './components/KnowledgeArchiveModal';
 import { LoginScreen } from './components/LoginScreen';
 import { NewsView } from './components/NewsView';
 import { RepoDetail } from './components/RepoDetail';
 import { RepoList } from './components/RepoList';
 import { SettingsView } from './components/SettingsView';
+import { SiteFooter } from './components/SiteFooter';
 import { SystemLogs } from './components/SystemLogs';
 import { TopBar, type ViewMode } from './components/TopBar';
+import { UtilityWidgetsBar } from './components/UtilityWidgetsBar';
 import { useBackExitGuard } from './hooks/useBackExitGuard';
 import type {
   ActiveQueueSnapshot,
   AnalysisJob,
   HealthResponse,
+  HotNewsItem,
   RepoDetailResponse,
   RepoSummary,
   SyncRun,
@@ -109,6 +114,7 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [showKnowledgeModal, setShowKnowledgeModal] = useState(false);
   const [pendingNewsClusterId, setPendingNewsClusterId] = useState<string | null>(null);
+  const [hotItems, setHotItems] = useState<HotNewsItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [authState, setAuthState] = useState<{
     checked: boolean;
@@ -209,6 +215,24 @@ export function App() {
   useEffect(() => {
     void loadSystemData();
   }, [loadSystemData]);
+
+  useEffect(() => {
+    if (!authState.checked || !authState.authenticated) return;
+    let alive = true;
+    const loadHot = () => {
+      fetchHotNewsWidget()
+        .then((res) => {
+          if (alive && Array.isArray(res.items)) setHotItems(res.items);
+        })
+        .catch(() => {});
+    };
+    loadHot();
+    const timer = window.setInterval(loadHot, 10 * 60_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [authState.authenticated, authState.checked]);
 
   const refreshActiveQueue = useCallback(async () => {
     try {
@@ -486,6 +510,27 @@ export function App() {
         }}
       />
 
+      {viewMode !== 'split' && (
+        <>
+          <UtilityWidgetsBar mode="nas" maxWidthClass="max-w-[1440px]" />
+          <HotNewsTicker
+            items={hotItems}
+            maxWidthClass="max-w-[1440px]"
+            onSelectItem={(item) => {
+              if (item.kind === 'repo') {
+                setActiveTab('all');
+                setSelectedId(item.id);
+                setViewMode('split');
+                void loadRepos();
+              } else {
+                setPendingNewsClusterId(item.id);
+                setViewMode(item.region === 'vn' ? 'vn_news' : 'news');
+              }
+            }}
+          />
+        </>
+      )}
+
       {queueToast && (
         <div
           role="status"
@@ -536,6 +581,7 @@ export function App() {
           syncDate={syncDate}
           onChangeSyncDate={setSyncDate}
           filterOptions={filterOptions}
+          onSwitchToDigest={() => setViewMode('digest')}
         />
       )}
 
@@ -573,6 +619,7 @@ export function App() {
               setViewMode('split');
               void loadRepos();
             }}
+            onSwitchToSplit={() => setViewMode('split')}
             onUpdateStatus={handleUpdateStatus}
             onDataChanged={() => {
               void loadRepos();
@@ -665,6 +712,9 @@ export function App() {
             }}
           />
         </main>
+      )}
+      {viewMode !== 'split' && (
+        <SiteFooter endpoint="/api/shoutouts" page={viewMode} maxWidthClass="max-w-[1440px]" />
       )}
       <KnowledgeArchiveModal
         open={showKnowledgeModal}

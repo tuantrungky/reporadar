@@ -659,6 +659,21 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 16,
+    name: '016_shoutouts',
+    sql: `
+      CREATE TABLE IF NOT EXISTS shoutouts (
+        id TEXT PRIMARY KEY,
+        author TEXT NOT NULL DEFAULT 'Ẩn danh',
+        message TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'nas',
+        page TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_shoutouts_created_at ON shoutouts(created_at DESC);
+    `,
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

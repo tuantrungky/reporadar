@@ -9,8 +9,10 @@ import type {
   DirectoryResponse,
   TestDirectoryEndpointResult,
   HealthResponse,
+  HotNewsItem,
   IngestNewsLinkResult,
   KnowledgeSearchResponse,
+  MarketSnapshot,
   NewsClusterItem,
   NewsClusterStatus,
   NewsClustersResponse,
@@ -29,11 +31,13 @@ import type {
   RawNewsItemsResponse,
   RepoDetailResponse,
   ReposListResponse,
+  ShoutoutItem,
   SyncRun,
   TabKey,
   TestConnectionResult,
   TestNewsSourceResult,
   UserStatus,
+  WeatherSnapshot,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -891,5 +895,52 @@ export function updateRepo(
   return requestJson(`/api/repos/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
+  });
+}
+
+export function fetchMarketWidget(refresh = false): Promise<MarketSnapshot> {
+  return requestJson<MarketSnapshot>(`/api/widgets/market${refresh ? '?refresh=1' : ''}`);
+}
+
+export function fetchWeatherWidget(params?: {
+  lat?: number;
+  lon?: number;
+  city?: string;
+  refresh?: boolean;
+}): Promise<WeatherSnapshot> {
+  const qs = new URLSearchParams();
+  if (params?.lat !== undefined && params?.lon !== undefined) {
+    qs.set('lat', String(params.lat));
+    qs.set('lon', String(params.lon));
+  }
+  if (params?.city) qs.set('city', params.city);
+  if (params?.refresh) qs.set('refresh', '1');
+  const qStr = qs.toString();
+  return requestJson<WeatherSnapshot>(`/api/widgets/weather${qStr ? `?${qStr}` : ''}`);
+}
+
+export function fetchHotNewsWidget(): Promise<{ items: HotNewsItem[] }> {
+  return requestJson<{ items: HotNewsItem[] }>('/api/widgets/hot-news');
+}
+
+export function fetchShoutouts(): Promise<{ items: ShoutoutItem[]; total: number }> {
+  return requestJson<{ items: ShoutoutItem[]; total: number }>('/api/shoutouts');
+}
+
+export function submitShoutout(payload: {
+  message: string;
+  author?: string;
+  page?: string;
+  website?: string;
+}): Promise<{ ok: boolean; id: string; telegram_sent?: boolean; error?: string }> {
+  return requestJson('/api/shoutouts', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteShoutout(id: string): Promise<{ ok: boolean; id: string }> {
+  return requestJson(`/api/shoutouts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
   });
 }

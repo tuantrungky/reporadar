@@ -85,6 +85,10 @@ function itemStateBadge(state: RawPromoteItemState): { label: string; cls: strin
   }
 }
 
+const MAX_PROMOTE_BATCH = 60;
+const DEFAULT_RAW_LIMIT = 200;
+const MAX_RAW_LIMIT = 500;
+
 export function RawItemsModal({
   open,
   defaultRegion,
@@ -101,6 +105,7 @@ export function RawItemsModal({
   const [mediaFilter, setMediaFilter] = useState<'all' | 'article' | 'video'>('all');
   const [reasonFilter, setReasonFilter] = useState<'all' | RawItemReason>('all');
   const [query, setQuery] = useState('');
+  const [rawLimit, setRawLimit] = useState(DEFAULT_RAW_LIMIT);
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -111,6 +116,7 @@ export function RawItemsModal({
     if (open) {
       setRegionFilter(defaultRegion);
       setSourceFilter('all');
+      setRawLimit(DEFAULT_RAW_LIMIT);
       if (!promoteProgress?.running) {
         setSelectedIds(new Set());
       }
@@ -130,7 +136,7 @@ export function RawItemsModal({
         media_type: mediaFilter,
         reason: reasonFilter,
         q: query.trim() || undefined,
-        limit: 120,
+        limit: rawLimit,
       });
       setData(res);
     } catch (err) {
@@ -138,7 +144,7 @@ export function RawItemsModal({
     } finally {
       setLoading(false);
     }
-  }, [mediaFilter, open, query, reasonFilter, regionFilter, sortBy, sourceFilter]);
+  }, [mediaFilter, open, query, rawLimit, reasonFilter, regionFilter, sortBy, sourceFilter]);
 
   useEffect(() => {
     void loadRaw();
@@ -146,6 +152,7 @@ export function RawItemsModal({
 
   useEffect(() => {
     setSelectedIds(new Set());
+    setRawLimit(DEFAULT_RAW_LIMIT);
   }, [regionFilter, sourceFilter, sortBy, mediaFilter, reasonFilter, query]);
 
   useEffect(() => {
@@ -173,7 +180,7 @@ export function RawItemsModal({
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
-      else if (next.size < 20) next.add(id);
+      else if (next.size < MAX_PROMOTE_BATCH) next.add(id);
       return next;
     });
   };
@@ -181,7 +188,7 @@ export function RawItemsModal({
   const pickTopN = (count: number) => {
     if (promoting) return;
     const next = new Set<string>();
-    for (const item of items.slice(0, Math.min(count, 20))) {
+    for (const item of items.slice(0, Math.min(count, MAX_PROMOTE_BATCH))) {
       next.add(item.id);
     }
     setSelectedIds(next);
@@ -216,7 +223,7 @@ export function RawItemsModal({
               Chọn thêm tin từ kho vừa quét
             </h2>
             <p className="type-meta text-[var(--text-muted)]">
-              Tối đa 20 bài mỗi lượt. Bạn có thể đóng cửa sổ này bất cứ lúc nào; tiến độ vẫn chạy nền và hiện ở đầu trang.
+              Tối đa {MAX_PROMOTE_BATCH} bài mỗi lượt. Bạn có thể đóng cửa sổ này bất cứ lúc nào; tiến độ vẫn chạy nền và hiện ở đầu trang.
             </p>
           </div>
           <button
@@ -455,12 +462,6 @@ export function RawItemsModal({
               disabled={promoting}
               items={[
                 {
-                  key: 'top3',
-                  label: 'Chọn 3 tin hàng đầu',
-                  icon: <Check size={13} strokeWidth={1.5} />,
-                  onSelect: () => pickTopN(3),
-                },
-                {
                   key: 'top5',
                   label: 'Chọn 5 tin hàng đầu',
                   icon: <Check size={13} strokeWidth={1.5} />,
@@ -471,6 +472,24 @@ export function RawItemsModal({
                   label: 'Chọn 10 tin hàng đầu',
                   icon: <Check size={13} strokeWidth={1.5} />,
                   onSelect: () => pickTopN(10),
+                },
+                {
+                  key: 'top20',
+                  label: 'Chọn 20 tin hàng đầu',
+                  icon: <Check size={13} strokeWidth={1.5} />,
+                  onSelect: () => pickTopN(20),
+                },
+                {
+                  key: 'top40',
+                  label: 'Chọn 40 tin hàng đầu',
+                  icon: <Check size={13} strokeWidth={1.5} />,
+                  onSelect: () => pickTopN(40),
+                },
+                {
+                  key: 'top60',
+                  label: 'Chọn 60 tin hàng đầu',
+                  icon: <Check size={13} strokeWidth={1.5} />,
+                  onSelect: () => pickTopN(60),
                 },
               ]}
             />
@@ -597,6 +616,18 @@ export function RawItemsModal({
                   </label>
                 );
               })}
+              {items.length >= rawLimit && rawLimit < MAX_RAW_LIMIT && (data?.total ?? 0) > items.length && (
+                <div className="py-3 text-center">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => setRawLimit(MAX_RAW_LIMIT)}
+                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  >
+                    <span>Tải thêm (tới {MAX_RAW_LIMIT} tin)</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -605,7 +636,7 @@ export function RawItemsModal({
           <span className="num-tabular type-meta text-[var(--text-muted)]">
             {promoting && promoteProgress
               ? `Đang xử lý ${promoteProgress.currentIndex}/${promoteProgress.total} bài`
-              : `Đã chọn ${selectedIds.size}/20 bài`}
+              : `Đã chọn ${selectedIds.size}/${MAX_PROMOTE_BATCH} bài`}
           </span>
           <div className="flex items-center gap-2">
             {promoting && (

@@ -151,12 +151,12 @@ describe('Chặng 4.7: Cancel Queued Jobs', () => {
 });
 
 describe('Chặng 4.7: IDLE_BACKFILL_COUNT validation & persistence', () => {
-  it('validates 0..20 and persists in app_settings', () => {
+  it('validates 0..40 and persists in app_settings', () => {
     expect(UpdateSettingsSchema.safeParse({ IDLE_BACKFILL_COUNT: -1 }).success).toBe(false);
-    expect(UpdateSettingsSchema.safeParse({ IDLE_BACKFILL_COUNT: 21 }).success).toBe(false);
+    expect(UpdateSettingsSchema.safeParse({ IDLE_BACKFILL_COUNT: 41 }).success).toBe(false);
     expect(UpdateSettingsSchema.safeParse({ IDLE_BACKFILL_COUNT: 0 }).success).toBe(true);
     expect(UpdateSettingsSchema.safeParse({ IDLE_BACKFILL_COUNT: 5 }).success).toBe(true);
-    expect(UpdateSettingsSchema.safeParse({ IDLE_BACKFILL_COUNT: 20 }).success).toBe(true);
+    expect(UpdateSettingsSchema.safeParse({ IDLE_BACKFILL_COUNT: 40 }).success).toBe(true);
 
     const db = openDatabase(':memory:');
     const base = makeTestConfig();

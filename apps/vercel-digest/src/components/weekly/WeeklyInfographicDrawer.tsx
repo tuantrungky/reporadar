@@ -20,6 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useDrawerBackTrap } from '../../hooks/useDrawerBackTrap';
 import { EditorialMedia } from './EditorialMedia';
 import type {
   WeeklyInfographicSnapshot,
@@ -552,19 +553,13 @@ export function WeeklyInfographicDrawer({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [progress, setProgress] = useState(0);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open, onClose]);
+  const { requestClose, panelStyle, swipeHandlers } = useDrawerBackTrap({
+    drawerKey: open ? `weekly-${tab}` : null,
+    isDeepLink: false,
+    urlParam: 'weekly',
+    urlValue: open ? tab : null,
+    onClose,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -589,7 +584,9 @@ export function WeeklyInfographicDrawer({
       role="dialog"
       aria-modal="true"
       aria-label={`Infographic tuần - ${ed.tab_label}`}
-      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+      style={panelStyle}
+      {...swipeHandlers}
+      className="fixed inset-0 z-50 flex touch-pan-y flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     >
       {/* Reading progress bar */}
       <div className="h-[3px] w-full shrink-0 bg-[var(--bg-raised)]">
@@ -604,7 +601,7 @@ export function WeeklyInfographicDrawer({
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
           >
             <ArrowLeft size={14} />
@@ -635,7 +632,7 @@ export function WeeklyInfographicDrawer({
           )}
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Đóng"
             className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >

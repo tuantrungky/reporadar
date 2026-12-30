@@ -1,0 +1,290 @@
+import { describe, expect, it } from 'vitest';
+import type { AppConfig } from '../apps/api/src/config.js';
+import { openDatabase } from '../apps/api/src/db.js';
+import { createApiRouter } from '../apps/api/src/routes.js';
+import {
+  fetchMarketSnapshot,
+  OZ_PER_LUONG,
+  parseGoldPriceOrgJson,
+  parsePhuQuySilverHtml,
+  parseSjcJson,
+  parseSjcXml,
+  parseVcbUsdXml,
+} from '../worker/widgets/market.js';
+import {
+  describeWmoCodeVi,
+  fetchWeatherSnapshot,
+  isPublicIp,
+} from '../worker/widgets/weather.js';
+
+function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    webBindIp: '127.0.0.1',
+    webPort: 8088,
+    authMode: 'none',
+    authUser: 'admin',
+    authPass: '',
+    tz: 'Asia/Ho_Chi_Minh',
+    syncCron: '30 5 * * *; 1 12 * * *; 1 15 * * *',
+    maxAnalysesPerRun: 10,
+    idleBackfillCount: 5,
+    databasePath: ':memory:',
+    githubToken: '',
+    goodailistMaxPages: 2,
+    goodailistIncludeNewOnly: true,
+    goodailistMinRepos: 10,
+    checkTagsIfNoRelease: false,
+    analyzerChain: ['mock'],
+    strataBaseUrl: 'http://127.0.0.1:8889/v1',
+    strataModel: 'test-local-model',
+    strataMaxConcurrency: 1,
+    strataMaxTokens: 16384,
+    strataConnectTimeoutMs: 100,
+    strataReadTimeoutMs: 500,
+    bridgeMode: 'mock',
+    agentBridgeUrl: 'http://127.0.0.1:8991',
+    agentBridgeToken: '',
+    enableHermesNotify: false,
+    webhookUrl: '',
+    vercelPublishUrl: '',
+    vercelPublishToken: '',
+    vercelAutoPublish: false,
+    newsEnabled: true,
+    newsCron: '30 5 * * *; 1 15 * * *',
+    newsMaxClustersPerRun: 8,
+    videoMaxPerRun: 4,
+    ...overrides,
+  };
+}
+
+describe('Stage 2: Market Widgets Parsers & Conversion', () => {
+  it('parses VCB USD XML accurately', () => {
+    const xml = `
+      <ExrateList>
+        <DateTime>30/12/2026 10:04:00 AM</DateTime>
+        <Exrate CurrencyCode="USD" CurrencyName="US DOLLAR" Buy="25,740.00" Transfer="25,770.00" Sell="26,150.00" />
+      </ExrateList>
+    `;
+    const usd = parseVcbUsdXml(xml);
+    expect(usd).toEqual({
+      buy_cash: 25740,
+      buy_transfer: 25770,
+      sell: 26150,
+      updated_at: '30/12/2026 10:04:00 AM',
+      source: 'Vietcombank',
+    });
+  });
+
+  it('parses SJC XML in both full VND and thousand-VND units', () => {
+    const xmlFull = `
+      <root>
+        <ratelist unit="đ" updated="12/30/2026 10:45 AM">
+          <city name="Hồ Chí Minh">
+            <item type="Vàng SJC 1L, 10L, 1KG" buy="128,400,000" sell="132,400,000" />
+            <item type="Vàng nhẫn SJC 99,99%" buy="127,200,000" sell="131,200,000" />
+          </city>
+        </ratelist>
+      </root>
+    `;
+    expect(parseSjcXml(xmlFull)).toEqual({
+      bar_buy: 128_400_000,
+      bar_sell: 132_400_000,
+      ring_buy: 127_200_000,
+      ring_sell: 131_200_000,
+      updated_at: '12/30/2026 10:45 AM',
+      source: 'SJC',
+    });
+
+    const xmlK = `<ratelist updated="today"><item type="Vàng SJC 1L" buy="84,500" sell="86,500" /></ratelist>`;
+    expect(parseSjcXml(xmlK)?.bar_buy).toBe(84_500_000);
+    expect(parseSjcXml(xmlK)?.bar_sell).toBe(86_500_000);
+  });
+
+  it('parses SJC JSON, goldprice.org JSON, and Phu Quy silver HTML', () => {
+    const sjc = parseSjcJson({
+      latestDate: '30/12/2026',
+      data: [{ TypeName: 'Vàng SJC 1L', BuyValue: 128400, SellValue: 132400 }],
+    });
+    expect(sjc?.bar_buy).toBe(128_400_000);
+    expect(sjc?.bar_sell).toBe(132_400_000);
+
+    const world = parseGoldPriceOrgJson({
+      items: [{ xauPrice: 2800.5, xagPrice: 35.25, pcXau: 1.25, pcXag: -0.8 }],
+    });
+    expect(world).toEqual({
+      xau_usd_oz: 2800.5,
+      xau_change_pct: 1.25,
+      xag_usd_oz: 35.25,
+      xag_change_pct: -0.8,
+    });
+
+    const silverHtml = `<table><tr><td>Bạc miếng Phú Quý 999 1 lượng</td><td>1,497,000</td><td>1,543,000</td></tr></table>`;
+    expect(parsePhuQuySilverHtml(silverHtml)).toEqual({
+      buy: 1_497_000,
+      sell: 1_543_000,
+      unit: 'VNĐ/lượng',
+      source: 'Phú Quý (giabac.vn)',
+    });
+  });
+
+  it('computes world gold VND/lượng & survives partial upstream failures', async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('vietcombank')) {
+        return new Response(
+          '<ExrateList><DateTime>now</DateTime><Exrate CurrencyCode="USD" Buy="25,000" Transfer="25,050" Sell="25,500" /></ExrateList>',
+          { status: 200 },
+        );
+      }
+      if (url.includes('sjc.com.vn/xml')) {
+        return new Response(
+          '<ratelist updated="now"><item type="Vàng SJC 1L" buy="120,000,000" sell="125,000,000" /></ratelist>',
+          { status: 200 },
+        );
+      }
+      if (url.includes('goldprice.org')) {
+        return new Response(
+          JSON.stringify({ items: [{ xauPrice: 2700, xagPrice: 32, pcXau: 0.5, pcXag: -0.2 }] }),
+          { status: 200 },
+        );
+      }
+      return new Response('down', { status: 500 });
+    };
+
+    const snap = await fetchMarketSnapshot(mockFetch);
+    const expectedGoldVnd = Math.round(2700 * OZ_PER_LUONG * 25500);
+    expect(snap.world_gold?.vnd_per_luong).toBe(expectedGoldVnd);
+    expect(snap.world_gold?.spread_vs_sjc).toBe(125_000_000 - expectedGoldVnd);
+    expect(snap.vn_silver).toBeNull();
+  });
+});
+
+describe('Stage 2: Weather Helpers & Fetcher', () => {
+  it('detects public IPs and maps WMO codes to Vietnamese', () => {
+    expect(isPublicIp('127.0.0.1')).toBe(false);
+    expect(isPublicIp('10.100.30.12')).toBe(false);
+    expect(isPublicIp('192.168.1.5')).toBe(false);
+    expect(isPublicIp('172.16.0.1')).toBe(false);
+    expect(isPublicIp('::1')).toBe(false);
+    expect(isPublicIp('14.232.100.5')).toBe(true);
+
+    expect(describeWmoCodeVi(0, true)).toEqual({ condition_vi: 'Trời quang', icon: 'sun' });
+    expect(describeWmoCodeVi(0, false)).toEqual({ condition_vi: 'Trời quang', icon: 'moon' });
+    expect(describeWmoCodeVi(63, true)).toEqual({ condition_vi: 'Mưa', icon: 'rain' });
+    expect(describeWmoCodeVi(95, true)).toEqual({ condition_vi: 'Giông bão', icon: 'storm' });
+  });
+
+  it('fetches Open-Meteo weather using IP fallback to default Hanoi', async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('ipwho.is')) {
+        return new Response(JSON.stringify({ success: false }), { status: 200 });
+      }
+      if (url.includes('open-meteo.com')) {
+        return new Response(
+          JSON.stringify({
+            current: {
+              temperature_2m: 24.5,
+              apparent_temperature: 25.1,
+              relative_humidity_2m: 72,
+              weather_code: 2,
+              wind_speed_10m: 11.4,
+              is_day: 1,
+            },
+            daily: {
+              temperature_2m_max: [28],
+              temperature_2m_min: [20],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('unexpected', { status: 404 });
+    };
+
+    const w = await fetchWeatherSnapshot({ clientIp: '127.0.0.1', force: true, fetchImpl: mockFetch });
+    expect(w.city).toBe('Hà Nội');
+    expect(w.location_source).toBe('default');
+    expect(w.temp_c).toBe(24.5);
+    expect(w.condition_vi).toBe('Ít mây');
+    expect(w.humidity_pct).toBe(72);
+  });
+});
+
+describe('Stage 2: Shoutouts & Hot News API', () => {
+  it('validates, persists, lists, honeypots, and deletes shoutouts in SQLite', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      const api = createApiRouter(db, makeConfig());
+
+      // Reject > 200 chars
+      const tooLong = await api.request('/shoutouts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'a'.repeat(201) }),
+      });
+      expect(tooLong.status).toBe(400);
+
+      // Honeypot ignored silently
+      const botRes = await api.request('/shoutouts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'spam link', website: 'https://spam.example' }),
+      });
+      expect(botRes.status).toBe(200);
+      expect(((await botRes.json()) as { id: string }).id).toBe('ignored');
+
+      // Valid submission
+      const okRes = await api.request('/shoutouts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          author: 'Tuấn',
+          message: 'Giao diện MSN rất gọn, mong thêm mục podcast AI!',
+          page: 'news',
+        }),
+      });
+      expect(okRes.status).toBe(201);
+      const created = (await okRes.json()) as { ok: boolean; id: string };
+      expect(created.ok).toBe(true);
+
+      // List returns exactly 1 real item (honeypot excluded)
+      const listRes = await api.request('/shoutouts');
+      expect(listRes.status).toBe(200);
+      const list = (await listRes.json()) as { total: number; items: Array<{ id: string; author: string; message: string }> };
+      expect(list.total).toBe(1);
+      expect(list.items[0]?.author).toBe('Tuấn');
+
+      // Delete removes it
+      const delRes = await api.request(`/shoutouts/${created.id}`, { method: 'DELETE' });
+      expect(delRes.status).toBe(200);
+      const after = (await (await api.request('/shoutouts')).json()) as { total: number };
+      expect(after.total).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('returns up to 5 hot news items on GET /widgets/hot-news', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      const api = createApiRouter(db, makeConfig());
+      const future = new Date(Date.now() + 86_400_000).toISOString();
+      const now = new Date().toISOString();
+      for (let i = 1; i <= 6; i += 1) {
+        db.prepare(
+          `INSERT INTO news_clusters (id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level, status, safety_ok, is_ai_slop_media, importance_score, source_links_json, key_points_json, opportunities_json, created_at, updated_at, expires_at)
+           VALUES (?, 'intl', ?, 'sum', 'det', 'tk', 'AI', 'official', 'published', 1, 0, ?, '[{"source_name":"OpenAI","url":"https://example.com"}]', '[]', '[]', ?, ?, ?)`,
+        ).run(`clu-${i}`, `Tin nóng số ${i}`, 50 + i, now, now, future);
+      }
+
+      const res = await api.request('/widgets/hot-news');
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as { items: Array<{ id: string; kind: string }> };
+      expect(data.items.length).toBe(5);
+      expect(data.items[0]?.kind).toBe('news');
+    } finally {
+      db.close();
+    }
+  });
+});

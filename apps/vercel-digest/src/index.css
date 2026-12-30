@@ -443,3 +443,32 @@ html.theme-switching *::after {
   font-weight: 600;
   color: var(--text-primary);
 }
+
+/* Broadcast Hot News Ticker */
+@keyframes radar-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.radar-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  align-items: center;
+  animation: radar-marquee 36s linear infinite;
+  will-change: transform;
+}
+
+.radar-ticker-wrap:hover .radar-marquee-track,
+.radar-ticker-wrap:focus-within .radar-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radar-marquee-track {
+    animation: none !important;
+  }
+}

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  LayoutGrid,
+  List,
   Play,
   Rss,
   Search,
@@ -165,6 +167,21 @@ export function NewsTab({
   const [tagFilter, setTagFilter] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('recent');
+  const [layoutMode, setLayoutMode] = useState<'msn' | 'list'>(() => {
+    try {
+      return window.localStorage.getItem('rr_news_layout') === 'list' ? 'list' : 'msn';
+    } catch {
+      return 'msn';
+    }
+  });
+  const toggleLayout = (mode: 'msn' | 'list') => {
+    setLayoutMode(mode);
+    try {
+      window.localStorage.setItem('rr_news_layout', mode);
+    } catch {
+      // ignore
+    }
+  };
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
   const [drawerCluster, setDrawerCluster] = useState<PublicNewsCluster | null>(null);
@@ -483,6 +500,42 @@ export function NewsTab({
           </HorizontalScrollStrip>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Kiểu hiển thị tin tức"
+              className="inline-flex h-9 sm:h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => toggleLayout('msn')}
+                title="Kiểu lưới MSN (giảm cuộn trang)"
+                aria-label="Kiểu lưới MSN"
+                aria-pressed={layoutMode === 'msn'}
+                className={`inline-flex h-full items-center gap-1 rounded-[4px] px-2 text-[12px] font-medium ${
+                  layoutMode === 'msn'
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <LayoutGrid size={13} />
+                <span className="hidden md:inline">MSN</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleLayout('list')}
+                title="Kiểu danh sách dọc"
+                aria-label="Kiểu danh sách"
+                aria-pressed={layoutMode === 'list'}
+                className={`inline-flex h-full items-center gap-1 rounded-[4px] px-2 text-[12px] font-medium ${
+                  layoutMode === 'list'
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <List size={13} />
+              </button>
+            </div>
+
             <select
               aria-label="Sắp xếp tin tức"
               value={sortBy}
@@ -660,6 +713,218 @@ export function NewsTab({
           {interestOnly && regionClusters.length === 0
             ? 'Chưa có tin Quan tâm nào trong số báo này. Bạn có thể mở bất kỳ bài viết nào và nhấn biểu tượng đánh dấu để lưu.'
             : 'Không có bản tin nào khớp bộ lọc hiện tại.'}
+        </div>
+      ) : layoutMode === 'msn' ? (
+        <div className="space-y-5">
+          {(() => {
+            const showHero = page === 1 && !hasActiveFilter && !tagFilter && pagedClusters.length >= 3;
+            const heroLead = showHero ? pagedClusters[0] : null;
+            const heroSides = showHero ? pagedClusters.slice(1, 5) : [];
+            const gridItems = showHero ? pagedClusters.slice(5) : pagedClusters;
+
+            const renderMsnCard = (cluster: PublicNewsCluster, idx: number) => {
+              const badge = resolveTrustBadgeMeta(cluster.trust_level, cluster.source_links);
+              const badgeCls = trustBadgeToneClass(badge.variant);
+              const isClusterVn = cluster.region === 'vn';
+              const hasVideo =
+                cluster.primary_media_type === 'video' && isSafeYoutubeEmbed(cluster.video_embed_url);
+
+              return (
+                <article
+                  key={cluster.id}
+                  onClick={() => handleOpenCluster(cluster)}
+                  className="radar-transition-surface group flex cursor-pointer gap-3 overflow-hidden rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-2.5 hover:border-[var(--accent-border)] sm:flex-col sm:gap-0 sm:p-0"
+                >
+                  {/* Mobile compact right thumb via order-2; desktop top 16:9 */}
+                  {(hasVideo || cluster.hero_image_url) && (
+                    <div className="order-2 w-[96px] shrink-0 sm:order-1 sm:w-full">
+                      {hasVideo && cluster.video_embed_url ? (
+                        <YoutubeLitePlayer
+                          embedUrl={cluster.video_embed_url}
+                          thumbUrl={cluster.hero_image_url}
+                          title={cluster.headline_vi}
+                          priority={idx === 0 && !showHero}
+                        />
+                      ) : cluster.hero_image_url ? (
+                        <img
+                          src={cluster.hero_image_url}
+                          alt={cluster.headline_vi}
+                          loading={idx < 3 && !showHero ? 'eager' : 'lazy'}
+                          className="aspect-[4/3] w-full rounded-[6px] object-cover sm:aspect-[16/9] sm:rounded-none"
+                        />
+                      ) : null}
+                    </div>
+                  )}
+
+                  <div className="order-1 flex min-w-0 flex-1 flex-col gap-1.5 sm:order-2 sm:p-3.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      {!isClusterVn && (
+                        <span className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium ${badgeCls}`}>
+                          {badge.label}
+                        </span>
+                      )}
+                      {cluster.source_links[0]?.source_name && (
+                        <span className="truncate font-medium text-[var(--text-secondary)]">
+                          {cluster.source_links[0].source_name}
+                        </span>
+                      )}
+                      <span className="num-tabular">{formatUpdatedTimeVi(cluster.updated_at)}</span>
+                    </div>
+
+                    <h2 className="line-clamp-2 text-[14.5px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)] sm:text-[15px]">
+                      {cluster.headline_vi}
+                    </h2>
+
+                    <p className="hidden line-clamp-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)] sm:block">
+                      {cluster.summary_vi}
+                    </p>
+
+                    {cluster.tags && cluster.tags.length > 0 && (
+                      <div className="mt-auto hidden flex-wrap gap-1 pt-1 sm:flex">
+                        {cluster.tags.slice(0, 3).map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setTagFilter((prev) => (prev === tag ? '' : tag));
+                            }}
+                            className={`rounded-[4px] border px-1.5 py-0.5 text-[10.5px] font-medium ${
+                              tagFilter === tag
+                                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            #{tag}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            };
+
+            return (
+              <>
+                {heroLead && (
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-stretch">
+                    {/* Lead Hero Card (7 cols) */}
+                    {(() => {
+                      const badge = resolveTrustBadgeMeta(heroLead.trust_level, heroLead.source_links);
+                      const badgeCls = trustBadgeToneClass(badge.variant);
+                      const isClusterVn = heroLead.region === 'vn';
+                      const hasVideo =
+                        heroLead.primary_media_type === 'video' && isSafeYoutubeEmbed(heroLead.video_embed_url);
+                      return (
+                        <article
+                          onClick={() => handleOpenCluster(heroLead)}
+                          className="radar-transition-surface group flex cursor-pointer flex-col overflow-hidden rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] hover:border-[var(--accent-border)] lg:col-span-7"
+                        >
+                          {hasVideo && heroLead.video_embed_url ? (
+                            <YoutubeLitePlayer
+                              embedUrl={heroLead.video_embed_url}
+                              thumbUrl={heroLead.hero_image_url}
+                              title={heroLead.headline_vi}
+                              priority
+                            />
+                          ) : heroLead.hero_image_url ? (
+                            <img
+                              src={heroLead.hero_image_url}
+                              alt={heroLead.headline_vi}
+                              loading="eager"
+                              fetchPriority="high"
+                              className="aspect-[16/9] max-h-[290px] w-full object-cover"
+                            />
+                          ) : null}
+                          <div className="flex flex-1 flex-col gap-2 p-4">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+                              {!isClusterVn && (
+                                <span className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[10.5px] font-medium ${badgeCls}`}>
+                                  {badge.label}
+                                </span>
+                              )}
+                              {heroLead.source_links[0]?.source_name && (
+                                <span className="font-medium text-[var(--text-secondary)]">
+                                  {heroLead.source_links[0].source_name}
+                                </span>
+                              )}
+                              <span className="num-tabular">{formatUpdatedTimeVi(heroLead.updated_at)}</span>
+                            </div>
+                            <h2 className="text-[19px] font-bold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)] sm:text-[21px]">
+                              {heroLead.headline_vi}
+                            </h2>
+                            <p className="line-clamp-3 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+                              {heroLead.summary_vi}
+                            </p>
+                          </div>
+                        </article>
+                      );
+                    })()}
+
+                    {/* Secondary 4 Compact Rows (5 cols) */}
+                    {heroSides.length > 0 && (
+                      <div className="flex flex-col divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] lg:col-span-5">
+                        {heroSides.map((c) => {
+                          const isClusterVn = c.region === 'vn';
+                          const badge = resolveTrustBadgeMeta(c.trust_level, c.source_links);
+                          const badgeCls = trustBadgeToneClass(badge.variant);
+                          return (
+                            <article
+                              key={c.id}
+                              onClick={() => handleOpenCluster(c)}
+                              className="radar-transition-surface group flex flex-1 cursor-pointer items-center gap-3 p-3 hover:bg-[var(--bg-surface)]"
+                            >
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                                  {!isClusterVn && (
+                                    <span className={`rounded-[3px] border px-1 py-0.5 text-[9.5px] font-medium ${badgeCls}`}>
+                                      {badge.label}
+                                    </span>
+                                  )}
+                                  {c.source_links[0]?.source_name && (
+                                    <span className="truncate font-medium text-[var(--text-secondary)]">
+                                      {c.source_links[0].source_name}
+                                    </span>
+                                  )}
+                                  <span className="num-tabular">{formatUpdatedTimeVi(c.updated_at)}</span>
+                                </div>
+                                <h3 className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
+                                  {c.headline_vi}
+                                </h3>
+                              </div>
+                              {c.hero_image_url && (
+                                <img
+                                  src={c.hero_image_url}
+                                  alt={c.headline_vi}
+                                  loading="lazy"
+                                  className="h-[62px] w-[88px] shrink-0 rounded-[6px] border border-[var(--border-hairline)] object-cover"
+                                />
+                              )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {gridItems.length > 0 && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+                    {gridItems.map((c, idx) => renderMsnCard(c, idx))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
+          <PaginationBar
+            totalItems={orderedClusters.length}
+            page={page}
+            pageSize={pageSize}
+            onPageChange={handlePageChange}
+            onPageSizeChange={handlePageSizeChange}
+          />
         </div>
       ) : (
         <div className="space-y-4">

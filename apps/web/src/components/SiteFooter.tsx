@@ -1,0 +1,276 @@
+import { useState } from 'react';
+import { Check, Copy, Heart, Loader2, Rss, Send, X } from 'lucide-react';
+import { copyTextToClipboard } from '../utils/clipboard';
+
+const VCB_BANK = 'Vietcombank (VCB)';
+const VCB_ACCOUNT = '9372836666';
+const VCB_NAME = 'HÀ MẠNH TUẤN';
+const VIETQR_URL =
+  'https://img.vietqr.io/image/VCB-9372836666-compact2.png?accountName=HA%20MANH%20TUAN&addInfo=Ung%20ho%20RepoRadar';
+
+export function SiteFooter({
+  endpoint = '/api/shoutouts',
+  page = 'home',
+  showRssLinks = false,
+  maxWidthClass = 'max-w-[1440px]',
+}: {
+  endpoint?: string;
+  page?: string;
+  showRssLinks?: boolean;
+  maxWidthClass?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [qrZoom, setQrZoom] = useState(false);
+  const [qrFailed, setQrFailed] = useState(false);
+
+  const [author, setAuthor] = useState('');
+  const [message, setMessage] = useState('');
+  const [website, setWebsite] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  const handleCopyAccount = () => {
+    void copyTextToClipboard(VCB_ACCOUNT).then((ok) => {
+      if (ok) {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 2000);
+      }
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = message.trim();
+    if (trimmed.length < 2) {
+      setStatus({ kind: 'error', text: 'Vui lòng nhập tối thiểu 2 ký tự.' });
+      return;
+    }
+    setSubmitting(true);
+    setStatus(null);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          author: author.trim() || undefined,
+          message: trimmed,
+          page,
+          website,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        setStatus({ kind: 'error', text: json.error || `Gửi thất bại (HTTP ${res.status}).` });
+        return;
+      }
+      setMessage('');
+      setStatus({ kind: 'ok', text: 'Cảm ơn bạn! Góp ý nhanh đã được gửi tới tác giả.' });
+    } catch {
+      setStatus({ kind: 'error', text: 'Không kết nối được máy chủ. Vui lòng thử lại.' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <footer className="mt-8 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+      <div className={`mx-auto grid ${maxWidthClass} grid-cols-1 gap-6 px-4 py-6 md:grid-cols-3`}>
+        {/* Col 1: Copyright & Thank you */}
+        <div className="space-y-2.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+          <div className="text-[14px] font-semibold text-[var(--text-primary)]">
+            © 2026 RepoRadar · Báo sáng Công nghệ
+          </div>
+          <p>
+            Biên tập &amp; phát triển bởi <strong className="text-[var(--text-primary)]">{VCB_NAME}</strong>.
+            Tổng hợp tin AI quốc tế, Việt Nam &amp; kho repo nguồn mở mỗi sáng.
+          </p>
+          <p className="inline-flex items-start gap-1.5 text-[var(--text-muted)]">
+            <Heart size={13} className="mt-0.5 shrink-0 text-[var(--sem-danger)]" />
+            <span>
+              Cảm ơn bạn đã theo dõi và ủng hộ dự án duy trì máy chủ AI, hạ tầng quét tin miễn phí cho cộng đồng.
+            </span>
+          </p>
+          {showRssLinks && (
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <a
+                href="/feed.xml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[12px] text-[var(--accent-text)] hover:underline"
+              >
+                <Rss size={13} strokeWidth={1.5} />
+                <span>RSS Repo</span>
+              </a>
+              <a
+                href="/news-feed.xml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[12px] text-[var(--accent-text)] hover:underline"
+              >
+                <Rss size={13} strokeWidth={1.5} />
+                <span>RSS Tin tức</span>
+              </a>
+            </div>
+          )}
+        </div>
+
+        {/* Col 2: Donation VietQR */}
+        <div className="space-y-2">
+          <div className="text-[13px] font-semibold text-[var(--text-primary)]">
+            Ủng hộ cà phê (Donate)
+          </div>
+          <div className="flex items-start gap-3">
+            {!qrFailed ? (
+              <button
+                type="button"
+                onClick={() => setQrZoom(true)}
+                title="Bấm để phóng to mã VietQR"
+                className="shrink-0 overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-white p-1 hover:border-[var(--accent-border)]"
+              >
+                <img
+                  src={VIETQR_URL}
+                  alt={`QR Vietcombank ${VCB_ACCOUNT} - ${VCB_NAME}`}
+                  loading="lazy"
+                  onError={() => setQrFailed(true)}
+                  className="h-[92px] w-[92px] object-contain"
+                />
+              </button>
+            ) : (
+              <div className="flex h-[100px] w-[100px] shrink-0 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-2 text-center text-[10.5px] text-[var(--text-muted)]">
+                Mã QR tạm không tải được
+              </div>
+            )}
+
+            <div className="min-w-0 space-y-1 text-[12px]">
+              <div className="text-[var(--text-secondary)]">{VCB_BANK}</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="num-tabular text-[14px] font-bold text-[var(--text-primary)]">
+                  {VCB_ACCOUNT}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyAccount}
+                  aria-label="Sao chép số tài khoản"
+                  className="inline-flex h-6 items-center gap-1 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+                >
+                  {copied ? <Check size={11} className="text-[var(--sem-positive)]" /> : <Copy size={11} />}
+                  <span>{copied ? 'Đã copy' : 'Copy'}</span>
+                </button>
+              </div>
+              <div className="font-semibold text-[var(--text-primary)]">{VCB_NAME}</div>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Mọi sự đóng góp đều rất trân trọng.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Col 3: Quick Shoutout / Feedback (max 200 chars) */}
+        <form onSubmit={handleSubmit} className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor={`shoutout-msg-${page}`}
+              className="text-[13px] font-semibold text-[var(--text-primary)]"
+            >
+              Shoutout · Góp ý nhanh
+            </label>
+            <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+              {message.length}/200
+            </span>
+          </div>
+
+          <input
+            type="text"
+            value={author}
+            maxLength={40}
+            onChange={(e) => setAuthor(e.target.value)}
+            placeholder="Tên / biệt danh (tùy chọn)"
+            aria-label="Tên hoặc biệt danh"
+            className="h-8 w-full rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+
+          <input
+            type="text"
+            name="website"
+            tabIndex={-1}
+            autoComplete="off"
+            value={website}
+            onChange={(e) => setWebsite(e.target.value)}
+            className="hidden"
+            aria-hidden="true"
+          />
+
+          <textarea
+            id={`shoutout-msg-${page}`}
+            rows={2}
+            maxLength={200}
+            value={message}
+            onChange={(e) => {
+              setMessage(e.target.value);
+              if (status) setStatus(null);
+            }}
+            placeholder="Nhắn nhanh, báo lỗi hoặc đề xuất nguồn tin mới (tối đa 200 chữ)..."
+            className="w-full resize-none rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-2 text-[13px] leading-snug text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`min-w-0 flex-1 truncate text-[11.5px] ${
+                status?.kind === 'ok'
+                  ? 'text-[var(--sem-positive)]'
+                  : status?.kind === 'error'
+                    ? 'text-[var(--sem-danger)]'
+                    : 'text-[var(--text-muted)]'
+              }`}
+              title={status?.text}
+            >
+              {status ? status.text : 'Gửi riêng tới tác giả (lưu DB & Telegram)'}
+            </span>
+            <button
+              type="submit"
+              disabled={submitting || message.trim().length < 2}
+              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[7px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-45"
+            >
+              {submitting ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+              <span>Gửi</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Larger QR preview modal */}
+      {qrZoom && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mã VietQR Vietcombank"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQrZoom(false);
+          }}
+        >
+          <div className="w-full max-w-xs space-y-3 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-4 text-center shadow-xl">
+            <div className="flex items-center justify-between">
+              <span className="text-[14px] font-semibold text-[var(--text-primary)]">{VCB_BANK}</span>
+              <button
+                type="button"
+                onClick={() => setQrZoom(false)}
+                aria-label="Đóng QR"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="mx-auto w-fit rounded-[10px] bg-white p-2">
+              <img src={VIETQR_URL} alt={`QR Vietcombank ${VCB_ACCOUNT}`} className="h-56 w-56 object-contain" />
+            </div>
+            <div className="space-y-0.5 text-[13px]">
+              <div className="num-tabular text-[16px] font-bold text-[var(--text-primary)]">{VCB_ACCOUNT}</div>
+              <div className="font-medium text-[var(--text-secondary)]">{VCB_NAME}</div>
+            </div>
+          </div>
+        </div>
+      )}
+    </footer>
+  );
+}

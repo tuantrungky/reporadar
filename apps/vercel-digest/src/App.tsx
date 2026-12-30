@@ -5,7 +5,6 @@ import {
   ExternalLink,
   HelpCircle,
   Newspaper,
-  Rss,
   Search,
   SlidersHorizontal,
   Star,
@@ -18,6 +17,7 @@ import { useBackExitGuard } from './hooks/useBackExitGuard';
 import { ArticleDrawer } from './components/ArticleDrawer';
 import { BackToTopButton } from './components/BackToTopButton';
 import { HorizontalScrollStrip } from './components/HorizontalScrollStrip';
+import { HotNewsTicker, type TickerItem } from './components/HotNewsTicker';
 import { NewsTab } from './components/NewsTab';
 import {
   PaginationBar,
@@ -27,7 +27,9 @@ import {
 } from './components/PaginationBar';
 import { ReaderPreferences } from './components/ReaderPreferences';
 import { RepoThumbnail } from './components/RepoThumbnail';
+import { SiteFooter } from './components/SiteFooter';
 import { ThemePicker } from './components/ThemePicker';
+import { UtilityWidgetsBar } from './components/UtilityWidgetsBar';
 import {
   WeeklyInfographicBanner,
   WeeklyInfographicDrawer,
@@ -163,16 +165,52 @@ export function App() {
   const [openScoreHelpKey, setOpenScoreHelpKey] = useState<string | null>(null);
   const [weeklyOpen, setWeeklyOpen] = useState(false);
   const [remoteWeekly, setRemoteWeekly] = useState<WeeklyInfographicSnapshot | null>(null);
+  const [hotNewsRaw, setHotNewsRaw] = useState<TickerItem[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     void fetchRemoteWeeklySnapshot().then((s) => {
       if (!cancelled && s) setRemoteWeekly(s);
     });
+    void fetch('/api/news?date=latest')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { news?: { clusters?: Array<{ id: string; region?: string; headline_vi: string; importance_score?: number; updated_at: string; source_links?: Array<{ source_name?: string }> }> } } | null) => {
+        if (cancelled) return;
+        const clusters = data?.news?.clusters ?? [];
+        const sorted = [...clusters]
+          .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+          .slice(0, 5);
+        setHotNewsRaw(
+          sorted.map((c) => ({
+            id: c.id,
+            kind: 'news',
+            region: c.region === 'vn' ? 'vn' : 'intl',
+            title: c.headline_vi,
+            source: c.source_links?.[0]?.source_name || (c.region === 'vn' ? 'Việt Nam' : 'Quốc tế'),
+            score: typeof c.importance_score === 'number' ? c.importance_score : null,
+            updated_at: c.updated_at,
+          })),
+        );
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const hotTickerItems = useMemo<TickerItem[]>(() => {
+    if (hotNewsRaw.length >= 3) return hotNewsRaw;
+    const extraRepos: TickerItem[] = (snapshot?.top10_goodailist ?? []).slice(0, Math.max(0, 5 - hotNewsRaw.length)).map((r) => ({
+      id: r.full_name,
+      kind: 'repo',
+      region: 'repo',
+      title: `${r.full_name}${r.tldr ? ` — ${r.tldr}` : ''}`.slice(0, 120),
+      source: r.stars_1d > 0 ? `+${r.stars_1d} ★` : 'Repo',
+      score: r.fit_score ?? null,
+      updated_at: r.updated_at || snapshot?.edition_date || '',
+    }));
+    return [...hotNewsRaw, ...extraRepos].slice(0, 5);
+  }, [hotNewsRaw, snapshot]);
 
   const repoWeeklySnapshot = useMemo(() => {
     if (remoteWeekly) return remoteWeekly;
@@ -181,9 +219,11 @@ export function App() {
   }, [remoteWeekly, snapshot]);
 
   const exitGuard = useBackExitGuard({
-    hasOpenOverlay: Boolean(drawerCard || focusNewsId),
+    hasOpenOverlay: Boolean(drawerCard || focusNewsId || weeklyOpen),
     onCloseOverlay: () => {
-      if (drawerCard) {
+      if (weeklyOpen) {
+        setWeeklyOpen(false);
+      } else if (drawerCard) {
         handleCloseDrawerRef.current();
       } else {
         setFocusNewsId(null);
@@ -790,7 +830,7 @@ export function App() {
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Single Compact Non-Sticky Header Bar (maximizes reading viewport) */}
       <header className="safe-top border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex min-h-[52px] max-w-[960px] items-center justify-between gap-2 px-3 py-2 sm:px-4">
+        <div className="mx-auto flex min-h-[52px] max-w-[1280px] items-center justify-between gap-2 px-3 py-2 sm:px-4">
           <div className="flex min-w-0 shrink-0 items-center gap-2">
             <Newspaper size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent-text)]" />
             <span className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
@@ -890,7 +930,7 @@ export function App() {
         <div
           role="tablist"
           aria-label="Chuyển đổi mục Báo sáng"
-          className="mx-auto grid max-w-[960px] grid-cols-4 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
+          className="mx-auto grid max-w-[1280px] grid-cols-4 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
         >
           <button
             type="button"
@@ -948,7 +988,7 @@ export function App() {
 
         {/* 1 Row of Counted Filter Chips + Compact Filter Popover Button */}
         {rootView === 'repo' && snapshot && (
-          <div className="mx-auto flex max-w-[960px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-3 py-2 sm:px-4">
+          <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-3 py-2 sm:px-4">
             <HorizontalScrollStrip
               as="nav"
               ariaLabel="Chuyên mục Báo sáng"
@@ -1118,7 +1158,27 @@ export function App() {
         )}
       </header>
 
-      <main className="safe-bottom mx-auto max-w-[960px] space-y-8 px-3 py-5 sm:px-4">
+      <UtilityWidgetsBar mode="vercel" maxWidthClass="max-w-[1280px]" />
+      <HotNewsTicker
+        items={hotTickerItems}
+        maxWidthClass="max-w-[1280px]"
+        onSelectItem={(item) => {
+          if (item.kind === 'repo') {
+            const match = [
+              ...(snapshot?.watchlist_items ?? []),
+              ...(snapshot?.top10_goodailist ?? []),
+              ...(snapshot?.featured_analyzed ?? []),
+            ].find((c) => c.full_name === item.id);
+            setRootView('repo');
+            if (match) handleOpenCard(match);
+          } else {
+            setFocusNewsId(item.id);
+            setRootView(item.region === 'vn' ? 'vn' : 'news');
+          }
+        }}
+      />
+
+      <main className="safe-bottom mx-auto max-w-[1280px] space-y-6 px-3 py-4 sm:px-4">
         {rootView === 'interests' ? (
           <div className="space-y-8">
             <section aria-label="Repo đã lưu" className="space-y-3">
@@ -1216,21 +1276,21 @@ export function App() {
                   </span>
                 </div>
 
-                {/* Story #1 Lead */}
-                {renderLeadStory(morningFive[0])}
-
-                {/* Stories #2 - #5 Compact Editorial Rows */}
-                {morningFive.length > 1 && (
-                  <div>
-                    {morningFive.slice(1).map((c) =>
-                      renderStoryRow(c, {
-                        scopeKey: 'morning5',
-                        showRankContext: true,
-                        showRightThumb: true,
-                      }),
-                    )}
-                  </div>
-                )}
+                {/* MSN-style Hero Bento: Lead #1 (7 cols) + Stories #2-#5 (5 cols) */}
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
+                  <div className="lg:col-span-7">{renderLeadStory(morningFive[0])}</div>
+                  {morningFive.length > 1 && (
+                    <div className="divide-y divide-[var(--border-hairline)] rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1 lg:col-span-5">
+                      {morningFive.slice(1).map((c) =>
+                        renderStoryRow(c, {
+                          scopeKey: 'morning5',
+                          showRankContext: true,
+                          showRightThumb: true,
+                        }),
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {/* Clear 5-minute finish marker */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-strong)] py-3 text-[13px] text-[var(--text-muted)]">
@@ -1266,7 +1326,7 @@ export function App() {
                     {morningFilteredAll.length} mục
                   </span>
                 </div>
-                <div>
+                <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-2">
                   {slicePage(morningFilteredAll).map((c) =>
                     renderStoryRow(c, {
                       scopeKey: 'morning-rest',
@@ -1304,7 +1364,7 @@ export function App() {
                   </div>
                 ) : (
                   <>
-                    <div>
+                    <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-2">
                       {slicePage(watchlist).map((c, idx) =>
                         renderStoryRow(c, {
                           scopeKey: 'watchlist',
@@ -1428,7 +1488,7 @@ export function App() {
                   </div>
                 ) : (
                   <>
-                    <div>
+                    <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-2">
                       {slicePage(featured).map((c, idx) =>
                         renderStoryRow(c, {
                           scopeKey: 'featured',
@@ -1452,31 +1512,14 @@ export function App() {
           </>
         )}
 
-        {/* Compact Footer with Bản công khai + RSS link */}
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4 pb-6 text-[12px] text-[var(--text-muted)]">
-          <span>Báo sáng Công nghệ · Bản công khai</span>
-          <div className="flex items-center gap-3">
-            <a
-              href="/feed.xml"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent-text)]"
-            >
-              <Rss size={13} strokeWidth={1.5} />
-              <span>RSS Repo</span>
-            </a>
-            <a
-              href="/news-feed.xml"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent-text)]"
-            >
-              <Rss size={13} strokeWidth={1.5} />
-              <span>RSS Tin tức</span>
-            </a>
-          </div>
-        </footer>
       </main>
+
+      <SiteFooter
+        endpoint="/api/shoutout"
+        page={rootView}
+        showRssLinks
+        maxWidthClass="max-w-[1280px]"
+      />
 
       <BackToTopButton />
 

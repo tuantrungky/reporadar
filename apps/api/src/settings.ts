@@ -199,8 +199,8 @@ export const UpdateSettingsSchema = z.object({
     .transform((v) => normalizeTimezone(v, ''))
     .refine((v) => v.length > 0, { message: 'Múi giờ (TZ) không hợp lệ.' })
     .optional(),
-  MAX_ANALYSES_PER_RUN: z.number().int().min(1).max(30).optional(),
-  IDLE_BACKFILL_COUNT: z.number().int().min(0).max(20).optional(),
+  MAX_ANALYSES_PER_RUN: z.number().int().min(1).max(60).optional(),
+  IDLE_BACKFILL_COUNT: z.number().int().min(0).max(40).optional(),
   ANALYZER_CHAIN: z
     .array(z.enum(['strata', 'opencode', 'agy', 'hermes', 'mock']))
     .min(1)
@@ -244,8 +244,8 @@ export const UpdateSettingsSchema = z.object({
       },
     )
     .optional(),
-  NEWS_MAX_CLUSTERS_PER_RUN: z.number().int().min(1).max(20).optional(),
-  VIDEO_MAX_PER_RUN: z.number().int().min(0).max(12).optional(),
+  NEWS_MAX_CLUSTERS_PER_RUN: z.number().int().min(1).max(60).optional(),
+  VIDEO_MAX_PER_RUN: z.number().int().min(0).max(30).optional(),
   NEWS_MAX_ITEM_AGE_HOURS: z.number().int().min(12).max(720).optional(),
   READER_PROFILE: z.string().trim().max(1500).optional(),
   EDITORIAL_RULES_MD: z.string().trim().max(3000).optional(),

@@ -7,6 +7,7 @@ import {
   Calendar,
   Check,
   Clock,
+  Columns2,
   Cpu,
   Download,
   ExternalLink,
@@ -14,6 +15,7 @@ import {
   Globe,
   ImageDown,
   Loader2,
+  Newspaper,
   RefreshCw,
   Search,
   Square,
@@ -47,6 +49,7 @@ import { formatDateOnly } from '../utils/format';
 
 interface DigestFeedProps {
   onOpenInSplit: (repoId: string) => void;
+  onSwitchToSplit?: () => void;
   onUpdateStatus: (repoId: string, status: UserStatus) => Promise<void> | void;
   onDataChanged?: () => void;
   activeQueue?: ActiveQueueSnapshot | null;
@@ -204,6 +207,7 @@ function sortComparator<
 
 export function DigestFeed({
   onOpenInSplit,
+  onSwitchToSplit,
   onUpdateStatus,
   onDataChanged,
   activeQueue,
@@ -443,6 +447,31 @@ export function DigestFeed({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onSwitchToSplit && (
+              <div
+                role="group"
+                aria-label="Chế độ xem Repo"
+                className="inline-flex h-8 shrink-0 items-center rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed="true"
+                  className="inline-flex h-7 items-center gap-1 rounded-[5px] bg-[var(--accent-subtle)] px-2 text-[12px] font-medium text-[var(--accent-text)]"
+                >
+                  <Newspaper size={13} strokeWidth={1.5} />
+                  <span>Tạp chí</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onSwitchToSplit}
+                  className="inline-flex h-7 items-center gap-1 rounded-[5px] px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <Columns2 size={13} strokeWidth={1.5} />
+                  <span>Split-Pane</span>
+                </button>
+              </div>
+            )}
+
             <ActionMenu
               label="Xuất"
               icon={<Download size={14} strokeWidth={1.5} />}

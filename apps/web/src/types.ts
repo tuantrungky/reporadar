@@ -208,6 +208,13 @@ export interface HealthResponse {
     backup_count: number;
     latest_backup_date: string | null;
   };
+  integrations?: Array<{
+    key: string;
+    name: string;
+    enabled: boolean;
+    configured: boolean;
+    detail: string;
+  }>;
   services: HealthServiceItem[];
 }
 
@@ -828,4 +835,81 @@ export interface IngestNewsLinkResult {
   summaryVi: string;
   usedFallback: boolean;
   warning?: string;
+}
+
+export interface MarketSnapshot {
+  fetched_at: string;
+  vcb_usd: {
+    buy_cash: number | null;
+    buy_transfer: number | null;
+    sell: number | null;
+    updated_at: string | null;
+    source: string;
+  } | null;
+  sjc_gold: {
+    bar_buy: number | null;
+    bar_sell: number | null;
+    ring_buy: number | null;
+    ring_sell: number | null;
+    updated_at: string | null;
+    source: string;
+  } | null;
+  world_gold: {
+    usd_oz: number;
+    change_pct: number | null;
+    vnd_per_luong: number | null;
+    spread_vs_sjc: number | null;
+    source: string;
+  } | null;
+  world_silver: {
+    usd_oz: number;
+    change_pct: number | null;
+    vnd_per_luong: number | null;
+    source: string;
+  } | null;
+  vn_silver: {
+    buy: number | null;
+    sell: number | null;
+    unit: string;
+    source: string;
+  } | null;
+}
+
+export interface WeatherSnapshot {
+  fetched_at: string;
+  city: string;
+  region: string | null;
+  country: string | null;
+  lat: number;
+  lon: number;
+  location_source: 'gps' | 'ip' | 'vercel_geo' | 'default';
+  temp_c: number;
+  feels_like_c: number | null;
+  temp_min_c: number | null;
+  temp_max_c: number | null;
+  humidity_pct: number | null;
+  wind_kmh: number | null;
+  weather_code: number;
+  condition_vi: string;
+  icon: 'sun' | 'moon' | 'partly-cloudy' | 'cloud' | 'fog' | 'rain' | 'storm';
+  is_day: boolean;
+}
+
+export interface HotNewsItem {
+  id: string;
+  kind: 'news' | 'repo';
+  region: 'intl' | 'vn' | 'repo';
+  title: string;
+  source: string;
+  score: number | null;
+  updated_at: string;
+}
+
+export interface ShoutoutItem {
+  id: string;
+  author: string;
+  message: string;
+  source: string;
+  page: string | null;
+  created_at: string;
 }
