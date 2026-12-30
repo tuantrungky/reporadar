@@ -132,12 +132,12 @@ export function SiteFooter({
             </span>
           </p>
           {showRssLinks && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0 pt-1">
               <a
                 href="/feed.xml"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[32px] items-center gap-1 text-[12px] text-[var(--accent-text)] hover:underline"
+                className="-my-1.5 inline-flex min-h-[44px] min-w-[44px] items-center gap-1 px-2 text-[12px] text-[var(--accent-text)] hover:underline md:my-0 md:min-h-[32px] md:min-w-0 md:px-0"
               >
                 <Rss size={13} strokeWidth={1.5} />
                 <span>RSS Repo</span>
@@ -146,7 +146,7 @@ export function SiteFooter({
                 href="/news-feed.xml"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[32px] items-center gap-1 text-[12px] text-[var(--accent-text)] hover:underline"
+                className="-my-1.5 inline-flex min-h-[44px] min-w-[44px] items-center gap-1 px-2 text-[12px] text-[var(--accent-text)] hover:underline md:my-0 md:min-h-[32px] md:min-w-0 md:px-0"
               >
                 <Rss size={13} strokeWidth={1.5} />
                 <span>RSS Tin AI</span>
@@ -155,7 +155,7 @@ export function SiteFooter({
                 href="/news-feed.json"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[32px] items-center gap-1 text-[12px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:underline"
+                className="-my-1.5 inline-flex min-h-[44px] min-w-[44px] items-center px-2 text-[12px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:underline md:my-0 md:min-h-[32px] md:min-w-0 md:px-0"
               >
                 <span>JSON Feed</span>
               </a>
@@ -163,7 +163,7 @@ export function SiteFooter({
                 href="/llms.txt"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[32px] items-center gap-1 text-[12px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:underline"
+                className="-my-1.5 inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:underline md:my-0 md:min-h-[32px] md:min-w-0 md:px-0"
               >
                 <span>llms.txt</span>
               </a>
@@ -208,7 +208,7 @@ export function SiteFooter({
                   type="button"
                   onClick={handleCopyAccount}
                   aria-label="Sao chép số tài khoản"
-                  className="inline-flex h-10 md:h-6 items-center gap-1 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 md:px-1.5 text-[12px] md:text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)] md:min-h-[28px] md:px-2 md:text-[11px]"
                 >
                   {copied ? <Check size={11} className="text-[var(--sem-positive)]" /> : <Copy size={11} />}
                   <span>{copied ? 'Đã copy' : 'Copy'}</span>

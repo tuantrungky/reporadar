@@ -66,7 +66,7 @@ export function PaginationBar({
             }
           }}
           aria-label="Số bài mỗi trang"
-          className="num-tabular h-9 sm:h-8 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+          className="num-tabular min-h-[44px] rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[16px] text-[var(--text-primary)] md:min-h-[36px] md:px-2 md:text-[12px]"
         >
           {PAGE_SIZE_OPTIONS.map((size) => (
             <option key={size} value={size}>
@@ -83,7 +83,7 @@ export function PaginationBar({
             disabled={safePage <= 1}
             onClick={() => onPageChange(safePage - 1)}
             aria-label="Trang trước"
-            className="radar-transition-surface inline-flex h-9 sm:h-8 items-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            className="radar-transition-surface inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 md:min-h-[36px] md:px-2.5"
           >
             <ChevronLeft size={14} strokeWidth={1.5} />
             <span>Trước</span>
@@ -98,7 +98,7 @@ export function PaginationBar({
             disabled={safePage >= totalPages}
             onClick={() => onPageChange(safePage + 1)}
             aria-label="Trang sau"
-            className="radar-transition-surface inline-flex h-9 sm:h-8 items-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            className="radar-transition-surface inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 md:min-h-[36px] md:px-2.5"
           >
             <span>Sau</span>
             <ChevronRight size={14} strokeWidth={1.5} />

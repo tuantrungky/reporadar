@@ -31,8 +31,10 @@
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
   touch-action: pan-x pan-y;
+  scroll-snap-type: x proximity;
   scrollbar-width: none;
   -ms-overflow-style: none;
+  padding-inline-end: 20px;
 }
 
 .swipe-strip::-webkit-scrollbar {
@@ -40,13 +42,13 @@
 }
 
 .swipe-strip[data-fade="both"] {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 24px), transparent 100%);
 }
 
 .swipe-strip[data-fade="right"] {
-  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
 }
 
 .swipe-strip[data-fade="left"] {
@@ -54,14 +56,17 @@
   mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
 }
 
-/* Only show horizontal scroll arrow buttons on fine-pointer hover devices */
+/* Only show horizontal scroll arrow buttons on wide desktop >= 1280px with fine pointer hover */
 .strip-arrow {
-  display: none;
+  display: none !important;
 }
 
-@media (hover: hover) and (pointer: fine) {
+@media (min-width: 1280px) and (hover: hover) and (pointer: fine) {
   .strip-arrow {
-    display: flex;
+    display: flex !important;
+  }
+  .swipe-strip {
+    padding-inline-end: 40px;
   }
 }
 

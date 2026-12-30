@@ -11,7 +11,7 @@ async function check(name, fn) {
   }
 }
 
-await check('Home security headers (HSTS + CSP Enforce + nosniff + DENY)', async () => {
+await check('Home security headers (HSTS + CSP Enforce + nosniff + DENY + no ACAO)', async () => {
   const res = await fetch(BASE);
   const h = res.headers;
   if (!h.get('strict-transport-security')) throw new Error('Missing HSTS');
@@ -22,6 +22,27 @@ await check('Home security headers (HSTS + CSP Enforce + nosniff + DENY)', async
   }
   if (h.get('x-frame-options') !== 'DENY') throw new Error('Missing X-Frame-Options: DENY');
   if (h.get('x-content-type-options') !== 'nosniff') throw new Error('Missing nosniff');
+  if (h.get('access-control-allow-origin')) {
+    throw new Error(`HTML / must not send ACAO, got ${h.get('access-control-allow-origin')}`);
+  }
+});
+
+await check('/theme-init.js has no ACAO header', async () => {
+  const res = await fetch(`${BASE}/theme-init.js`);
+  if (res.status !== 200) throw new Error(`Got HTTP ${res.status}`);
+  if (res.headers.get('access-control-allow-origin')) {
+    throw new Error(`Expected no ACAO on /theme-init.js, got ${res.headers.get('access-control-allow-origin')}`);
+  }
+});
+
+await check('Public feeds return Access-Control-Allow-Origin: *', async () => {
+  for (const p of ['/feed.xml', '/news-feed.xml', '/feed.json', '/llms.txt']) {
+    const res = await fetch(`${BASE}${p}`);
+    if (res.status !== 200) throw new Error(`${p} returned ${res.status}`);
+    if (res.headers.get('access-control-allow-origin') !== '*') {
+      throw new Error(`${p} missing ACAO: *`);
+    }
+  }
 });
 
 await check('/robots.txt returns text/plain with Sitemap', async () => {

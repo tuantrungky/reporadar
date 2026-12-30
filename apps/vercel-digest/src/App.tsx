@@ -5,6 +5,7 @@ import {
   Bookmark,
   Calendar,
   Check,
+  ChevronDown,
   Compass,
   ExternalLink,
   Globe,
@@ -1241,23 +1242,31 @@ export function App() {
               </button>
             )}
 
-            <label htmlFor="edition-select" className="sr-only">
-              Số báo
-            </label>
-            <select
-              id="edition-select"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              aria-label="Chọn số báo"
-              className="num-tabular hidden h-10 shrink-0 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[12px] text-[var(--text-primary)] md:block lg:h-8"
-            >
-              <option value="latest">Số mới nhất</option>
-              {editions.map((ed) => (
-                <option key={ed.date} value={ed.date}>
-                  {formatCompactDateVi(ed.date)}
-                </option>
-              ))}
-            </select>
+            <div className="relative hidden shrink-0 md:block">
+              <label htmlFor="edition-select" className="sr-only">
+                Số báo
+              </label>
+              <select
+                id="edition-select"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                aria-label="Chọn số báo"
+                className="num-tabular h-10 min-w-[132px] appearance-none whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-3 pr-8 text-[16px] font-medium text-[var(--text-primary)] lg:h-8 lg:text-[13px]"
+              >
+                <option value="latest">Số mới nhất</option>
+                {editions.map((ed) => (
+                  <option key={ed.date} value={ed.date}>
+                    {formatCompactDateVi(ed.date)}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={15}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+              />
+            </div>
 
             <ReaderPreferences />
 
@@ -1579,11 +1588,11 @@ export function App() {
                   </span>
                 </div>
 
-                {/* MSN-style Hero Bento: Lead #1 (7 cols) + Stories #2-#5 (5 cols) */}
+                {/* MSN-style Hero Bento: Lead #1 (full width < lg, 7 cols lg+) + Stories #2-#5 (2 cols on iPad 768px, 1 col on lg+) */}
                 <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
                   <div className="lg:col-span-7">{renderLeadStory(morningFive[0])}</div>
                   {morningFive.length > 1 && (
-                    <div className="divide-y divide-[var(--border-hairline)] rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1 lg:col-span-5">
+                    <div className="grid grid-cols-1 gap-x-5 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1 md:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
                       {morningFive.slice(1).map((c) =>
                         renderStoryRow(c, {
                           scopeKey: 'morning5',
@@ -1602,14 +1611,14 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setActiveTab('top10')}
-                      className="inline-flex min-h-[32px] items-center text-[var(--accent-text)] hover:underline"
+                      className="-my-1.5 inline-flex min-h-[44px] items-center px-2 text-[var(--accent-text)] hover:underline md:my-0 md:min-h-[32px] md:px-0"
                     >
                       Xem Top 10 ({top10.length})
                     </button>
                     <button
                       type="button"
                       onClick={() => setActiveTab('featured')}
-                      className="inline-flex min-h-[32px] items-center text-[var(--accent-text)] hover:underline"
+                      className="-my-1.5 inline-flex min-h-[44px] items-center px-2 text-[var(--accent-text)] hover:underline md:my-0 md:min-h-[32px] md:px-0"
                     >
                       Xem Nổi bật ({featured.length})
                     </button>

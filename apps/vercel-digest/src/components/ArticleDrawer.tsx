@@ -54,7 +54,7 @@ function CopyCmdButton({ text, label }: { text: string; label: string }) {
     <button
       type="button"
       onClick={() => void handleCopy()}
-      className="radar-transition-surface inline-flex h-8 sm:h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+      className="radar-transition-surface inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[32px] sm:px-2.5"
     >
       {copied ? (
         <Check size={13} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
@@ -101,7 +101,7 @@ function ShareLinkButton({
       onClick={() => void handleShare()}
       aria-label="Sao chép liên kết chia sẻ"
       title={copied ? 'Đã sao chép liên kết' : 'Chia sẻ bài viết'}
-      className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+      className="radar-transition-surface inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:h-9 sm:w-auto sm:px-2.5"
     >
       {copied ? (
         <Check size={14} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
@@ -176,6 +176,7 @@ export function ArticleDrawer({
   const [isDesktopDefault] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   );
+  const [showScoreInfo, setShowScoreInfo] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const editorial = useEditorialV2(card);
   const { requestClose, panelStyle, swipeHandlers } = useDrawerBackTrap({
@@ -229,18 +230,18 @@ export function ArticleDrawer({
         className="flex h-[100dvh] w-full min-w-0 max-w-3xl flex-col overflow-x-hidden border-l border-[var(--border-strong)] bg-[var(--bg-surface)] will-change-transform"
       >
         {/* Single Top Fixed Header with ONE close button */}
-        <header className="safe-top flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 pb-2.5 pt-2.5 sm:px-5">
+        <header className="safe-top flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1.5 sm:px-5 sm:py-2.5">
           <button
             type="button"
             onClick={requestClose}
             aria-label="Quay lại danh sách"
-            className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 sm:px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="radar-transition-surface inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[36px] sm:px-2.5"
           >
             <ArrowLeft size={16} strokeWidth={1.5} />
             <span>Quay lại</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {onToggleSave && (
               <button
                 type="button"
@@ -248,14 +249,14 @@ export function ArticleDrawer({
                 aria-pressed={isSaved}
                 aria-label={isSaved ? 'Bỏ khỏi mục Quan tâm' : 'Lưu vào mục Quan tâm'}
                 title={isSaved ? 'Đã lưu vào Quan tâm' : 'Lưu vào Quan tâm'}
-                className={`radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium ${
+                className={`radar-transition-surface inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-[6px] border text-[12px] font-medium sm:h-9 sm:w-auto sm:px-2.5 ${
                   isSaved
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 <Bookmark
-                  size={14}
+                  size={15}
                   strokeWidth={1.5}
                   className={isSaved ? 'fill-current text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'}
                 />
@@ -275,9 +276,9 @@ export function ArticleDrawer({
               onClick={() => trackSafe('open_github', { repo: card.full_name })}
               aria-label="Mở repository trên GitHub"
               title="Mở trên GitHub"
-              className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              className="radar-transition-surface inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:h-9 sm:w-auto sm:px-2.5"
             >
-              <ExternalLink size={14} strokeWidth={1.5} />
+              <ExternalLink size={15} strokeWidth={1.5} />
               <span className="hidden sm:inline">GitHub</span>
             </a>
           </div>
@@ -329,9 +330,22 @@ export function ArticleDrawer({
             <div className="space-y-1.5 pt-1">
               <div className="flex flex-wrap items-center gap-2">
                 {card.fit_score !== null && (
-                  <span className={`type-meta num-tabular rounded-[4px] border px-2 py-0.5 font-medium ${recCls}`}>
-                    Độ phù hợp {card.fit_score}/100 · {editorial.verdictLabel}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowScoreInfo((v) => !v)}
+                    aria-expanded={showScoreInfo}
+                    className={`type-meta num-tabular inline-flex min-h-[44px] items-center gap-2 rounded-[6px] border px-3 py-1.5 text-left font-medium sm:min-h-[32px] sm:px-2 sm:py-0.5 ${recCls}`}
+                  >
+                    <span>
+                      Độ phù hợp {card.fit_score}/100 · {editorial.verdictLabel}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current/35 text-[11px] font-semibold"
+                    >
+                      ?
+                    </span>
+                  </button>
                 )}
                 {card.analyzed_date && (
                   <span className="type-meta num-tabular text-[var(--text-muted)]">
@@ -339,6 +353,17 @@ export function ArticleDrawer({
                   </span>
                 )}
               </div>
+              {showScoreInfo && card.fit_score !== null && (
+                <p
+                  role="note"
+                  className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--text-secondary)]"
+                >
+                  Thang điểm 0–100: <strong className="text-[var(--text-primary)]">85–100</strong> nên cài thử ·{' '}
+                  <strong className="text-[var(--text-primary)]">70–84</strong> đáng thử ·{' '}
+                  <strong className="text-[var(--text-primary)]">45–69</strong> theo dõi thêm ·{' '}
+                  <strong className="text-[var(--text-primary)]">&lt;45</strong> nên bỏ qua. Chấm theo giá trị thực tế cho quy trình AI agent và rủi ro nguồn.
+                </p>
+              )}
 
               {editorial.verdictReason && (
                 <p className="type-small text-[var(--text-primary)]">
@@ -585,24 +610,24 @@ export function ArticleDrawer({
           {/* Trust Footer */}
           <footer className="flex flex-wrap items-center justify-between gap-3 pb-4 text-[12px] text-[var(--text-muted)]">
             <span>Bài tóm tắt do AI biên tập từ README/release gốc.</span>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
               <a
                 href={card.github_url}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => trackSafe('open_github', { repo: card.full_name })}
-                className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 px-2 text-[var(--accent-text)] hover:underline sm:min-h-[32px] sm:px-1"
               >
-                <ExternalLink size={12} strokeWidth={1.5} />
+                <ExternalLink size={13} strokeWidth={1.5} />
                 <span>Nguồn GitHub</span>
               </a>
               <a
                 href={buildReportIssueUrl(card, editionDate)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 px-2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline sm:min-h-[32px] sm:px-1"
               >
-                <Flag size={12} strokeWidth={1.5} />
+                <Flag size={13} strokeWidth={1.5} />
                 <span>Báo sai</span>
               </a>
             </div>

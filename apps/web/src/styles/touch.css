@@ -53,13 +53,13 @@
   mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
 }
 
-/* Only show horizontal scroll arrow buttons on fine-pointer hover devices */
+/* Only show horizontal scroll arrow buttons on wide desktop >= 1280px with fine pointer hover */
 .strip-arrow {
-  display: none;
+  display: none !important;
 }
 
-@media (hover: hover) and (pointer: fine) {
+@media (min-width: 1280px) and (hover: hover) and (pointer: fine) {
   .strip-arrow {
-    display: flex;
+    display: flex !important;
   }
 }
