@@ -75,7 +75,7 @@ export function renderRssFeedXml(snapshot: PublicDigestSnapshot, baseUrl: string
   const cleanBase = normalizeBaseUrl(baseUrl);
   const editionDate = snapshot.edition_date;
   const channelLink = `${cleanBase}/`;
-  const channelDescription = snapshot.source_summary || 'Bản tin công nghệ hằng ngày từ RepoRadar.';
+  const channelDescription = snapshot.source_summary || 'Bản tin công nghệ và AI hằng ngày từ Radar Công Nghệ (T-Radar).';
   const cards = collectUniqueCards(snapshot);
 
   const items = cards
@@ -102,7 +102,7 @@ export function renderRssFeedXml(snapshot: PublicDigestSnapshot, baseUrl: string
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
     '  <channel>',
-    '    <title>Báo sáng Công nghệ · GoodAIList Daily Radar</title>',
+    '    <title>Radar Công Nghệ (T-Radar) · Repo AI nổi bật</title>',
     `    <link>${escapeXml(channelLink)}</link>`,
     `    <description>${escapeXml(channelDescription)}</description>`,
     '    <language>vi</language>',

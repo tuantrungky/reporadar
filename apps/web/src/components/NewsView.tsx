@@ -29,6 +29,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { SafeMediaImage } from './SafeMediaImage';
 import { ActionMenu } from './ActionMenu';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { WeeklySectionSlot } from './weekly/WeeklySectionSlot';
@@ -1982,13 +1983,15 @@ export function NewsView({
                             priority={isFirst}
                           />
                         ) : item.hero_image_url ? (
-                          <img
+                          <SafeMediaImage
                             src={item.hero_image_url}
                             alt={item.headline_vi}
+                            sourceLabel={item.source_links[0]?.source_name}
                             loading={idx < 3 ? 'eager' : 'lazy'}
-                            className={`w-full object-cover ${
+                            containerClassName={`w-full ${
                               isHeroLead ? 'aspect-[16/9] max-h-[260px]' : 'aspect-[16/9] max-h-[168px]'
                             }`}
+                            className="h-full w-full object-cover"
                           />
                         ) : null}
                       </div>
@@ -2268,12 +2271,14 @@ export function NewsView({
 
                       {!hasVideo && item.hero_image_url && (
                         <div className="pt-1">
-                          <img
+                          <SafeMediaImage
                             src={item.hero_image_url}
                             alt={item.headline_vi}
+                            sourceLabel={item.source_links[0]?.source_name}
                             loading={isFirst ? 'eager' : 'lazy'}
                             fetchPriority={isFirst ? 'high' : undefined}
-                            className="max-h-56 rounded-[8px] border border-[var(--border-hairline)] object-cover"
+                            containerClassName="aspect-[16/9] max-h-56 w-full max-w-md rounded-[8px] border border-[var(--border-hairline)]"
+                            className="h-full w-full object-cover"
                           />
                         </div>
                       )}

@@ -297,7 +297,7 @@ export function ArticleDrawer({
               </span>
               <span>{novelty.label}</span>
               {card.rank > 0 && (
-                <span className="num-tabular">Hạng #{card.rank} GoodAIList</span>
+                <span className="num-tabular">Hạng #{card.rank} Xu hướng</span>
               )}
               <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
                 <Star size={12} strokeWidth={1.5} />

@@ -14,13 +14,22 @@
 /** Grams per 1 lượng (37.5g) expressed in troy ounces. */
 export const OZ_PER_LUONG = 37.5 / 31.1034768;
 
+export interface VcbRate {
+  buy_cash: number | null;
+  buy_transfer: number | null;
+  sell: number | null;
+  updated_at: string | null;
+  source: string;
+}
+
 export interface MarketSnapshot {
   fetched_at: string;
-  vcb_usd: {
-    buy_cash: number | null;
-    buy_transfer: number | null;
-    sell: number | null;
-    updated_at: string | null;
+  vcb_usd: VcbRate | null;
+  vcb_eur?: VcbRate | null;
+  vcb_jpy?: VcbRate | null;
+  crypto_btc?: {
+    usd: number;
+    change_24h_pct: number | null;
     source: string;
   } | null;
   sjc_gold: {
@@ -56,7 +65,8 @@ export interface MarketSnapshot {
 /* Constants                                                           */
 /* ------------------------------------------------------------------ */
 
-const USER_AGENT = 'RepoRadar/2.0';
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const REQUEST_TIMEOUT_MS = 5500;
 
 /** Default in-memory cache TTL: 10 minutes. */
@@ -69,10 +79,15 @@ const ENDPOINTS = {
   ],
   sjcXml: ['https://www.sjc.com.vn/xml/tygiavang.xml'],
   sjcJson: ['https://sjc.com.vn/GoldPrice/Services/PriceService.ashx'],
+  vangToday: ['https://www.vang.today/api/prices'],
+  btmc: ['https://api.btmc.vn/api/BTMCAPI/getpricebtmc?key=3kd8ub1llcg9t45hnoh8hmn7t5kc2v'],
   world: ['https://data-asg.goldprice.org/dbXRates/USD'],
   worldGoldApi: 'https://api.gold-api.com/price/XAU',
   worldSilverApi: 'https://api.gold-api.com/price/XAG',
   vnSilver: ['https://giabac.vn'],
+  btcBinance: 'https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT',
+  btcCoinGecko:
+    'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true',
 } as const;
 
 const SILVER_MIN_VND = 300_000;
@@ -208,44 +223,209 @@ function extractNumbers(text: string): number[] {
 /* Parsers                                                             */
 /* ------------------------------------------------------------------ */
 
+export interface VcbRatesResult {
+  usd: VcbRate | null;
+  eur: VcbRate | null;
+  jpy: VcbRate | null;
+}
+
 /**
- * Parse Vietcombank `<Exrate CurrencyCode="USD" .../>` XML.
+ * Parse Vietcombank `<Exrate CurrencyCode="USD|EUR|JPY" .../>` XML.
  * Attribute order is irrelevant; `<DateTime>` may live anywhere in the doc.
  */
-export function parseVcbUsdXml(xml: string): MarketSnapshot['vcb_usd'] {
-  if (typeof xml !== 'string' || xml.length === 0) return null;
-
-  const tagRe = /<exrate\b[^>]*>/gi;
-  let match: RegExpExecArray | null;
-  let usd: { buy: number | null; transfer: number | null; sell: number | null } | null = null;
-
-  while ((match = tagRe.exec(xml)) !== null) {
-    const tag = match[0];
-    const code = (attr(tag, 'CurrencyCode') ?? attr(tag, 'CurrencyID') ?? '').toUpperCase();
-    if (code !== 'USD') continue;
-
-    const buy = parseNumber(attr(tag, 'Buy'));
-    const transfer = parseNumber(attr(tag, 'Transfer'));
-    const sell = parseNumber(attr(tag, 'Sell'));
-
-    if (buy === null && transfer === null && sell === null) continue;
-
-    usd = { buy, transfer, sell };
-    break;
-  }
-
-  if (!usd) return null;
+export function parseVcbRatesXml(xml: string): VcbRatesResult {
+  const empty: VcbRatesResult = { usd: null, eur: null, jpy: null };
+  if (typeof xml !== 'string' || xml.length === 0) return empty;
 
   const dt = /<datetime[^>]*>([\s\S]*?)<\/datetime>/i.exec(xml);
   const updatedAt = dt ? pickString(dt[1]) : null;
 
+  const tagRe = /<exrate\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  const out: VcbRatesResult = { usd: null, eur: null, jpy: null };
+
+  while ((match = tagRe.exec(xml)) !== null) {
+    const tag = match[0];
+    const code = (attr(tag, 'CurrencyCode') ?? attr(tag, 'CurrencyID') ?? '').toUpperCase();
+    if (code !== 'USD' && code !== 'EUR' && code !== 'JPY') continue;
+
+    const buy = parseNumber(attr(tag, 'Buy'));
+    const transfer = parseNumber(attr(tag, 'Transfer'));
+    const sell = parseNumber(attr(tag, 'Sell'));
+    if (buy === null && transfer === null && sell === null) continue;
+
+    const rate: VcbRate = {
+      buy_cash: buy,
+      buy_transfer: transfer,
+      sell,
+      updated_at: updatedAt,
+      source: 'Vietcombank',
+    };
+    if (code === 'USD' && !out.usd) out.usd = rate;
+    if (code === 'EUR' && !out.eur) out.eur = rate;
+    if (code === 'JPY' && !out.jpy) out.jpy = rate;
+  }
+
+  return out;
+}
+
+export function parseVcbUsdXml(xml: string): MarketSnapshot['vcb_usd'] {
+  return parseVcbRatesXml(xml).usd;
+}
+
+function normalizeGoldLuongVnd(raw: number | null): number | null {
+  if (raw === null || !Number.isFinite(raw) || raw <= 0) return null;
+  let v = raw;
+  if (v < 50_000) {
+    v *= 10_000;
+  } else if (v < 500_000) {
+    v *= 1_000;
+  } else if (v >= 5_000_000 && v < 50_000_000) {
+    v *= 10;
+  }
+  return v >= 50_000_000 && v <= 400_000_000 ? Math.round(v) : null;
+}
+
+export interface VangTodayResult {
+  sjc: MarketSnapshot['sjc_gold'];
+  xau_usd_oz: number | null;
+}
+
+/** Parse `https://www.vang.today/api/prices` JSON (supports array and object-map shapes). */
+export function parseVangTodayJson(payload: unknown): VangTodayResult {
+  const empty: VangTodayResult = { sjc: null, xau_usd_oz: null };
+  if (!isRecord(payload)) return empty;
+
+  const rawData = payload.data ?? payload.prices;
+  const rows: Array<Record<string, unknown>> = [];
+  if (Array.isArray(rawData)) {
+    for (const item of rawData) {
+      if (isRecord(item)) rows.push(item);
+    }
+  } else if (isRecord(rawData)) {
+    for (const [key, val] of Object.entries(rawData)) {
+      if (isRecord(val)) rows.push({ type_code: key, ...val });
+    }
+  }
+
+  let barBuy: number | null = null;
+  let barSell: number | null = null;
+  let ringBuy: number | null = null;
+  let ringSell: number | null = null;
+  let xauUsd: number | null = null;
+  let updatedAt: string | null = null;
+
+  for (const row of rows) {
+    const code = String(row.type_code ?? row.code ?? row.type ?? '').toUpperCase();
+    const buy = parseNumber(row.buy ?? row.Buy);
+    const sell = parseNumber(row.sell ?? row.Sell);
+    if (!updatedAt && row.update_time !== undefined) {
+      if (typeof row.update_time === 'number' && Number.isFinite(row.update_time)) {
+        const ms = row.update_time > 1e12 ? row.update_time : row.update_time * 1000;
+        updatedAt = new Date(ms).toLocaleString('vi-VN');
+      } else if (typeof row.update_time === 'string' && row.update_time.trim()) {
+        updatedAt = row.update_time.trim();
+      }
+    }
+    if (code === 'SJL1L10' || code === 'SJC' || code === 'SJC1L') {
+      barBuy = normalizeGoldLuongVnd(buy);
+      barSell = normalizeGoldLuongVnd(sell);
+    } else if (code === 'SJ9999' || code === 'SJC9999') {
+      ringBuy = normalizeGoldLuongVnd(buy);
+      ringSell = normalizeGoldLuongVnd(sell);
+    } else if (code === 'XAUUSD' || code === 'XAU') {
+      xauUsd = buy ?? sell ?? parseNumber(row.price);
+    }
+  }
+
+  if (barBuy === null && barSell === null && ringBuy === null && ringSell === null) {
+    return { sjc: null, xau_usd_oz: xauUsd };
+  }
+
   return {
-    buy_cash: usd.buy,
-    buy_transfer: usd.transfer,
-    sell: usd.sell,
-    updated_at: updatedAt,
-    source: 'Vietcombank',
+    sjc: {
+      bar_buy: barBuy,
+      bar_sell: barSell,
+      ring_buy: ringBuy,
+      ring_sell: ringSell,
+      updated_at: updatedAt,
+      source: 'SJC (vang.today)',
+    },
+    xau_usd_oz: xauUsd,
   };
+}
+
+/** Parse Bảo Tín Minh Châu `getpricebtmc` JSON (`DataList.Data` with `@n_X/@pb_X/@ps_X/@d_X`). */
+export function parseBtmcJson(payload: unknown): MarketSnapshot['sjc_gold'] {
+  if (!isRecord(payload)) return null;
+  const dataList = isRecord(payload.DataList) ? payload.DataList : null;
+  const rawRows = dataList?.Data;
+  if (!Array.isArray(rawRows)) return null;
+
+  const items: SjcItem[] = [];
+  let updatedAt: string | null = null;
+
+  for (const row of rawRows) {
+    if (!isRecord(row)) continue;
+    const keys = Object.keys(row);
+    const nameKey = keys.find((k) => /^@?n_\d+$/i.test(k));
+    if (!nameKey) continue;
+    const suffix = nameKey.replace(/^@?n_/i, '');
+    const type = String(row[nameKey] ?? '').trim();
+    const buy = normalizeGoldLuongVnd(parseNumber(row[`@pb_${suffix}`] ?? row[`pb_${suffix}`]));
+    const sell = normalizeGoldLuongVnd(parseNumber(row[`@ps_${suffix}`] ?? row[`ps_${suffix}`]));
+    if (!updatedAt) {
+      updatedAt = pickString(row[`@d_${suffix}`], row[`d_${suffix}`]);
+    }
+    if (buy === null && sell === null) continue;
+    items.push({ type, buy, sell });
+  }
+
+  const sjcBar = items.find((it) => fold(it.type).includes('sjc'));
+  const ring = items.find((it) => {
+    const t = fold(it.type);
+    return t.includes('nhan') || t.includes('999.9') || t.includes('9999') || t.includes('vr');
+  });
+  const bar = sjcBar ?? ring ?? items[0];
+  if (!bar) return null;
+
+  return {
+    bar_buy: bar.buy,
+    bar_sell: bar.sell,
+    ring_buy: ring?.buy ?? null,
+    ring_sell: ring?.sell ?? null,
+    updated_at: updatedAt,
+    source: 'BTMC',
+  };
+}
+
+/** Parse Bitcoin price from Binance 24h ticker or CoinGecko simple price JSON. */
+export function parseBtcPriceJson(payload: unknown): MarketSnapshot['crypto_btc'] {
+  if (!isRecord(payload)) return null;
+
+  // Binance ticker
+  const lastPrice = parseNumber(payload.lastPrice);
+  if (lastPrice !== null) {
+    return {
+      usd: lastPrice,
+      change_24h_pct: coerceNumber(payload.priceChangePercent, true),
+      source: 'Binance',
+    };
+  }
+
+  // CoinGecko simple price
+  if (isRecord(payload.bitcoin)) {
+    const cgPrice = parseNumber(payload.bitcoin.usd);
+    if (cgPrice !== null) {
+      return {
+        usd: cgPrice,
+        change_24h_pct: coerceNumber(payload.bitcoin.usd_24h_change, true),
+        source: 'CoinGecko',
+      };
+    }
+  }
+
+  return null;
 }
 
 interface SjcItem {
@@ -437,11 +617,16 @@ interface WorldPrices extends GoldPriceOrgResult {
   source: string;
 }
 
-async function fetchText(url: string, fetchImpl: typeof fetch): Promise<string> {
+async function fetchText(
+  url: string,
+  fetchImpl: typeof fetch,
+  extraHeaders?: Record<string, string>,
+): Promise<string> {
   const res = await fetchImpl(url, {
     headers: {
       'User-Agent': USER_AGENT,
       Accept: '*/*',
+      ...extraHeaders,
     },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
@@ -449,8 +634,12 @@ async function fetchText(url: string, fetchImpl: typeof fetch): Promise<string> 
   return await res.text();
 }
 
-async function fetchJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
-  const raw = await fetchText(url, fetchImpl);
+async function fetchJson(
+  url: string,
+  fetchImpl: typeof fetch,
+  extraHeaders?: Record<string, string>,
+): Promise<unknown> {
+  const raw = await fetchText(url, fetchImpl, extraHeaders);
   return JSON.parse(raw) as unknown;
 }
 
@@ -467,10 +656,11 @@ async function tryUrls<T>(
   urls: readonly string[],
   fetchImpl: typeof fetch,
   handle: (raw: string) => T | null,
+  extraHeaders?: Record<string, string>,
 ): Promise<T | null> {
   for (const url of urls) {
     try {
-      const raw = await fetchText(url, fetchImpl);
+      const raw = await fetchText(url, fetchImpl, extraHeaders);
       const result = handle(raw);
       if (result !== null && result !== undefined) return result;
     } catch {
@@ -480,24 +670,63 @@ async function tryUrls<T>(
   return null;
 }
 
-async function loadVcb(fetchImpl: typeof fetch): Promise<MarketSnapshot['vcb_usd']> {
-  return await tryUrls(ENDPOINTS.vcb, fetchImpl, parseVcbUsdXml);
+async function loadVcbRates(fetchImpl: typeof fetch): Promise<VcbRatesResult> {
+  const res = await tryUrls(ENDPOINTS.vcb, fetchImpl, (xml) => {
+    const parsed = parseVcbRatesXml(xml);
+    return parsed.usd || parsed.eur || parsed.jpy ? parsed : null;
+  });
+  return res ?? { usd: null, eur: null, jpy: null };
 }
 
-async function loadSjc(fetchImpl: typeof fetch): Promise<MarketSnapshot['sjc_gold']> {
-  const fromXml = await tryUrls(ENDPOINTS.sjcXml, fetchImpl, parseSjcXml);
-  if (fromXml) return fromXml;
+async function loadSjc(
+  fetchImpl: typeof fetch,
+): Promise<{ sjc: MarketSnapshot['sjc_gold']; fallbackXauUsd: number | null }> {
+  const sjcHeaders = { Referer: 'https://sjc.com.vn/' };
+  const fromXml = await tryUrls(ENDPOINTS.sjcXml, fetchImpl, parseSjcXml, sjcHeaders);
+  if (fromXml) return { sjc: fromXml, fallbackXauUsd: null };
 
   for (const url of ENDPOINTS.sjcJson) {
     try {
-      const payload = await fetchJson(url, fetchImpl);
+      const payload = await fetchJson(url, fetchImpl, sjcHeaders);
       const parsed = parseSjcJson(payload);
-      if (parsed) return parsed;
+      if (parsed) return { sjc: parsed, fallbackXauUsd: null };
     } catch {
       /* ignore and continue */
     }
   }
-  return null;
+
+  let fallbackXauUsd: number | null = null;
+  for (const url of ENDPOINTS.vangToday) {
+    try {
+      const payload = await fetchJson(url, fetchImpl);
+      const parsed = parseVangTodayJson(payload);
+      if (parsed.xau_usd_oz !== null) fallbackXauUsd = parsed.xau_usd_oz;
+      if (parsed.sjc) return { sjc: parsed.sjc, fallbackXauUsd };
+    } catch {
+      /* ignore and continue */
+    }
+  }
+
+  for (const url of ENDPOINTS.btmc) {
+    try {
+      const payload = await fetchJson(url, fetchImpl, { Referer: 'https://btmc.vn/' });
+      const parsed = parseBtmcJson(payload);
+      if (parsed) return { sjc: parsed, fallbackXauUsd };
+    } catch {
+      /* ignore and continue */
+    }
+  }
+
+  return { sjc: null, fallbackXauUsd };
+}
+
+async function loadBtc(fetchImpl: typeof fetch): Promise<MarketSnapshot['crypto_btc']> {
+  const binance = await fetchJsonSafe(ENDPOINTS.btcBinance, fetchImpl);
+  const parsedBinance = parseBtcPriceJson(binance);
+  if (parsedBinance) return parsedBinance;
+
+  const cg = await fetchJsonSafe(ENDPOINTS.btcCoinGecko, fetchImpl);
+  return parseBtcPriceJson(cg);
 }
 
 async function loadWorld(fetchImpl: typeof fetch): Promise<WorldPrices> {
@@ -545,19 +774,27 @@ export async function fetchMarketSnapshot(
 ): Promise<MarketSnapshot> {
   const impl: typeof fetch = fetchImpl ?? globalThis.fetch;
 
-  const [vcbRes, sjcRes, worldRes, silverRes] = await Promise.allSettled([
-    loadVcb(impl),
+  const [vcbRes, sjcRes, worldRes, silverRes, btcRes] = await Promise.allSettled([
+    loadVcbRates(impl),
     loadSjc(impl),
     loadWorld(impl),
     loadVnSilver(impl),
+    loadBtc(impl),
   ]);
 
-  const vcb = settled(vcbRes);
-  const sjc = settled(sjcRes);
+  const vcbRates = settled(vcbRes) ?? { usd: null, eur: null, jpy: null };
+  const vcb = vcbRates.usd;
+  const sjcBundle = settled(sjcRes) ?? { sjc: null, fallbackXauUsd: null };
+  const sjc = sjcBundle.sjc;
   const world = settled(worldRes);
   const vnSilver = settled(silverRes);
+  const btc = settled(btcRes);
 
-  const usdOz = world?.xau_usd_oz ?? null;
+  const usdOz = world?.xau_usd_oz ?? sjcBundle.fallbackXauUsd ?? null;
+  const worldGoldSource =
+    world?.xau_usd_oz !== null && world?.xau_usd_oz !== undefined
+      ? world.source
+      : 'vang.today';
   const xagOz = world?.xag_usd_oz ?? null;
   const vcbSell = vcb?.sell ?? null;
 
@@ -579,15 +816,18 @@ export async function fetchMarketSnapshot(
   return {
     fetched_at: new Date().toISOString(),
     vcb_usd: vcb,
+    vcb_eur: vcbRates.eur,
+    vcb_jpy: vcbRates.jpy,
+    crypto_btc: btc,
     sjc_gold: sjc,
     world_gold:
-      world && usdOz !== null
+      usdOz !== null
         ? {
             usd_oz: usdOz,
-            change_pct: world.xau_change_pct,
+            change_pct: world?.xau_change_pct ?? null,
             vnd_per_luong: goldVndPerLuong,
             spread_vs_sjc: spreadVsSjc,
-            source: world.source,
+            source: worldGoldSource,
           }
         : null,
     world_silver:

@@ -78,7 +78,9 @@ export function renderRssFeedXml(snapshot: PublicDigestSnapshot, baseUrl: string
   const cleanBase = normalizeBaseUrl(baseUrl);
   const editionDate = snapshot.edition_date;
   const channelLink = `${cleanBase}/`;
-  const channelDescription = snapshot.source_summary || 'Bản tin công nghệ hằng ngày từ RepoRadar.';
+  const channelDescription =
+    snapshot.source_summary ||
+    'Bản tin tổng hợp công cụ và kho mã nguồn AI thịnh hành hằng ngày bằng tiếng Việt trên Radar Công Nghệ (T-Radar).';
   const cards = collectUniqueCards(snapshot);
 
   const items = cards
@@ -88,6 +90,10 @@ export function renderRssFeedXml(snapshot: PublicDigestSnapshot, baseUrl: string
       const guid = escapeXml(`${editionDate}:${card.full_name}`);
       const pubDate = escapeXml(toRfc2822(card.created_at || snapshot.published_at));
       const description = escapeXml(buildItemDescription(card));
+      const mediaLine =
+        card.preview_image_url && /^https:\/\//i.test(card.preview_image_url)
+          ? `      <media:content url="${escapeXml(card.preview_image_url)}" medium="image" />`
+          : null;
 
       return [
         '    <item>',
@@ -96,16 +102,19 @@ export function renderRssFeedXml(snapshot: PublicDigestSnapshot, baseUrl: string
         `      <guid isPermaLink="false">${guid}</guid>`,
         `      <pubDate>${pubDate}</pubDate>`,
         `      <description>${description}</description>`,
+        mediaLine,
         '    </item>',
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
     })
     .join('\n');
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">',
     '  <channel>',
-    '    <title>Báo sáng Công nghệ · GoodAIList Daily Radar</title>',
+    '    <title>Radar Công Nghệ (T-Radar) · Repo AI nổi bật</title>',
     `    <link>${escapeXml(channelLink)}</link>`,
     `    <description>${escapeXml(channelDescription)}</description>`,
     '    <language>vi</language>',
@@ -116,4 +125,65 @@ export function renderRssFeedXml(snapshot: PublicDigestSnapshot, baseUrl: string
     '</rss>',
     '',
   ].join('\n');
+}
+
+export interface JsonFeedDocument {
+  version: 'https://jsonfeed.org/version/1.1';
+  title: string;
+  home_page_url: string;
+  feed_url: string;
+  description: string;
+  language: string;
+  icon: string;
+  favicon: string;
+  items: Array<{
+    id: string;
+    url: string;
+    external_url?: string;
+    title: string;
+    summary: string;
+    image?: string;
+    date_published: string;
+    tags?: string[];
+  }>;
+}
+
+export function renderJsonFeed(snapshot: PublicDigestSnapshot, baseUrl: string): JsonFeedDocument {
+  const cleanBase = normalizeBaseUrl(baseUrl);
+  const editionDate = snapshot.edition_date;
+  const cards = collectUniqueCards(snapshot);
+
+  return {
+    version: 'https://jsonfeed.org/version/1.1',
+    title: 'Radar Công Nghệ (T-Radar) · Repo AI nổi bật',
+    home_page_url: `${cleanBase}/`,
+    feed_url: `${cleanBase}/feed.json`,
+    description:
+      snapshot.source_summary ||
+      'Bản tin tổng hợp công cụ và kho mã nguồn AI thịnh hành hằng ngày bằng tiếng Việt trên Radar Công Nghệ (T-Radar).',
+    language: 'vi',
+    icon: `${cleanBase}/icon-512.png`,
+    favicon: `${cleanBase}/icon.svg`,
+    items: cards.map((card) => {
+      const isoDate = (() => {
+        const raw = card.created_at || snapshot.published_at;
+        const d = new Date(raw);
+        return Number.isNaN(d.getTime()) ? snapshot.published_at : d.toISOString();
+      })();
+      const image =
+        card.preview_image_url && /^https:\/\//i.test(card.preview_image_url)
+          ? card.preview_image_url
+          : undefined;
+      return {
+        id: `${editionDate}:${card.full_name}`,
+        url: buildItemLink(cleanBase, card, editionDate),
+        external_url: card.github_url,
+        title: buildItemTitle(card),
+        summary: buildItemDescription(card),
+        ...(image ? { image } : {}),
+        date_published: isoDate,
+        tags: [card.artifact_type, card.layer].filter(Boolean),
+      };
+    }),
+  };
 }

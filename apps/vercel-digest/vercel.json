@@ -22,11 +22,17 @@
     }
   ],
   "rewrites": [
+    { "source": "/robots.txt", "destination": "/api/seo?type=robots" },
+    { "source": "/sitemap.xml", "destination": "/api/seo?type=sitemap" },
+    { "source": "/llms.txt", "destination": "/api/seo?type=llms" },
+    { "source": "/llms-full.txt", "destination": "/api/seo?type=llms-full" },
     { "source": "/feed.xml", "destination": "/api/feed" },
+    { "source": "/feed.json", "destination": "/api/feed?format=json" },
     { "source": "/news-feed.xml", "destination": "/api/news?format=rss" },
+    { "source": "/news-feed.json", "destination": "/api/news?format=jsonfeed" },
     { "source": "/r/:owner/:repo", "destination": "/api/share?repo=:owner/:repo" },
     { "source": "/tin/:id", "destination": "/api/news-share?id=:id" },
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/((?!api/|r/|tin/|feed\\.xml$|news-feed\\.xml$|manifest\\.webmanifest$|icon\\.svg$|icon-.*\\.png$|apple-touch-icon\\.png$|assets/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|r/|tin/|robots\\.txt$|sitemap\\.xml$|llms\\.txt$|llms-full\\.txt$|feed\\.xml$|feed\\.json$|news-feed\\.xml$|news-feed\\.json$|manifest\\.webmanifest$|icon\\.svg$|icon-.*\\.png$|apple-touch-icon\\.png$|assets/).*)", "destination": "/index.html" }
   ]
 }

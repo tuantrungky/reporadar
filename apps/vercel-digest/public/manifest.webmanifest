@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Báo sáng Công nghệ · RepoRadar",
-  "short_name": "RepoRadar",
-  "description": "Bản tin công khai tổng hợp các repository AI thịnh hành từ GoodAIList kèm phân tích kỹ thuật tiếng Việt.",
+  "name": "Radar Công Nghệ · T-Radar",
+  "short_name": "T-Radar",
+  "description": "Bản tin tổng hợp tin tức AI, công nghệ và repository GitHub xu hướng hằng ngày bằng tiếng Việt.",
   "lang": "vi",
   "dir": "ltr",
   "start_url": "/",

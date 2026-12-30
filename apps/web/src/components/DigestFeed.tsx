@@ -66,7 +66,7 @@ type SortKey = 'editorial' | 'fit' | 'rank' | 'stars' | 'stars_1d' | 'stars_7d' 
 const SOURCE_PILLS: Array<{ key: SourceFilter; label: string }> = [
   { key: 'all', label: 'Tất cả' },
   { key: 'watchlist', label: 'Watchlist' },
-  { key: 'top10', label: 'Top 10 GoodAIList' },
+  { key: 'top10', label: 'Top 10 Xu hướng' },
   { key: 'fit80', label: 'Điểm > 80' },
   { key: 'analyzed', label: 'Đã phân tích' },
   { key: 'unanalyzed', label: 'Chưa phân tích' },
@@ -544,7 +544,7 @@ export function DigestFeed({
                 type="button"
                 onClick={() => void onTriggerSync()}
                 disabled={syncing}
-                title="Quét mới dữ liệu từ GoodAIList và GitHub"
+                title="Quét mới dữ liệu Repo xu hướng từ GitHub"
                 className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
               >
                 <RefreshCw size={14} strokeWidth={1.5} className={syncing ? 'animate-spin' : ''} />
@@ -561,7 +561,7 @@ export function DigestFeed({
               Repo sáng
             </h1>
             <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-              Repo AI thịnh hành từ GoodAIList, tóm tắt bởi Strata.
+              Repo AI thịnh hành hằng ngày, phân tích bởi AI.
             </p>
           </div>
 
@@ -750,7 +750,7 @@ export function DigestFeed({
 
           {filteredWatchlist.length === 0 ? (
             <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-3 text-[13px] text-[var(--text-muted)]">
-              Chưa có repo nào trong Watchlist khớp bộ lọc. Đánh dấu bookmark ở Kho GoodAIList hoặc Top 10 để theo dõi hằng ngày.
+              Chưa có repo nào trong Watchlist khớp bộ lọc. Đánh dấu bookmark ở Kho Repo hoặc Top 10 để theo dõi hằng ngày.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-6 lg:grid-cols-12">
@@ -933,12 +933,12 @@ export function DigestFeed({
         </section>
       )}
 
-      {/* Section 2: Top 10 GoodAIList (Front-page Magazine Bento) */}
+      {/* Section 2: Top 10 Xu hướng (Front-page Magazine Bento) */}
       {showTop10Section && (
-        <section aria-label="Top 10 GoodAIList" className="space-y-3">
+        <section aria-label="Top 10 Xu hướng" className="space-y-3">
           <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2">
             <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
-              Top 10 GoodAIList
+              Top 10 Xu hướng
             </h2>
             <span className="num-tabular text-[12px] text-[var(--text-muted)]">
               {filteredTop10.length} repo
@@ -947,7 +947,7 @@ export function DigestFeed({
 
           {filteredTop10.length === 0 ? (
             <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-4 text-[13px] text-[var(--text-muted)]">
-              Không có repo Top 10 GoodAIList khớp bộ lọc hiện tại.
+              Không có repo Top 10 Xu hướng khớp bộ lọc hiện tại.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-6 lg:grid-cols-12">

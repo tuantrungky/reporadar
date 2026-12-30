@@ -28,12 +28,12 @@ export async function handleNewsShareRequest(
 
   if (!ID_PATTERN.test(id)) {
     const html = buildSharePreviewHtml({
-      title: 'Báo sáng Công nghệ · Tin tức AI',
-      description: 'Bản tin tổng hợp tin tức AI bằng tiếng Việt.',
+      title: 'Radar Công Nghệ (T-Radar) · Tin tức AI',
+      description: 'Bản tin tổng hợp tin tức công nghệ & AI bằng tiếng Việt.',
       imageUrl: fallbackImage,
       canonicalUrl: `${origin}/?view=news`,
       redirectUrl: '/?view=news',
-      siteName: 'Báo sáng Công nghệ · Tin tức AI',
+      siteName: 'Radar Công Nghệ · T-Radar',
     });
     return new Response(html, {
       status: 400,
@@ -67,7 +67,27 @@ export async function handleNewsShareRequest(
             imageUrl,
             canonicalUrl,
             redirectUrl,
-            siteName: 'Báo sáng Công nghệ · Tin tức AI',
+            siteName: 'Radar Công Nghệ · T-Radar',
+            jsonLd: {
+              '@context': 'https://schema.org',
+              '@type': 'NewsArticle',
+              headline: cluster.headline_vi,
+              description: cluster.summary_vi,
+              image: [imageUrl],
+              datePublished: cluster.updated_at,
+              dateModified: cluster.updated_at,
+              inLanguage: 'vi',
+              mainEntityOfPage: canonicalUrl,
+              publisher: {
+                '@type': 'Organization',
+                name: 'Radar Công Nghệ',
+                alternateName: 'T-Radar',
+                logo: {
+                  '@type': 'ImageObject',
+                  url: `${origin}/icon-512.png`,
+                },
+              },
+            },
           });
           return new Response(html, {
             status: 200,
@@ -84,12 +104,12 @@ export async function handleNewsShareRequest(
   }
 
   const fallbackHtml = buildSharePreviewHtml({
-    title: 'Tin tức AI · Báo sáng Công nghệ',
-    description: 'Xem bản tin chi tiết trên Báo sáng Công nghệ.',
+    title: 'Tin tức AI · Radar Công Nghệ (T-Radar)',
+    description: 'Xem bản tin chi tiết trên Radar Công Nghệ (T-Radar).',
     imageUrl: fallbackImage,
     canonicalUrl,
     redirectUrl,
-    siteName: 'Báo sáng Công nghệ · Tin tức AI',
+    siteName: 'Radar Công Nghệ · T-Radar',
   });
   return new Response(fallbackHtml, {
     status: 200,

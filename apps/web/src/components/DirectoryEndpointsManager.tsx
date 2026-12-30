@@ -38,15 +38,15 @@ const MAX_ENDPOINTS = 10;
 const KINDS: DirectoryEndpointKind[] = ['goodaistack_html', 'goodailist_json', 'auto'];
 
 const KIND_LABEL: Record<DirectoryEndpointKind, string> = {
-  goodaistack_html: 'GoodAIStack HTML',
-  goodailist_json: 'GoodAIList JSON',
+  goodaistack_html: 'HTML Directory (/repos)',
+  goodailist_json: 'JSON API',
   auto: 'Tự động',
 };
 
 const KIND_OPTIONS: Array<{ value: DirectoryEndpointKind; label: string }> = [
   { value: 'auto', label: 'Tự động nhận diện (khuyến nghị)' },
-  { value: 'goodaistack_html', label: 'GoodAIStack HTML (/repos)' },
-  { value: 'goodailist_json', label: 'GoodAIList JSON API' },
+  { value: 'goodaistack_html', label: 'HTML Directory (/repos)' },
+  { value: 'goodailist_json', label: 'JSON API (Legacy)' },
 ];
 
 const INPUT_CLASS =
@@ -61,14 +61,14 @@ const GHOST_BTN_CLASS =
 export const DEFAULT_DIRECTORY_ENDPOINTS: DirectoryEndpointConfig[] = [
   {
     id: 'goodaistack-repos',
-    name: 'GoodAIStack HTML (/repos)',
+    name: 'Nguồn chính HTML (/repos)',
     url: 'https://goodaistack.com/repos',
     kind: 'goodaistack_html',
     enabled: true,
   },
   {
     id: 'goodailist-api',
-    name: 'GoodAIList JSON API (Legacy)',
+    name: 'Nguồn dự phòng JSON API',
     url: 'https://goodailist.com/api/repos',
     kind: 'goodailist_json',
     enabled: true,
@@ -468,7 +468,7 @@ export function DirectoryEndpointsManager(props: DirectoryEndpointsManagerProps)
         <Info size={14} className="mt-[2px] shrink-0 text-[var(--accent)]" />
         <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
           Hệ thống thử lần lượt từng endpoint đang bật từ trên xuống dưới. Nếu tất cả đều lỗi,
-          RepoRadar tự động chuyển sang dự phòng GitHub Trending.
+          T-Radar tự động chuyển sang dự phòng GitHub Trending.
         </p>
       </div>
 

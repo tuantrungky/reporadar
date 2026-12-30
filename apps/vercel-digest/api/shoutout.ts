@@ -229,7 +229,7 @@ export async function handleShoutoutPost(
             ? `\n\n<i>(Đã đạt giới hạn ${maxPerHour} thông báo/giờ — góp ý thêm sẽ chỉ lưu Blob.)</i>`
             : '';
         const text = [
-          '<b>Góp ý nhanh (Báo sáng Vercel)</b>',
+          '<b>Góp ý nhanh (T-Radar Public)</b>',
           `Từ: <b>${escapeHtml(entry.author)}</b>${entry.page ? ` · mục ${escapeHtml(entry.page)}` : ''}`,
           '',
           escapeHtml(entry.message) + capNote,

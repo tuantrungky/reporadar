@@ -45,13 +45,13 @@ type SortKey =
 function sourceBadge(source: string) {
   if (source === 'goodaistack') {
     return {
-      label: 'GoodAIStack Live',
+      label: 'Nguồn chính Live',
       cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
     };
   }
   if (source === 'live' || source === 'goodailist') {
     return {
-      label: 'GoodAIList Live',
+      label: 'Nguồn dự phòng Live',
       cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
     };
   }
@@ -138,7 +138,7 @@ export function DirectoryView({
     } catch (err) {
       setBanner({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Không tải được Kho GoodAIList.',
+        text: err instanceof Error ? err.message : 'Không tải được Kho Repo.',
       });
     } finally {
       setLoading(false);
@@ -195,7 +195,7 @@ export function DirectoryView({
           });
         } else {
           const sourceName =
-            res.endpointName ?? (res.source === 'goodaistack' ? 'GoodAIStack' : 'GoodAIList');
+            res.endpointName ?? (res.source === 'goodaistack' ? 'Nguồn chính' : 'Nguồn phụ');
           const partialNote = res.partial && res.warning ? ` (${res.warning})` : '';
           setBanner({
             kind: 'info',
@@ -212,7 +212,7 @@ export function DirectoryView({
     } catch (err) {
       setBanner({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Lỗi làm mới từ GoodAIList.',
+        text: err instanceof Error ? err.message : 'Lỗi làm mới từ nguồn dữ liệu.',
       });
     } finally {
       setRefreshing(false);
@@ -274,7 +274,7 @@ export function DirectoryView({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-[16px] font-semibold text-[var(--text-primary)]">
-              Kho GoodAIList
+              Kho Repo Xu hướng
             </h1>
             <span className={`rounded-[4px] border px-2 py-0.5 text-[11px] font-medium ${srcMeta.cls}`}>
               {srcMeta.label}
@@ -286,7 +286,7 @@ export function DirectoryView({
             )}
           </div>
           <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            Duyệt bảng xếp hạng GoodAIList và đưa vào RepoRadar.
+            Duyệt bảng xếp hạng repo AI thịnh hành và đưa vào T-Radar.
           </p>
         </div>
 
@@ -337,7 +337,7 @@ export function DirectoryView({
 
       {/* Filter Bar */}
       <section
-        aria-label="Bộ lọc Kho GoodAIList"
+        aria-label="Bộ lọc Kho Repo"
         className="grid grid-cols-1 gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 sm:flex sm:flex-wrap sm:items-center"
       >
         <div className="relative w-full min-w-0 sm:w-[240px]">
@@ -354,7 +354,7 @@ export function DirectoryView({
               setPage(1);
             }}
             placeholder="Tìm repo, mô tả, nhóm"
-            aria-label="Tìm kiếm trong Kho GoodAIList"
+            aria-label="Tìm kiếm trong Kho Repo"
             className="radar-transition-surface h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] hover:border-[var(--border-strong)]"
           />
           {search && (
@@ -472,7 +472,7 @@ export function DirectoryView({
       {/* Table */}
       <div className="overflow-x-auto rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)]">
         {loading && !data ? (
-          <div className="p-6 text-[13px] text-[var(--text-muted)]">Đang tải Kho GoodAIList…</div>
+          <div className="p-6 text-[13px] text-[var(--text-muted)]">Đang tải Kho Repo…</div>
         ) : !data || data.items.length === 0 ? (
           <div className="p-6 text-[13px] text-[var(--text-muted)]">
             Không có repository nào khớp bộ lọc hiện tại.
@@ -755,7 +755,7 @@ export function DirectoryView({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Cấu hình nguồn sync Kho GoodAIList"
+          aria-label="Cấu hình nguồn sync Kho Repo"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
           onClick={() => setShowEndpointsModal(false)}
         >
@@ -765,7 +765,7 @@ export function DirectoryView({
           >
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                Cấu hình nguồn sync Kho GoodAIList
+                Cấu hình nguồn sync Kho Repo
               </h2>
               <button
                 type="button"

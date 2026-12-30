@@ -204,7 +204,7 @@ describe('Telegram Bot slash commands', () => {
     const fetchImpl = makeMockFetch(replies);
 
     await processTelegramUpdate(db, makeConfig(), send('/status'), ALLOWED, BOT_TOKEN, { fetchImpl });
-    expect(replies[0]).toContain('Trạng thái RepoRadar NAS');
+    expect(replies[0]).toContain('Trạng thái T-Radar NAS');
     expect(replies[0]).toContain('Tác vụ hàng loạt');
     expect(replies[0]).toContain('Hàng đợi repo');
     db.close();

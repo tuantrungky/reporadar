@@ -4,13 +4,13 @@ import {
   ArrowUp,
   ExternalLink,
   HelpCircle,
-  Newspaper,
   Search,
   SlidersHorizontal,
   Star,
   TriangleAlert,
   X,
 } from 'lucide-react';
+import { BrandLogo } from './components/BrandLogo';
 import { Analytics } from '@vercel/analytics/react';
 import { trackSafe } from './analytics';
 import { useBackExitGuard } from './hooks/useBackExitGuard';
@@ -573,7 +573,7 @@ export function App() {
               {options.showRankContext && card.rank > 0 && (
                 <>
                   <span>·</span>
-                  <span className="num-tabular">Hạng #{card.rank} GoodAIList</span>
+                  <span className="num-tabular">Hạng #{card.rank} Xu hướng</span>
                 </>
               )}
               {options.showRankContext && (() => {
@@ -734,7 +734,7 @@ export function App() {
             {card.rank > 0 && (
               <>
                 <span>·</span>
-                <span className="num-tabular">Hạng #{card.rank} GoodAIList</span>
+                <span className="num-tabular">Hạng #{card.rank} Xu hướng</span>
               </>
             )}
           </div>
@@ -832,9 +832,12 @@ export function App() {
       <header className="safe-top border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="mx-auto flex min-h-[52px] max-w-[1280px] items-center justify-between gap-2 px-3 py-2 sm:px-4">
           <div className="flex min-w-0 shrink-0 items-center gap-2">
-            <Newspaper size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent-text)]" />
-            <span className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-              Báo sáng
+            <BrandLogo size={24} />
+            <span className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] sm:hidden">
+              T-Radar
+            </span>
+            <span className="hidden whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] sm:inline">
+              Radar Công Nghệ
             </span>
             {snapshot?.edition_date && (
               <span className="num-tabular hidden text-[12px] text-[var(--text-muted)] md:inline">
@@ -843,7 +846,7 @@ export function App() {
             )}
             <div
               role="tablist"
-              aria-label="Chuyển đổi mục Báo sáng"
+              aria-label="Chuyển đổi mục Radar Công Nghệ"
               className="ml-1 hidden shrink-0 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-0.5 sm:inline-flex"
             >
               <button
@@ -929,7 +932,7 @@ export function App() {
         {/* Mobile-only full-width Repo / Quốc tế / Việt Nam / Quan tâm switcher */}
         <div
           role="tablist"
-          aria-label="Chuyển đổi mục Báo sáng"
+          aria-label="Chuyển đổi mục Radar Công Nghệ"
           className="mx-auto grid max-w-[1280px] grid-cols-4 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
         >
           <button
@@ -991,7 +994,7 @@ export function App() {
           <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-3 py-2 sm:px-4">
             <HorizontalScrollStrip
               as="nav"
-              ariaLabel="Chuyên mục Báo sáng"
+              ariaLabel="Chuyên mục Radar Công Nghệ"
               className="min-w-0 flex-1"
               innerClassName="gap-1.5"
               fadeBg="var(--bg-surface)"
@@ -1392,9 +1395,9 @@ export function App() {
 
             {/* Top 10 Tab */}
             {activeTab === 'top10' && (
-              <section aria-label="Top 10 GoodAIList" className="space-y-3">
+              <section aria-label="Top 10 Xu hướng" className="space-y-3">
                 <div className="flex items-center justify-between border-b border-[var(--border-strong)] pb-2">
-                  <h1 className="type-h1 font-semibold text-[var(--text-primary)]">Top 10 GoodAIList</h1>
+                  <h1 className="type-h1 font-semibold text-[var(--text-primary)]">Top 10 Xu hướng</h1>
                   <span className="type-meta num-tabular text-[var(--text-muted)]">{top10.length} mục</span>
                 </div>
                 {top10.length === 0 ? (
@@ -1552,7 +1555,7 @@ export function App() {
           >
             <div className="space-y-1">
               <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                Thoát RepoRadar?
+                Thoát Radar Công Nghệ?
               </h2>
               <p className="text-[13px] text-[var(--text-secondary)]">
                 Bạn có chắc muốn rời khỏi ứng dụng không?

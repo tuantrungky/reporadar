@@ -898,7 +898,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `reporadar-settings-${new Date().toISOString().slice(0, 10)}.json`;
+                a.download = `t-radar-settings-${new Date().toISOString().slice(0, 10)}.json`;
                 a.click();
                 URL.revokeObjectURL(url);
               }}
@@ -951,7 +951,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       {matchSection('nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses backfill github token') && (
       <CollapsibleSection
         title="Nguồn dữ liệu & Lịch quét"
-        description={`GoodAIList ${maxPages} trang · tối đa ${maxAnalysesPerRun} repo/lượt · lịch ${syncCron}`}
+        description={`Kho Repo ${maxPages} trang · tối đa ${maxAnalysesPerRun} repo/lượt · lịch ${syncCron}`}
         icon={<Database size={16} strokeWidth={1.5} />}
         badge={sectionPill(`${maxPages} trang · ${tz}`)}
         open={isSectionOpen('data', 'nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses backfill github token')}
@@ -963,7 +963,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             <label htmlFor="max-pages" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
               <span>GOODAILIST_MAX_PAGES</span>
               <HelpTip
-                title="Số trang GoodAIList mỗi lượt"
+                title="Số trang Kho Repo mỗi lượt"
                 hint="Mỗi trang chứa khoảng 100 repo. Tăng lên 3–5 nếu muốn bao phủ rộng hơn danh sách mới."
               />
             </label>
@@ -1170,7 +1170,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         <div className="flex flex-wrap gap-3 pt-1">
           <TestButtonWithResult
             target="goodailist"
-            label="Test GoodAIList"
+            label="Test Kho Repo"
             busy={testingTarget === 'goodailist'}
             disabled={testingTarget !== null || saving}
             result={testResults.goodailist}
@@ -1688,7 +1688,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           <div className="flex items-center gap-2">
             <Globe size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
             <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Xuất bản Vercel (Báo sáng Public)
+              Xuất bản Vercel (T-Radar Public)
             </h3>
           </div>
 
@@ -2492,7 +2492,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             <span>Bật endpoint MCP Server (MCP_ENABLED)</span>
           </label>
           <HelpTip
-            title="Cách kết nối AI Agent vào RepoRadar MCP"
+            title="Cách kết nối AI Agent vào T-Radar MCP"
             hint="Chuẩn JSON-RPC 2.0 Streamable HTTP gồm 6 tools chỉ đọc & sinh kịch bản."
             steps={[
               'Bật MCP_ENABLED và bấm "Tạo token" (hoặc tự nhập MCP_API_TOKEN) rồi bấm Lưu cài đặt.',
@@ -2643,7 +2643,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
               </button>
               <HelpTip
                 title="Bảo mật MCP_API_TOKEN"
-                hint="Bắt buộc đặt token riêng khi mở RepoRadar ngoài LAN. Trình client gửi qua header Authorization: Bearer <token>."
+                hint="Bắt buộc đặt token riêng khi mở T-Radar ngoài LAN. Trình client gửi qua header Authorization: Bearer <token>."
               />
             </div>
           </div>

@@ -325,7 +325,7 @@ export function buildWeeklyDigest(
 
   const fmtDate = (iso: string) => iso.slice(0, 10);
   const mdLines: string[] = [
-    `# Tổng kết ${days} ngày RepoRadar (${fmtDate(fromIso)} → ${fmtDate(toIso)})`,
+    `# Tổng kết ${days} ngày Radar Công Nghệ (${fmtDate(fromIso)} → ${fmtDate(toIso)})`,
     '',
     `- Tin đã đăng: **${intlCount + vnCount}** (Quốc tế: ${intlCount}, Việt Nam: ${vnCount})`,
     `- Tin chờ duyệt: ${pendingCount} · Ẩn: ${hiddenCount} · Quan tâm: ${interestCount}`,

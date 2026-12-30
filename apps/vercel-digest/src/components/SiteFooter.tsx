@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Check, Copy, Heart, Loader2, Rss, Send, X } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 const VCB_BANK = 'Vietcombank (VCB)';
 const VCB_ACCOUNT = '9372836666';
 const VCB_NAME = 'HÀ MẠNH TUẤN';
 const VIETQR_URL =
-  'https://img.vietqr.io/image/VCB-9372836666-compact2.png?accountName=HA%20MANH%20TUAN&addInfo=Ung%20ho%20RepoRadar';
+  'https://img.vietqr.io/image/VCB-9372836666-compact2.png?accountName=HA%20MANH%20TUAN&addInfo=Ung%20ho%20T-Radar';
 
 async function copyTextSafe(text: string): Promise<boolean> {
   try {
@@ -107,8 +108,9 @@ export function SiteFooter({
     <footer className="mt-8 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]">
       <div className={`mx-auto grid ${maxWidthClass} grid-cols-1 gap-6 px-4 py-6 ${gridColsClass}`}>
         <div className="space-y-2.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-          <div className="text-[14px] font-semibold text-[var(--text-primary)]">
-            © 2026 RepoRadar · Báo sáng Công nghệ
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text-primary)]">
+            <BrandLogo size={20} />
+            <span>© 2026 Radar Công Nghệ · T-Radar</span>
           </div>
           <p>
             Biên tập &amp; phát triển bởi <strong className="text-[var(--text-primary)]">{VCB_NAME}</strong>.
@@ -138,7 +140,23 @@ export function SiteFooter({
                 className="inline-flex items-center gap-1 text-[12px] text-[var(--accent-text)] hover:underline"
               >
                 <Rss size={13} strokeWidth={1.5} />
-                <span>RSS Tin tức</span>
+                <span>RSS Tin AI</span>
+              </a>
+              <a
+                href="/news-feed.json"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[12px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:underline"
+              >
+                <span>JSON Feed</span>
+              </a>
+              <a
+                href="/llms.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[12px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] hover:underline"
+              >
+                <span>llms.txt</span>
               </a>
             </div>
           )}

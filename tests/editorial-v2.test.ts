@@ -477,7 +477,7 @@ describe('renderRssFeedXml', () => {
     expect(xml).toContain('<atom:link href="https://example.com/feed.xml" rel="self" type="application/rss+xml" />');
     expect(xml).toContain('<item>');
     expect(xml).toContain('</item>');
-    expect(xml).toContain('<title>Báo sáng Công nghệ · GoodAIList Daily Radar</title>');
+    expect(xml).toContain('<title>Radar Công Nghệ (T-Radar) · Repo AI nổi bật</title>');
   });
 
   it('falls back to the default base URL when none is provided', () => {
@@ -718,7 +718,7 @@ describe('handleShareRequest', () => {
     expect(res.status).toBe(400);
     expect(res.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
     const html = await res.text();
-    expect(html).toContain('Báo sáng Công nghệ · GoodAIList Daily Radar');
+    expect(html).toContain('Radar Công Nghệ (T-Radar) · Repo AI nổi bật');
     expect(html).toContain('<meta http-equiv="refresh" content="0;url=/" />');
     expect(listMock).not.toHaveBeenCalled();
   });
@@ -739,7 +739,7 @@ describe('handleShareRequest', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toContain('s-maxage=60');
     const html = await res.text();
-    expect(html).toContain('<meta property="og:title" content="acme/tool · Báo sáng Công nghệ" />');
+    expect(html).toContain('<meta property="og:title" content="acme/tool · Radar Công Nghệ (T-Radar)" />');
     expect(html).toContain('https://reporadar.vercel.app/icon-512.png');
   });
 
@@ -754,7 +754,7 @@ describe('handleShareRequest', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('Xem phân tích chi tiết repository trên Báo sáng Công nghệ.');
+    expect(await res.text()).toContain('Xem phân tích chi tiết repository trên Radar Công Nghệ (T-Radar).');
   });
 
   it('falls back when the snapshot fails schema validation', async () => {
@@ -768,7 +768,7 @@ describe('handleShareRequest', () => {
     });
 
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('acme/tool · Báo sáng Công nghệ');
+    expect(await res.text()).toContain('acme/tool · Radar Công Nghệ (T-Radar)');
   });
 
   it('escapes hostile card content in the rendered share HTML', async () => {

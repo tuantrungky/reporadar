@@ -426,7 +426,7 @@ function noveltyLabelVi(card: PublicDigestRepoCard): string {
 
 export function renderDigestAsMarkdown(snapshot: PublicDigestSnapshot): string {
   const lines: string[] = [
-    `# Báo sáng Công nghệ — ${snapshot.edition_date}`,
+    `# Radar Công Nghệ (T-Radar) — ${snapshot.edition_date}`,
     '',
     `- **Xuất bản:** ${snapshot.published_at}`,
     `- **Lịch quét:** ${snapshot.schedule_times.join(' · ')}`,
@@ -457,7 +457,7 @@ export function renderDigestAsMarkdown(snapshot: PublicDigestSnapshot): string {
   };
 
   renderSection('Watchlist của bạn', snapshot.watchlist_items);
-  renderSection('Top 10 GoodAIList', snapshot.top10_goodailist);
+  renderSection('Top 10 Xu hướng', snapshot.top10_goodailist);
   renderSection('Điểm nổi bật (Fit > 80)', snapshot.featured_analyzed);
 
   return lines.join('\n');

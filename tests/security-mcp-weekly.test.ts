@@ -432,7 +432,7 @@ describe('MCP Server API & Weekly Digest', () => {
     expect(digest.health_metrics.vn_count).toBe(1);
     expect(digest.health_metrics.repos_seen_count).toBe(1);
     expect(digest.trending_tags.map((t) => t.tag)).toContain('mcp');
-    expect(digest.markdown_vi).toContain('# Tổng kết 7 ngày RepoRadar');
+    expect(digest.markdown_vi).toContain('# Tổng kết 7 ngày Radar Công Nghệ');
 
     const api = createApiRouter(db, cfg);
     const mdRes = await api.request('/digest/weekly?days=7&format=md');

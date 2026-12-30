@@ -67,6 +67,7 @@ export function RepoThumbnail({
           src={src}
           alt={`Ảnh minh họa README ${fullName}`}
           loading={priority ? 'eager' : 'lazy'}
+          referrerPolicy="no-referrer"
           fetchPriority={priority ? 'high' : 'auto'}
           onError={handleError}
           className={isSvg ? 'h-full w-full object-contain p-2' : 'h-full w-full object-cover'}
@@ -91,6 +92,7 @@ export function RepoThumbnail({
       src={src}
       alt={`Ảnh đại diện ${fullName}`}
       loading={priority ? 'eager' : 'lazy'}
+      referrerPolicy="no-referrer"
       fetchPriority={priority ? 'high' : 'auto'}
       onError={handleError}
       className={`shrink-0 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] object-cover ${sizeClass}`}

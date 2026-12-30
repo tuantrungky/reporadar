@@ -18,6 +18,7 @@ import {
 import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
 import type { NewsDeepAnalysis, PublicNewsCluster } from '../types';
 import { BackToTopButton } from './BackToTopButton';
+import { SafeMediaImage } from './SafeMediaImage';
 
 interface NewsDetailDrawerProps {
   cluster: PublicNewsCluster | null;
@@ -601,12 +602,14 @@ export function NewsDetailDrawer({
 
           {!hasVideo && isSafeHttpsUrl(cluster.hero_image_url) && (
             <section aria-label="Ảnh minh họa bài viết">
-              <img
+              <SafeMediaImage
                 src={cluster.hero_image_url}
                 alt={cluster.headline_vi}
+                sourceLabel={cluster.source_links[0]?.source_name}
                 loading="eager"
                 fetchPriority="high"
-                className="max-h-72 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] object-contain"
+                containerClassName="aspect-[16/9] max-h-72 w-full rounded-[8px] border border-[var(--border-hairline)]"
+                className="h-full w-full object-contain bg-[var(--bg-card)]"
               />
             </section>
           )}
@@ -741,10 +744,12 @@ export function NewsDetailDrawer({
                               rel="noopener noreferrer"
                               className="block overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] hover:border-[var(--accent-border)]"
                             >
-                              <img
+                              <SafeMediaImage
                                 src={inlineImg.url}
                                 alt={`${cluster.headline_vi} - Hình ${inlineImg.index + 1}`}
                                 loading="lazy"
+                                hideOnError
+                                containerClassName="max-h-96 w-full"
                                 className="max-h-96 w-full object-contain"
                               />
                             </a>
@@ -776,10 +781,12 @@ export function NewsDetailDrawer({
                           rel="noopener noreferrer"
                           className="block overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)]"
                         >
-                          <img
+                          <SafeMediaImage
                             src={url}
                             alt={`${cluster.headline_vi} - Hình ${usedInline + idx + 1}`}
                             loading="lazy"
+                            hideOnError
+                            containerClassName="h-32 w-full"
                             className="h-32 w-full object-cover"
                           />
                         </a>

@@ -42,7 +42,7 @@ function mapRepo(c: PublicDigestRepoCard): WeeklyRepoCard {
 
 function mapNews(n: PublicNewsCluster): WeeklyNewsCard {
   const first = n.source_links?.[0];
-  let sourceName = first?.source_name || 'RepoRadar';
+  let sourceName = first?.source_name || 'T-Radar';
   if (!first?.source_name && first?.url) {
     try {
       sourceName = new URL(first.url).hostname.replace(/^www\./, '');
@@ -202,7 +202,7 @@ export function buildVercelWeeklySnapshot(
           : `Tổng hợp ${allCards.length} repo nổi bật`,
         lead: topVel
           ? `Nhóm ${repoItems.length} repo dẫn đầu cộng thêm +${fmtVi(total7d)} sao/7d. Tốc độ cao nhất: ${topVel.name}.`
-          : 'Dữ liệu tổng hợp trực tiếp từ số báo RepoRadar hiện tại.',
+          : 'Dữ liệu tổng hợp trực tiếp từ số báo Radar Công Nghệ (T-Radar) hiện tại.',
         cover_image_url: topVel?.image_url ?? topFit?.image_url ?? null,
         cover_motif: 'repo',
         kpis: [
@@ -234,14 +234,14 @@ export function buildVercelWeeklySnapshot(
           },
         ],
         items: repoItems,
-        editor_note: 'Tổng hợp trực tiếp từ số báo công khai RepoRadar. Ưu tiên ảnh thật từ GitHub/README và tự rơi về SVG minh họa khi thiếu ảnh.',
+        editor_note: 'Tổng hợp trực tiếp từ số báo công khai Radar Công Nghệ (T-Radar). Ưu tiên ảnh thật từ GitHub/README và tự rơi về SVG minh họa khi thiếu ảnh.',
       },
       intl: {
         template: 'news',
         tab_label: 'Quốc Tế',
         eyebrow: `QUỐC TẾ · ${label}`,
         headline: intlLead?.headline || `Điểm tin Quốc Tế (${intlItems.length} tin)`,
-        lead: intlLead?.summary || 'Tổng hợp tin tức AI Quốc Tế từ bản công khai RepoRadar.',
+        lead: intlLead?.summary || 'Tổng hợp tin tức AI Quốc Tế từ Radar Công Nghệ (T-Radar).',
         cover_image_url: intlItems.find((x) => x.image_url)?.image_url ?? null,
         cover_motif: intlLead?.motif ?? 'model',
         kpis: [
@@ -272,7 +272,7 @@ export function buildVercelWeeklySnapshot(
         tab_label: 'Việt Nam',
         eyebrow: `VIỆT NAM · ${label}`,
         headline: vnLead?.headline || `Điểm tin Việt Nam (${vnItems.length} tin)`,
-        lead: vnLead?.summary || 'Tổng hợp tin công nghệ Việt Nam từ bản công khai RepoRadar.',
+        lead: vnLead?.summary || 'Tổng hợp tin công nghệ Việt Nam từ Radar Công Nghệ (T-Radar).',
         cover_image_url: vnItems.find((x) => x.image_url)?.image_url ?? null,
         cover_motif: vnLead?.motif ?? 'hardware',
         kpis: [

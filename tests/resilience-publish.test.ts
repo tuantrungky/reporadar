@@ -271,9 +271,9 @@ describe('Public Digest Snapshot Scrubbing, Novelty & Vercel Publisher', () => {
     expect(snapshot.top10_goodailist).toHaveLength(10);
 
     const md = renderDigestAsMarkdown(snapshot);
-    expect(md).toContain(`# Báo sáng Công nghệ — ${snapshot.edition_date}`);
+    expect(md).toContain(`# Radar Công Nghệ (T-Radar) — ${snapshot.edition_date}`);
     expect(md).toContain('## Watchlist của bạn');
-    expect(md).toContain('## Top 10 GoodAIList');
+    expect(md).toContain('## Top 10 Xu hướng');
 
     // Also test publishSnapshotToVercel scrubs token on error
     const errRes = await publishSnapshotToVercel(

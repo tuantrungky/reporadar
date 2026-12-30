@@ -351,7 +351,7 @@ describe('Batch 1 fixes', () => {
       'tok',
       { fetchImpl, triggerNewsSyncFn, triggerRepoSyncFn },
     );
-    expect(replies.some((t) => t.includes('Trạng thái RepoRadar NAS'))).toBe(true);
+    expect(replies.some((t) => t.includes('Trạng thái T-Radar NAS'))).toBe(true);
 
     // /quet
     await processTelegramUpdate(

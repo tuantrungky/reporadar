@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Lock, Radar } from 'lucide-react';
+import { Lock } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 interface LoginScreenProps {
   authMode: 'basic' | 'passcode';
@@ -34,7 +35,7 @@ export function LoginScreen({ authMode, onSuccess }: LoginScreenProps) {
       }
       onSuccess();
     } catch {
-      setError('Không kết nối được máy chủ RepoRadar.');
+      setError('Không kết nối được máy chủ T-Radar.');
     } finally {
       setSubmitting(false);
     }
@@ -47,10 +48,10 @@ export function LoginScreen({ authMode, onSuccess }: LoginScreenProps) {
         className="w-full max-w-sm space-y-5 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-6 shadow-lg"
       >
         <div className="flex items-center gap-2.5">
-          <Radar size={20} strokeWidth={1.5} className="text-[var(--accent-text)]" />
+          <BrandLogo size={32} />
           <div>
             <h1 className="text-[16px] font-semibold text-[var(--text-primary)]">
-              RepoRadar NAS
+              Radar Công Nghệ · T-Radar
             </h1>
             <p className="text-[12px] text-[var(--text-muted)]">
               Đăng nhập để truy cập trang quản trị nội bộ

@@ -231,6 +231,11 @@ export function renderNewsRssFeedXml(snapshot: PublicNewsSnapshot, baseUrl: stri
       const description = takeaway ? `${summary}\n\nĐiểm nhanh: ${takeaway}` : summary;
       const primary = cluster.source_links[0];
 
+      const mediaLine =
+        cluster.hero_image_url && /^https:\/\//i.test(cluster.hero_image_url)
+          ? `      <media:content url="${escapeNewsXml(cluster.hero_image_url)}" medium="image" />`
+          : null;
+
       return [
         '    <item>',
         `      <title>${escapeNewsXml(title)}</title>`,
@@ -239,6 +244,7 @@ export function renderNewsRssFeedXml(snapshot: PublicNewsSnapshot, baseUrl: stri
         `      <pubDate>${escapeNewsXml(toRfc822(cluster.updated_at))}</pubDate>`,
         `      <description>${escapeNewsXml(description)}</description>`,
         cluster.category ? `      <category>${escapeNewsXml(cluster.category)}</category>` : null,
+        mediaLine,
         primary?.url
           ? `      <source url="${escapeNewsXml(primary.url)}">${escapeNewsXml(primary.title || primary.url)}</source>`
           : null,
@@ -251,11 +257,11 @@ export function renderNewsRssFeedXml(snapshot: PublicNewsSnapshot, baseUrl: stri
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">',
     '  <channel>',
-    `    <title>${escapeNewsXml(`Báo sáng Công nghệ · Tin tức AI ${snapshot.edition_date}`)}</title>`,
+    `    <title>${escapeNewsXml(`Radar Công Nghệ (T-Radar) · Tin tức Công nghệ & AI ${snapshot.edition_date}`)}</title>`,
     `    <link>${escapeNewsXml(`${cleanBase}/?view=news`)}</link>`,
-    `    <description>${escapeNewsXml('Bản tin AI tổng hợp, đối chiếu đa nguồn cho kỹ sư.')}</description>`,
+    `    <description>${escapeNewsXml('Bản tin AI và công nghệ tổng hợp, đối chiếu đa nguồn trên Radar Công Nghệ (T-Radar).')}</description>`,
     `    <atom:link href="${escapeNewsXml(`${cleanBase}/news-feed.xml`)}" rel="self" type="application/rss+xml" />`,
     '    <language>vi</language>',
     `    <lastBuildDate>${escapeNewsXml(toRfc822(snapshot.published_at))}</lastBuildDate>`,
@@ -264,4 +270,43 @@ export function renderNewsRssFeedXml(snapshot: PublicNewsSnapshot, baseUrl: stri
     '</rss>',
     '',
   ].join('\n');
+}
+
+export function renderNewsJsonFeed(snapshot: PublicNewsSnapshot, baseUrl: string) {
+  const cleanBase = (baseUrl || 'https://reporadar.vercel.app').trim().replace(/\/+$/, '');
+  const items = snapshot.clusters.slice(0, NEWS_RSS_ITEM_LIMIT);
+  return {
+    version: 'https://jsonfeed.org/version/1.1' as const,
+    title: `Radar Công Nghệ (T-Radar) · Tin tức Công nghệ & AI`,
+    home_page_url: `${cleanBase}/?view=news`,
+    feed_url: `${cleanBase}/news-feed.json`,
+    description: 'Bản tin AI và công nghệ tổng hợp, đối chiếu đa nguồn trên Radar Công Nghệ (T-Radar).',
+    language: 'vi',
+    icon: `${cleanBase}/icon-512.png`,
+    favicon: `${cleanBase}/icon.svg`,
+    items: items.map((cluster) => {
+      const link = `${cleanBase}/tin/${encodeURIComponent(cluster.id)}`;
+      const primary = cluster.source_links[0];
+      const image =
+        cluster.hero_image_url && /^https:\/\//i.test(cluster.hero_image_url)
+          ? cluster.hero_image_url
+          : undefined;
+      const dateObj = new Date(cluster.updated_at || snapshot.published_at);
+      const datePublished = Number.isNaN(dateObj.getTime())
+        ? snapshot.published_at
+        : dateObj.toISOString();
+      return {
+        id: link,
+        url: link,
+        ...(primary?.url ? { external_url: primary.url } : {}),
+        title: cluster.headline_vi || cluster.id,
+        summary: cluster.takeaway_vi
+          ? `${cluster.summary_vi} — Điểm nhanh: ${cluster.takeaway_vi}`
+          : cluster.summary_vi,
+        ...(image ? { image } : {}),
+        date_published: datePublished,
+        tags: [cluster.category, ...(cluster.tags ?? [])].filter(Boolean).slice(0, 6),
+      };
+    }),
+  };
 }

@@ -54,12 +54,12 @@ import {
 import { formatCronScheduleTimes, getEffectiveConfig, updateSettings } from './settings.js';
 
 const START_HELP_TEXT = [
-  'RepoRadar Bot — Danh sách toàn bộ lệnh "/":',
+  'T-Radar Bot — Danh sách toàn bộ lệnh "/":',
   '• /help — Liệt kê toàn bộ lệnh "/" và hướng dẫn sử dụng',
   '• /start — Mở hướng dẫn nhanh',
   '• /status — Xem trạng thái NAS (quét tin, sync repo, hàng loạt, số tin)',
   '• /quet — Quét Tin tức AI mới ngay trên NAS',
-  '• /sync — Đồng bộ Repo (GoodAIList + GitHub)',
+  '• /sync — Đồng bộ Repo (Kho Repo + GitHub)',
   '• /publish — Đẩy snapshot Tin tức & Repo mới nhất lên Vercel',
   '• /stop — Dừng quét tin, sync repo, tác vụ hàng loạt & hủy hàng đợi phân tích',
   '• /duyet — Xem 5 tin chờ duyệt gần nhất (kèm mã id ngắn)',
@@ -350,7 +350,7 @@ export async function processTelegramUpdate(
       // Ignore if legacy DB lacks analysis_jobs
     }
     const lines = [
-      'Trạng thái RepoRadar NAS:',
+      'Trạng thái T-Radar NAS:',
       `• Quét tin: ${newsStatus.running ? `Đang chạy (${newsStatus.phase})` : 'Đang nghỉ'}`,
       `• Sync repo: ${repoRunning ? 'Đang chạy' : 'Đang nghỉ'}`,
       `• Tác vụ hàng loạt: ${
@@ -393,7 +393,7 @@ export async function processTelegramUpdate(
       await reply('Đang có lượt đồng bộ Repo khác đang chạy trên NAS.');
       return { handled: true };
     }
-    await reply('Đang bắt đầu đồng bộ Repo (GoodAIList + GitHub) trên NAS…');
+    await reply('Đang bắt đầu đồng bộ Repo (Kho Repo + GitHub) trên NAS…');
     const runRepo =
       deps.triggerRepoSyncFn ?? (() => executeSyncRun(db, baseConfig, 'manual'));
     void runRepo()
@@ -1360,7 +1360,7 @@ export const TELEGRAM_BOT_COMMANDS: ReadonlyArray<{ command: string; description
   { command: 'help', description: 'Liệt kê toàn bộ lệnh "/" và hướng dẫn' },
   { command: 'status', description: 'Trạng thái NAS, hàng đợi và số tin hiện có' },
   { command: 'quet', description: 'Quét Tin tức AI mới ngay trên NAS' },
-  { command: 'sync', description: 'Đồng bộ Repo (GoodAIList + GitHub)' },
+  { command: 'sync', description: 'Đồng bộ Repo (Kho Repo + GitHub)' },
   { command: 'publish', description: 'Đẩy snapshot Tin tức & Repo lên Vercel' },
   { command: 'stop', description: 'Dừng quét tin, sync repo, bulk & hàng đợi' },
   { command: 'duyet', description: 'Xem tin chờ duyệt hoặc duyệt nhanh /duyet <id>' },

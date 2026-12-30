@@ -931,7 +931,7 @@ export function WeeklyInfographicDrawer({
               <p className="text-sm italic leading-relaxed text-[var(--text-secondary)]">{ed.editor_note}</p>
             </div>
             <p className="mt-4 text-[11px] text-[var(--text-muted)]">
-              Nguồn: RepoRadar Live DB · Chu kỳ {snapshot.period.label} · Ưu tiên ảnh thật từ nguồn, tự động hiển thị minh họa SVG theo theme khi thiếu ảnh.
+              Nguồn: Radar Công Nghệ (T-Radar) Live DB · Chu kỳ {snapshot.period.label} · Ưu tiên ảnh thật từ nguồn, tự động hiển thị minh họa SVG theo theme khi thiếu ảnh.
             </p>
           </div>
         </footer>

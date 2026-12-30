@@ -16,13 +16,22 @@ import {
 } from 'lucide-react';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 
+export interface VcbRateData {
+  buy_cash: number | null;
+  buy_transfer: number | null;
+  sell: number | null;
+  updated_at: string | null;
+  source: string;
+}
+
 export interface WidgetMarketData {
   fetched_at: string;
-  vcb_usd: {
-    buy_cash: number | null;
-    buy_transfer: number | null;
-    sell: number | null;
-    updated_at: string | null;
+  vcb_usd: VcbRateData | null;
+  vcb_eur?: VcbRateData | null;
+  vcb_jpy?: VcbRateData | null;
+  crypto_btc?: {
+    usd: number;
+    change_24h_pct: number | null;
     source: string;
   } | null;
   sjc_gold: {
@@ -537,6 +546,30 @@ export function UtilityWidgetsBar({
                   </span>
                 </button>
               )}
+
+              {market?.crypto_btc && (
+                <button
+                  type="button"
+                  onClick={() => setMarketModalOpen(true)}
+                  className="radar-transition-surface num-tabular inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] hover:border-[var(--accent-border)]"
+                >
+                  <span className="font-semibold text-[var(--accent-text)]">BTC</span>
+                  <span className="text-[var(--text-primary)]">
+                    ${Math.round(market.crypto_btc.usd).toLocaleString('en-US')}
+                  </span>
+                  {formatSignedPct(market.crypto_btc.change_24h_pct) && (
+                    <span
+                      className={
+                        (market.crypto_btc.change_24h_pct ?? 0) >= 0
+                          ? 'text-[var(--sem-positive)]'
+                          : 'text-[var(--sem-danger)]'
+                      }
+                    >
+                      {formatSignedPct(market.crypto_btc.change_24h_pct)}
+                    </span>
+                  )}
+                </button>
+              )}
             </>
           )}
         </HorizontalScrollStrip>
@@ -557,7 +590,7 @@ export function UtilityWidgetsBar({
             <header className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-3">
               <div>
                 <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                  Thị trường Vàng · Bạc · USD
+                  Thị trường Vàng · Bạc · Ngoại tệ · BTC
                 </h2>
                 <p className="num-tabular text-[11px] text-[var(--text-muted)]">
                   Cập nhật: {new Date(market.fetched_at).toLocaleString('vi-VN')} (quy đổi 1 lượng = 37.5g ≈ 1.2057 oz theo bán VCB)
@@ -606,11 +639,10 @@ export function UtilityWidgetsBar({
                         </span>
                       </div>
                     )}
-                    {market.sjc_gold.updated_at && (
-                      <div className="text-[10.5px] text-[var(--text-muted)]">
-                        Nguồn SJC: {market.sjc_gold.updated_at}
-                      </div>
-                    )}
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+                      <span>Nguồn: {market.sjc_gold.source}</span>
+                      {market.sjc_gold.updated_at && <span>{market.sjc_gold.updated_at}</span>}
+                    </div>
                   </div>
                 ) : (
                   <p className="text-[12px] text-[var(--text-muted)]">SJC tạm thời chưa phản hồi.</p>
@@ -717,31 +749,40 @@ export function UtilityWidgetsBar({
                 </div>
               </div>
 
-              {/* USD VCB */}
+              {/* VCB FX (USD / EUR / JPY) */}
               <div className="space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
                 <h3 className="text-[12px] font-semibold text-[var(--sem-positive)]">
-                  Tỷ giá USD · Vietcombank
+                  Tỷ giá Vietcombank (USD · EUR · JPY)
                 </h3>
                 {market.vcb_usd ? (
                   <div className="space-y-1.5 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--text-secondary)]">Mua tiền mặt</span>
-                      <span className="num-tabular font-medium text-[var(--text-primary)]">
-                        {formatVnd(market.vcb_usd.buy_cash)} đ
+                      <span className="font-medium text-[var(--text-primary)]">USD</span>
+                      <span className="num-tabular text-[var(--text-primary)]">
+                        {formatVnd(market.vcb_usd.buy_cash)} /{' '}
+                        <strong className="text-[var(--sem-positive)]">
+                          {formatVnd(market.vcb_usd.sell)}
+                        </strong>{' '}
+                        đ
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--text-secondary)]">Mua chuyển khoản</span>
-                      <span className="num-tabular font-medium text-[var(--text-primary)]">
-                        {formatVnd(market.vcb_usd.buy_transfer)} đ
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--text-secondary)]">Bán ra</span>
-                      <span className="num-tabular font-semibold text-[var(--sem-positive)]">
-                        {formatVnd(market.vcb_usd.sell)} đ
-                      </span>
-                    </div>
+                    {market.vcb_eur && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--text-secondary)]">EUR</span>
+                        <span className="num-tabular text-[var(--text-primary)]">
+                          {formatVnd(market.vcb_eur.buy_cash)} / {formatVnd(market.vcb_eur.sell)} đ
+                        </span>
+                      </div>
+                    )}
+                    {market.vcb_jpy && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--text-secondary)]">JPY</span>
+                        <span className="num-tabular text-[var(--text-primary)]">
+                          {market.vcb_jpy.buy_cash !== null ? market.vcb_jpy.buy_cash.toFixed(2) : '—'} /{' '}
+                          {market.vcb_jpy.sell !== null ? market.vcb_jpy.sell.toFixed(2) : '—'} đ
+                        </span>
+                      </div>
+                    )}
                     {market.vcb_usd.updated_at && (
                       <div className="text-[10.5px] text-[var(--text-muted)]">
                         Nguồn VCB: {market.vcb_usd.updated_at}
@@ -752,6 +793,32 @@ export function UtilityWidgetsBar({
                   <p className="text-[12px] text-[var(--text-muted)]">Vietcombank tạm thời chưa phản hồi.</p>
                 )}
               </div>
+
+              {/* Crypto BTC */}
+              {market.crypto_btc && (
+                <div className="space-y-1.5 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <span className="font-semibold text-[var(--accent-text)]">Bitcoin (BTC/USD)</span>
+                    <span className="num-tabular font-semibold text-[var(--text-primary)]">
+                      ${Math.round(market.crypto_btc.usd).toLocaleString('en-US')}{' '}
+                      {formatSignedPct(market.crypto_btc.change_24h_pct) && (
+                        <span
+                          className={
+                            (market.crypto_btc.change_24h_pct ?? 0) >= 0
+                              ? 'text-[var(--sem-positive)]'
+                              : 'text-[var(--sem-danger)]'
+                          }
+                        >
+                          ({formatSignedPct(market.crypto_btc.change_24h_pct)} / 24h)
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-[var(--text-muted)]">
+                    Nguồn: {market.crypto_btc.source}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

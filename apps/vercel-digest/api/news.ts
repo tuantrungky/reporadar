@@ -3,6 +3,7 @@ import {
   escapeNewsXml,
   PublicNewsEditionIndexSchema,
   PublicNewsSnapshotSchema,
+  renderNewsJsonFeed,
   renderNewsRssFeedXml,
 } from './_lib/news-schema.js';
 import { resolveSafeOrigin } from './_lib/origin.js';
@@ -44,6 +45,42 @@ export async function handleNewsGetRequest(
     const url = new URL(request.url);
     const format = (url.searchParams.get('format') || '').trim().toLowerCase();
 
+    if (format === 'jsonfeed') {
+      const origin = getOrigin(request);
+      const feedHeaders = {
+        'Content-Type': 'application/feed+json; charset=utf-8',
+        'Cache-Control': RSS_CACHE_CONTROL,
+      };
+      const latestText = await readBlobText('news/latest.json', listFn, fetchFn);
+      if (latestText) {
+        const parsed = PublicNewsSnapshotSchema.safeParse(JSON.parse(latestText));
+        if (parsed.success) {
+          return new Response(JSON.stringify(renderNewsJsonFeed(parsed.data, origin), null, 2), {
+            status: 200,
+            headers: feedHeaders,
+          });
+        }
+      }
+      return new Response(
+        JSON.stringify(
+          {
+            version: 'https://jsonfeed.org/version/1.1',
+            title: 'Radar Công Nghệ (T-Radar) · Tin tức Công nghệ & AI',
+            home_page_url: `${origin}/?view=news`,
+            feed_url: `${origin}/news-feed.json`,
+            description: 'Bản tin AI và công nghệ tổng hợp trên Radar Công Nghệ (T-Radar).',
+            language: 'vi',
+            icon: `${origin}/icon-512.png`,
+            favicon: `${origin}/icon.svg`,
+            items: [],
+          },
+          null,
+          2,
+        ),
+        { status: 200, headers: feedHeaders },
+      );
+    }
+
     if (format === 'rss') {
       const origin = getOrigin(request);
       const rssHeaders = {
@@ -66,11 +103,11 @@ export async function handleNewsGetRequest(
       }
       const emptyXml = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">',
         '  <channel>',
-        '    <title>Báo sáng Công nghệ · Tin tức AI</title>',
+        '    <title>Radar Công Nghệ (T-Radar) · Tin tức Công nghệ &amp; AI</title>',
         `    <link>${escapeNewsXml(`${origin}/?view=news`)}</link>`,
-        '    <description>Bản tin AI tổng hợp hằng ngày.</description>',
+        '    <description>Bản tin AI và công nghệ tổng hợp hằng ngày trên Radar Công Nghệ (T-Radar).</description>',
         '    <language>vi</language>',
         `    <atom:link href="${escapeNewsXml(`${origin}/news-feed.xml`)}" rel="self" type="application/rss+xml" />`,
         '  </channel>',

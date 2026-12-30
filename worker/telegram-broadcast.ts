@@ -262,8 +262,8 @@ export function formatNewsTelegramHtml(params: {
   const viewQuery = params.region === 'vn' ? 'vn' : 'news';
   const header = `<b>${regionTitle} · ${escapeTelegramHtml(params.editionDate)} (${Math.min(5, params.items.length)} tin mới)</b>`;
   const footer = base
-    ? `<a href="${escapeTelegramAttr(`${base}/?view=${viewQuery}`)}">Xem toàn bộ ${regionTitle}</a> · RepoRadar`
-    : 'RepoRadar · Tin mới không trùng lặp';
+    ? `<a href="${escapeTelegramAttr(`${base}/?view=${viewQuery}`)}">Xem toàn bộ ${regionTitle}</a> · T-Radar`
+    : 'Radar Công Nghệ (T-Radar) · Tin mới không trùng lặp';
 
   const bullets = params.items.slice(0, 5).map((item) => {
     const title = escapeTelegramHtml((item.headline_vi || item.id).trim());
@@ -297,7 +297,7 @@ export function formatTestTelegramHtml(publicBaseUrl?: string | null): string {
     ? `\nTrang đọc công khai: <a href="${escapeTelegramAttr(base)}">${escapeTelegramHtml(base)}</a>`
     : '';
   return [
-    '<b>RepoRadar · Kiểm tra kênh Telegram</b>',
+    '<b>Radar Công Nghệ (T-Radar) · Kiểm tra kênh Telegram</b>',
     'Kết nối Bot API thành công. Bản tin "Sáng nay 5 phút" sẽ tự động gửi vào buổi sáng sau khi xuất bản Vercel.',
     siteLine ? siteLine.trim() : '',
   ]

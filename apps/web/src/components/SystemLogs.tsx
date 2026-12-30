@@ -80,7 +80,7 @@ function newsPhaseVi(phase: NewsSyncStatus['phase']): string {
 }
 
 const CORE_SERVICES: Array<{ key: string; label: string }> = [
-  { key: 'goodailist', label: 'GoodAIList' },
+  { key: 'goodailist', label: 'Kho Repo' },
   { key: 'github', label: 'GitHub API' },
   { key: 'strata', label: 'Strata (8889)' },
   { key: 'agent_bridge', label: 'Agent Bridge (8991)' },
@@ -563,7 +563,7 @@ export function SystemLogs({
               </div>
               <p className="text-[12px] text-[var(--text-secondary)]">
                 {syncing
-                  ? 'Đang làm mới GoodAIList, ảnh README và kiểm tra release GitHub.'
+                  ? 'Đang làm mới Kho Repo, ảnh README và kiểm tra release GitHub.'
                   : latestRun
                     ? `Gần nhất: ${formatDateTime(latestRun.started_at)} (${latestRun.new_count} mới, ${latestRun.new_release_count} release)`
                     : 'Chưa ghi nhận lượt đồng bộ.'}
@@ -835,7 +835,7 @@ export function SystemLogs({
       {/* SECTION 3: INFRASTRUCTURE & AI SERVICES */}
       <CollapsibleSection
         title="Dịch vụ hạ tầng & AI"
-        description="GoodAIList, GitHub API, Strata, Agent Bridge và các tích hợp đang bật"
+        description="Kho Repo, GitHub API, Strata, Agent Bridge và các tích hợp đang bật"
         icon={<Server size={16} strokeWidth={1.5} />}
         badge={
           health

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import fs from 'node:fs';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { Hono } from 'hono';
 import type Database from 'better-sqlite3';
@@ -17,6 +19,7 @@ import {
   DeepChatRequestSchema,
   runDeepChatWithStrata,
 } from '../../../worker/news/chat.js';
+import { assertPublicHttpUrl, isPrivateOrReservedIp } from '../../../worker/news/safe-fetch.js';
 import {
   buildNewsObsidianNote,
   buildRepoObsidianNote,
@@ -304,7 +307,7 @@ export function createApiRouter(
       goodailistSvc.latency_ms = undefined;
       if (enabledEndpoints.length === 0) {
         goodailistSvc.status = 'degraded';
-        goodailistSvc.detail = 'Chưa bật endpoint nguồn Kho GoodAIList nào.';
+        goodailistSvc.detail = 'Chưa bật endpoint nguồn Kho Repo nào.';
       } else if (latestSyncRow?.status === 'failed') {
         goodailistSvc.status = 'degraded';
         goodailistSvc.detail = `${enabledEndpoints[0]!.name} · Lượt sync gần nhất lỗi (${dirCount} repo lưu kho)`;
@@ -855,7 +858,7 @@ export function createApiRouter(
       c.header('Content-Type', 'text/markdown; charset=utf-8');
       c.header(
         'Content-Disposition',
-        `attachment; filename="reporadar-weekly-${digest.period.to.slice(0, 10)}.md"`,
+        `attachment; filename="t-radar-weekly-${digest.period.to.slice(0, 10)}.md"`,
       );
       return c.body(digest.markdown_vi);
     }
@@ -1516,6 +1519,104 @@ export function createApiRouter(
     return c.json(result);
   });
 
+  // --- SSRF-Safe Image Proxy (solves hotlink blocking like Dân trí CDN) ---
+  api.get('/media/proxy', async (c) => {
+    const targetParam = (c.req.query('url') || '').trim();
+    if (!targetParam || targetParam.length > 2048) {
+      return c.json({ error: 'Missing or invalid url parameter' }, 400);
+    }
+
+    const validateHttpsPublic = async (raw: string): Promise<URL> => {
+      const parsed = assertPublicHttpUrl(raw);
+      if (parsed.protocol !== 'https:') {
+        throw new Error('Only https image URLs are allowed');
+      }
+      const host = parsed.hostname.replace(/^\[|\]$/g, '');
+      if (isIP(host) === 0) {
+        const records = await dnsLookup(host, { all: true, verbatim: true });
+        if (records.length === 0 || records.some((r) => isPrivateOrReservedIp(r.address))) {
+          throw new Error('Blocked DNS resolution');
+        }
+      }
+      return parsed;
+    };
+
+    let currentUrl: URL;
+    try {
+      currentUrl = await validateHttpsPublic(targetParam);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Blocked URL' }, 403);
+    }
+
+    const maxRedirects = 3;
+    const maxBytes = 5 * 1024 * 1024;
+    let upstream: Response | null = null;
+    for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      try {
+        upstream = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(8_000),
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+            Referer: `https://${currentUrl.host}/`,
+          },
+        });
+      } catch {
+        return c.json({ error: 'Failed to fetch upstream image' }, 502);
+      }
+
+      if ([301, 302, 303, 307, 308].includes(upstream.status)) {
+        const loc = upstream.headers.get('location');
+        if (!loc || hop >= maxRedirects) {
+          return c.json({ error: 'Too many redirects' }, 502);
+        }
+        try {
+          currentUrl = await validateHttpsPublic(new URL(loc, currentUrl).toString());
+        } catch {
+          return c.json({ error: 'Blocked redirect URL' }, 403);
+        }
+        continue;
+      }
+      break;
+    }
+
+    if (!upstream || !upstream.ok) {
+      return c.json({ error: `Upstream HTTP ${upstream?.status ?? 502}` }, 502);
+    }
+
+    const rawCt = (upstream.headers.get('content-type') || '').split(';')[0]!.trim().toLowerCase();
+    if (!rawCt.startsWith('image/') || rawCt === 'image/svg+xml') {
+      return c.json({ error: 'Unsupported content type' }, 415);
+    }
+
+    const clRaw = upstream.headers.get('content-length');
+    if (clRaw) {
+      const cl = Number.parseInt(clRaw, 10);
+      if (Number.isFinite(cl) && cl > maxBytes) {
+        return c.json({ error: 'Image exceeds size limit' }, 413);
+      }
+    }
+
+    const arrBuf = await upstream.arrayBuffer();
+    if (arrBuf.byteLength === 0 || arrBuf.byteLength > maxBytes) {
+      return c.json({ error: 'Image empty or exceeds size limit' }, 413);
+    }
+
+    return new Response(arrBuf, {
+      status: 200,
+      headers: {
+        'Content-Type': rawCt,
+        'Content-Length': String(arrBuf.byteLength),
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+      },
+    });
+  });
+
   // --- Utility Widgets: Market (SJC / VCB USD / World XAU & XAG / VN Silver), Weather & Hot News ---
   api.get('/widgets/market', async (c) => {
     const force = c.req.query('refresh') === '1';
@@ -1758,7 +1859,7 @@ export function createApiRouter(
             ? `\n\n<i>(Đã đạt giới hạn ${maxPerHour} thông báo/giờ — góp ý thêm sẽ chỉ lưu DB.)</i>`
             : '';
         const html = [
-          '<b>Góp ý nhanh (RepoRadar NAS)</b>',
+          '<b>Góp ý nhanh (T-Radar NAS)</b>',
           `Từ: <b>${esc(author)}</b>${page ? ` · mục ${esc(page)}` : ''}`,
           '',
           esc(message) + capNote,

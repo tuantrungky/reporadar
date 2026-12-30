@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
+import { SafeMediaImage } from './SafeMediaImage';
 import {
   WeeklyInfographicBanner,
   WeeklyInfographicDrawer,
@@ -746,11 +747,13 @@ export function NewsTab({
                           priority={idx === 0 && !showHero}
                         />
                       ) : cluster.hero_image_url ? (
-                        <img
+                        <SafeMediaImage
                           src={cluster.hero_image_url}
                           alt={cluster.headline_vi}
+                          sourceLabel={cluster.source_links[0]?.source_name}
                           loading={idx < 3 && !showHero ? 'eager' : 'lazy'}
-                          className="aspect-[4/3] w-full rounded-[6px] object-cover sm:aspect-[16/9] sm:rounded-none"
+                          containerClassName="aspect-[4/3] w-full rounded-[6px] sm:aspect-[16/9] sm:rounded-none"
+                          className="h-full w-full object-cover"
                         />
                       ) : null}
                     </div>
@@ -829,12 +832,14 @@ export function NewsTab({
                               priority
                             />
                           ) : heroLead.hero_image_url ? (
-                            <img
+                            <SafeMediaImage
                               src={heroLead.hero_image_url}
                               alt={heroLead.headline_vi}
+                              sourceLabel={heroLead.source_links[0]?.source_name}
                               loading="eager"
                               fetchPriority="high"
-                              className="aspect-[16/9] max-h-[290px] w-full object-cover"
+                              containerClassName="aspect-[16/9] max-h-[290px] w-full"
+                              className="h-full w-full object-cover"
                             />
                           ) : null}
                           <div className="flex flex-1 flex-col gap-2 p-4">
@@ -894,11 +899,13 @@ export function NewsTab({
                                 </h3>
                               </div>
                               {c.hero_image_url && (
-                                <img
+                                <SafeMediaImage
                                   src={c.hero_image_url}
                                   alt={c.headline_vi}
+                                  sourceLabel={c.source_links[0]?.source_name}
                                   loading="lazy"
-                                  className="h-[62px] w-[88px] shrink-0 rounded-[6px] border border-[var(--border-hairline)] object-cover"
+                                  containerClassName="h-[62px] w-[88px] shrink-0 rounded-[6px] border border-[var(--border-hairline)]"
+                                  className="h-full w-full object-cover"
                                 />
                               )}
                             </article>
@@ -1004,12 +1011,14 @@ export function NewsTab({
 
                   {!hasVideo && cluster.hero_image_url && (
                     <div className="pt-1">
-                      <img
+                      <SafeMediaImage
                         src={cluster.hero_image_url}
                         alt={cluster.headline_vi}
+                        sourceLabel={cluster.source_links[0]?.source_name}
                         loading={isFirst ? 'eager' : 'lazy'}
                         fetchPriority={isFirst ? 'high' : undefined}
-                        className="max-h-60 w-full rounded-[8px] border border-[var(--border-hairline)] object-cover sm:w-auto sm:max-w-full"
+                        containerClassName="aspect-[16/9] max-h-60 w-full max-w-md rounded-[8px] border border-[var(--border-hairline)]"
+                        className="h-full w-full object-cover"
                       />
                     </div>
                   )}

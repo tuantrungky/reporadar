@@ -6,10 +6,10 @@ import {
   Loader2,
   LogOut,
   Newspaper,
-  Radar,
   Rss,
   Settings,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 import type { ActiveQueueSnapshot } from '../types';
 import { Keycap } from './Keycap';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
@@ -51,11 +51,14 @@ export function TopBar({
       {/* Row 1: Brand (left) + Utility controls (pinned right, never orphan-wrapped) */}
       <div className="mx-auto flex min-h-[50px] max-w-[1440px] items-center justify-between gap-2 px-4 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Radar size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent-text)]" />
+          <BrandLogo size={24} />
           <span className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-            GoodAIList Daily Radar
+            Radar Công Nghệ
           </span>
-          <span className="num-tabular hidden shrink-0 items-center rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] sm:inline-flex">
+          <span className="hidden shrink-0 items-center rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--accent-text)] sm:inline-flex">
+            T-Radar
+          </span>
+          <span className="num-tabular hidden shrink-0 items-center rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] md:inline-flex">
             {bridgeMode === 'mock' ? 'Mock mode' : 'Live bridge'}
           </span>
         </div>
@@ -189,7 +192,7 @@ export function TopBar({
               onClick={() => onChangeView('directory')}
             >
               <Database size={16} strokeWidth={1.5} />
-              <span>Kho GoodAIList</span>
+              <span>Kho Repo</span>
             </button>
           </HorizontalScrollStrip>
 
