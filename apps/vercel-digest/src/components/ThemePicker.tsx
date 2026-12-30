@@ -5,8 +5,9 @@ export type ThemePref = 'auto' | 'paper' | 'mist' | 'dusk' | 'night';
 export type ResolvedTheme = 'paper' | 'mist' | 'dusk' | 'night';
 
 const STORAGE_KEY = 'radar-theme-pref';
+const THEME_CHANGE_EVENT = 'radar:theme-pref-change';
 
-const THEME_OPTIONS: Array<{
+export const THEME_OPTIONS: Array<{
   key: ThemePref;
   label: string;
   note: string;
@@ -18,7 +19,7 @@ const THEME_OPTIONS: Array<{
   { key: 'night', label: 'Đêm', note: 'Tối sâu' },
 ];
 
-function readStoredThemePref(): ThemePref {
+export function readStoredThemePref(): ThemePref {
   try {
     const val = localStorage.getItem(STORAGE_KEY);
     if (
@@ -36,7 +37,7 @@ function readStoredThemePref(): ThemePref {
   return 'auto';
 }
 
-function resolveTheme(pref: ThemePref): ResolvedTheme {
+export function resolveTheme(pref: ThemePref): ResolvedTheme {
   if (pref !== 'auto') return pref;
   if (typeof window !== 'undefined' && window.matchMedia) {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dusk' : 'paper';
@@ -44,7 +45,7 @@ function resolveTheme(pref: ThemePref): ResolvedTheme {
   return 'dusk';
 }
 
-function applyThemeToDocument(resolved: ResolvedTheme): void {
+export function applyThemeToDocument(resolved: ResolvedTheme): void {
   const root = document.documentElement;
   root.classList.add('theme-switching');
   root.dataset.theme = resolved;
@@ -61,29 +62,28 @@ function applyThemeToDocument(resolved: ResolvedTheme): void {
   });
 }
 
-function ThemeIcon({ pref }: { pref: ThemePref }) {
-  if (pref === 'paper') return <Sun size={15} strokeWidth={1.5} />;
-  if (pref === 'mist') return <CloudSun size={15} strokeWidth={1.5} />;
-  if (pref === 'dusk') return <Sunset size={15} strokeWidth={1.5} />;
-  if (pref === 'night') return <Moon size={15} strokeWidth={1.5} />;
-  return <Monitor size={15} strokeWidth={1.5} />;
+export function persistThemePref(pref: ThemePref): ResolvedTheme {
+  const nextResolved = resolveTheme(pref);
+  applyThemeToDocument(nextResolved);
+  try {
+    localStorage.setItem(STORAGE_KEY, pref);
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<ThemePref>(THEME_CHANGE_EVENT, { detail: pref }));
+  }
+  return nextResolved;
 }
 
-export function ThemePicker() {
-  const [open, setOpen] = useState(false);
-  const [pref, setPref] = useState<ThemePref>(readStoredThemePref);
+export function useThemePref(): [ThemePref, ResolvedTheme, (pref: ThemePref) => void] {
+  const [pref, setPrefState] = useState<ThemePref>(readStoredThemePref);
   const [resolved, setResolved] = useState<ResolvedTheme>(() => resolveTheme(readStoredThemePref()));
-  const wrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const nextResolved = resolveTheme(pref);
     setResolved(nextResolved);
     applyThemeToDocument(nextResolved);
-    try {
-      localStorage.setItem(STORAGE_KEY, pref);
-    } catch {
-      // ignore storage errors
-    }
 
     if (pref !== 'auto' || typeof window === 'undefined' || !window.matchMedia) {
       return;
@@ -103,6 +103,39 @@ export function ThemePicker() {
     mq.addListener(onChange);
     return () => mq.removeListener(onChange);
   }, [pref]);
+
+  useEffect(() => {
+    const onCustom = (e: Event) => {
+      const detail = (e as CustomEvent<ThemePref>).detail;
+      if (detail) {
+        setPrefState(detail);
+        setResolved(resolveTheme(detail));
+      }
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, onCustom);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, onCustom);
+  }, []);
+
+  const setPref = (next: ThemePref) => {
+    setPrefState(next);
+    setResolved(persistThemePref(next));
+  };
+
+  return [pref, resolved, setPref];
+}
+
+function ThemeIcon({ pref }: { pref: ThemePref }) {
+  if (pref === 'paper') return <Sun size={15} strokeWidth={1.5} />;
+  if (pref === 'mist') return <CloudSun size={15} strokeWidth={1.5} />;
+  if (pref === 'dusk') return <Sunset size={15} strokeWidth={1.5} />;
+  if (pref === 'night') return <Moon size={15} strokeWidth={1.5} />;
+  return <Monitor size={15} strokeWidth={1.5} />;
+}
+
+export function ThemePicker() {
+  const [open, setOpen] = useState(false);
+  const [pref, resolved, setPref] = useThemePref();
+  const wrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -125,23 +158,23 @@ export function ThemePicker() {
   const currentOpt = THEME_OPTIONS.find((o) => o.key === pref) ?? THEME_OPTIONS[0];
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={wrapRef} className="relative hidden md:block">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={`Chọn giao diện đọc (đang dùng ${currentOpt.label})`}
-        className="radar-transition-surface inline-flex h-10 w-10 sm:h-8 sm:w-auto items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] sm:px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        className="radar-transition-surface inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:h-8 lg:w-auto lg:px-2.5"
       >
         <ThemeIcon pref={pref} />
-        <span className="hidden sm:inline">{currentOpt.label}</span>
+        <span className="hidden whitespace-nowrap lg:inline">{currentOpt.label}</span>
       </button>
 
       {open && (
         <div
           role="region"
           aria-label="Giao diện đọc"
-          className="fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+58px)] z-40 space-y-1 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-2 shadow-lg sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-60"
+          className="absolute right-0 top-full z-40 mt-2 w-60 space-y-1 rounded-[12px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-2 shadow-lg"
         >
           <div className="px-2 py-1 text-[12px] font-medium text-[var(--text-muted)]">
             Giao diện đọc
@@ -175,7 +208,7 @@ export function ThemePicker() {
                     <span className="w-2.5" style={{ backgroundColor: 'var(--sw-accent)' }} />
                   </span>
                   <span className="min-w-0">
-                    <span className="block font-medium leading-tight">{opt.label}</span>
+                    <span className="block whitespace-nowrap font-medium leading-tight">{opt.label}</span>
                     <span className="block text-[11px] text-[var(--text-muted)]">{opt.note}</span>
                   </span>
                 </span>

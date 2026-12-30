@@ -21,6 +21,7 @@ import type {
   PublicNewsCluster,
   PublicNewsSnapshot,
 } from '../types';
+import { fetchJsonDedup } from '../lib/dedupFetch';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
 import { SafeMediaImage } from './SafeMediaImage';
@@ -238,17 +239,14 @@ export function NewsTab({
     setErrorMsg(null);
     try {
       const qs = dateParam === 'latest' ? '' : `?date=${encodeURIComponent(dateParam)}`;
-      const res = await fetch(`/api/news${qs}`);
-      if (!res.ok) {
-        if (res.status === 404) {
-          setSnapshot(null);
-          return;
-        }
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as NewsEditionResponse;
+      const data = await fetchJsonDedup<NewsEditionResponse>(`/api/news${qs}`);
       setSnapshot(data.news);
     } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 404) {
+        setSnapshot(null);
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Không tải được bản tin AI.');
     } finally {
       setLoading(false);

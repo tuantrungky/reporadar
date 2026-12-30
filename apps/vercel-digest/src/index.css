@@ -1,6 +1,7 @@
 /* Hallmark · v2.0.0 · shape: Workbench · theme: Graphite Custom · modes: dark+light · data: live */
 /* Critique: calm graphite neutral ramp, single cobalt accent, sentence case everywhere, zero decorative motion */
 @import "tailwindcss";
+@import "./styles/touch.css";
 
 :root {
   color-scheme: dark;

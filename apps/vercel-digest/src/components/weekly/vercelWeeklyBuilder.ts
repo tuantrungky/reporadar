@@ -1,3 +1,4 @@
+import { fetchJsonDedup } from '../../lib/dedupFetch';
 import type { PublicDigestRepoCard, PublicDigestSnapshot, PublicNewsCluster, PublicNewsSnapshot } from '../../types';
 import type { EditorialMotif } from './EditorialMedia';
 import type { WeeklyInfographicSnapshot, WeeklyNewsCard, WeeklyRepoCard, WeeklyStoryArc } from './types';
@@ -126,9 +127,7 @@ let remoteCache: { loaded: boolean; snapshot: WeeklyInfographicSnapshot | null }
 export async function fetchRemoteWeeklySnapshot(): Promise<WeeklyInfographicSnapshot | null> {
   if (remoteCache.loaded) return remoteCache.snapshot;
   try {
-    const res = await fetch('/api/weekly');
-    if (!res.ok) return null;
-    const data = (await res.json()) as { empty?: boolean; snapshot?: WeeklyInfographicSnapshot };
+    const data = await fetchJsonDedup<{ empty?: boolean; snapshot?: WeeklyInfographicSnapshot }>('/api/weekly');
     remoteCache = { loaded: true, snapshot: data?.snapshot ?? null };
     return remoteCache.snapshot;
   } catch {

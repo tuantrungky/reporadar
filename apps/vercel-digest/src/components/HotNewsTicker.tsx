@@ -81,11 +81,11 @@ export function HotNewsTicker({
 
   if (hidden) {
     return (
-      <div className={`mx-auto flex ${maxWidthClass} justify-end px-3 pt-1.5 sm:px-4`}>
+      <div className={`mx-auto hidden ${maxWidthClass} justify-end px-4 pt-1.5 md:flex`}>
         <button
           type="button"
           onClick={() => setHide(false)}
-          className="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+          className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
         >
           <Flame size={11} className="text-[var(--sem-danger)]" />
           <span>Hiện Tin nóng ({items.length})</span>
@@ -106,28 +106,28 @@ export function HotNewsTicker({
       aria-label="Tin nóng mới nhất"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
-      className="radar-ticker-wrap border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+      className="radar-ticker-wrap hidden border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] md:block"
     >
-      <div className={`mx-auto flex h-9 ${maxWidthClass} items-center gap-2 px-3 sm:px-4`}>
+      <div className={`mx-auto flex h-10 ${maxWidthClass} items-center gap-2 px-4`}>
         <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-[4px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-1.5 text-[10px] font-semibold tracking-[0.04em] text-[var(--sem-danger)]">
           <Flame size={11} strokeWidth={2} />
           <span>TIN NÓNG</span>
         </span>
 
-        {/* Mobile: 1 crisp readable headline with auto-rotate */}
+        {/* Coarse pointer (iPad touch): static readable rotating item, no marquee */}
         <button
           type="button"
           onClick={() => onSelectItem(active)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12px] text-[var(--text-primary)] hover:text-[var(--accent-text)] sm:hidden"
+          className="flex min-h-[32px] min-w-0 flex-1 items-center gap-1.5 text-left text-[12px] text-[var(--text-primary)] hover:text-[var(--accent-text)] [@media(hover:hover)_and_(pointer:fine)]:hidden"
         >
-          <span className={`shrink-0 rounded-[3px] border px-1 text-[9.5px] font-medium ${activeBadge.cls}`}>
+          <span className={`shrink-0 rounded-[3px] border px-1 text-[10px] font-medium ${activeBadge.cls}`}>
             {activeBadge.label}
           </span>
           <span className="truncate font-medium">{active.title}</span>
         </button>
 
-        {/* Desktop: Smooth broadcast marquee (pauses on hover/focus) */}
-        <div className="relative hidden min-w-0 flex-1 overflow-hidden sm:block">
+        {/* Desktop fine pointer: Smooth broadcast marquee (pauses on hover/focus) */}
+        <div className="relative hidden min-w-0 flex-1 overflow-hidden [@media(hover:hover)_and_(pointer:fine)]:block">
           <div className="radar-marquee-track gap-6">
             {[0, 1].map((dup) => (
               <div
@@ -165,7 +165,7 @@ export function HotNewsTicker({
             type="button"
             onClick={stepPrev}
             aria-label="Tin nóng trước"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:hidden"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] [@media(hover:hover)_and_(pointer:fine)]:hidden"
           >
             <ChevronLeft size={14} />
           </button>
@@ -173,7 +173,7 @@ export function HotNewsTicker({
             type="button"
             onClick={stepNext}
             aria-label="Tin nóng tiếp theo"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:hidden"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] [@media(hover:hover)_and_(pointer:fine)]:hidden"
           >
             <ChevronRight size={14} />
           </button>
@@ -182,7 +182,7 @@ export function HotNewsTicker({
             onClick={() => setHide(true)}
             title="Thu gọn thanh tin nóng"
             aria-label="Thu gọn thanh tin nóng"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <X size={13} />
           </button>

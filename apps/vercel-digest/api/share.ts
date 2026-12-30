@@ -100,7 +100,7 @@ export async function handleShareRequest(
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : '';
 
   const fallbackRedirect = validDate ? `/?date=${encodeURIComponent(dateParam)}` : '/';
-  const fallbackImage = `${origin}/icon-512.png`;
+  const fallbackImage = `${origin}/og-default.png`;
 
   if (!repoParam || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoParam)) {
     const html = buildSharePreviewHtml({

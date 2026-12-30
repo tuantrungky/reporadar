@@ -1,4 +1,4 @@
-import { BookOpen, Loader2, Sparkles } from 'lucide-react';
+import { BookOpen, ChevronRight, Loader2, Sparkles } from 'lucide-react';
 import { EditorialMedia } from './EditorialMedia';
 import type { WeeklyInfographicSnapshot, WeeklyTabKey } from './types';
 
@@ -45,7 +45,29 @@ export function WeeklyInfographicBanner({
       aria-label="Bài tổng kết tuần"
       className="group overflow-hidden rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] transition-colors hover:border-[var(--accent-border)]"
     >
-      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-[190px_minmax(0,1fr)] sm:items-center sm:p-5">
+      {/* Mobile (< md): Compact 1-line summary strip */}
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`Mở Infographic tuần: ${ed.headline}`}
+        className="flex min-h-[48px] w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left md:hidden"
+      >
+        <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]">
+          <BookOpen size={14} strokeWidth={1.75} aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+            {ed.headline}
+          </span>
+          <span className="block truncate text-[11px] text-[var(--text-muted)] num-tabular">
+            Infographic tuần {snapshot.period.label} · {ed.tab_label}
+          </span>
+        </span>
+        <ChevronRight size={16} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+      </button>
+
+      {/* Tablet/Desktop (md+): Full editorial banner */}
+      <div className="hidden gap-4 p-5 md:grid md:grid-cols-[190px_minmax(0,1fr)] md:items-center">
         <button
           type="button"
           onClick={onOpen}
@@ -83,7 +105,7 @@ export function WeeklyInfographicBanner({
             onClick={onOpen}
             className="cursor-pointer text-left focus:outline-none"
           >
-            <h2 className="text-[16px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors sm:text-[18px]">
+            <h2 className="text-[18px] font-semibold leading-snug text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors">
               {ed.headline}
             </h2>
             <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-[var(--text-secondary)]">

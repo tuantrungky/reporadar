@@ -79,7 +79,7 @@ export function BackToTopButton({
       onClick={scrollToTop}
       aria-label={label}
       title={label}
-      className="radar-transition-surface fixed bottom-[calc(env(safe-area-inset-bottom,0px)+16px)] right-4 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-lg hover:bg-[var(--bg-hover)]"
+      className="radar-transition-surface fixed bottom-[calc(env(safe-area-inset-bottom,0px)+72px)] right-4 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-lg hover:bg-[var(--bg-hover)] md:bottom-4"
     >
       <ArrowUp size={18} strokeWidth={1.75} />
     </button>

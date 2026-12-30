@@ -8,22 +8,27 @@
       content="Radar Công Nghệ (T-Radar) — Bản tin tổng hợp tin tức AI, công nghệ và các repository GitHub xu hướng hằng ngày bằng tiếng Việt."
     />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <link rel="canonical" href="https://rradarr.vercel.app/" />
     <meta property="og:site_name" content="Radar Công Nghệ" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="vi_VN" />
+    <meta property="og:url" content="https://rradarr.vercel.app/" />
     <meta property="og:title" content="Radar Công Nghệ (T-Radar) · Tin tức AI & Repo GitHub chọn lọc" />
     <meta
       property="og:description"
       content="Bản tin công nghệ & AI hằng ngày bằng tiếng Việt kèm phân tích kỹ thuật và đối chiếu đa nguồn."
     />
-    <meta property="og:image" content="/icon-512.png" />
+    <meta property="og:image" content="https://rradarr.vercel.app/og-default.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Radar Công Nghệ (T-Radar) — Tin tức AI & Repo GitHub chọn lọc" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Radar Công Nghệ (T-Radar)" />
     <meta
       name="twitter:description"
       content="Tin tức công nghệ, AI và repo GitHub xu hướng hằng ngày bằng tiếng Việt."
     />
-    <meta name="twitter:image" content="/icon-512.png" />
+    <meta name="twitter:image" content="https://rradarr.vercel.app/og-default.png" />
     <meta name="theme-color" content="#2B2F36" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -46,6 +51,7 @@
             "@type": "WebSite",
             "name": "Radar Công Nghệ",
             "alternateName": "T-Radar",
+            "url": "https://rradarr.vercel.app/",
             "inLanguage": "vi",
             "description": "Bản tin tổng hợp tin tức công nghệ, AI và repository GitHub xu hướng hằng ngày bằng tiếng Việt."
           },
@@ -53,57 +59,13 @@
             "@type": "Organization",
             "name": "Radar Công Nghệ",
             "alternateName": "T-Radar",
-            "logo": "/icon-512.png"
+            "url": "https://rradarr.vercel.app/",
+            "logo": "https://rradarr.vercel.app/icon-512.png"
           }
         ]
       }
     </script>
-    <script>
-      (function () {
-        var bgMap = {
-          paper: '#F6F1E7',
-          mist: '#EEF1F4',
-          dusk: '#2B2F36',
-          night: '#16181C',
-        };
-        var pref = 'auto';
-        try {
-          var saved = localStorage.getItem('radar-theme-pref');
-          if (saved === 'auto' || saved === 'paper' || saved === 'mist' || saved === 'dusk' || saved === 'night') {
-            pref = saved;
-          }
-        } catch (e) {}
-        var resolved = pref;
-        if (pref === 'auto') {
-          var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          resolved = isDark ? 'dusk' : 'paper';
-        }
-        document.documentElement.dataset.theme = resolved;
-        var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta && bgMap[resolved]) {
-          meta.setAttribute('content', bgMap[resolved]);
-        }
-        var sizePx = 16;
-        try {
-          var rawPx = Number(localStorage.getItem('radar-font-size-px'));
-          if (Number.isFinite(rawPx) && rawPx >= 13 && rawPx <= 24) {
-            sizePx = Math.round(rawPx);
-          } else {
-            var legacySize = localStorage.getItem('radar-font-size');
-            if (legacySize === 'sm') sizePx = 15;
-            else if (legacySize === 'md') sizePx = 17;
-            else if (legacySize === 'lg') sizePx = 19;
-          }
-        } catch (e) {}
-        document.documentElement.style.setProperty('--reader-font-size', sizePx + 'px');
-        var family = 'sans';
-        try {
-          var rawFam = localStorage.getItem('radar-font-family');
-          if (rawFam === 'serif' || rawFam === 'sans') family = rawFam;
-        } catch (e) {}
-        document.documentElement.dataset.fontFamily = family;
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

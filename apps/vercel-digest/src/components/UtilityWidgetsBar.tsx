@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChevronRight,
   Cloud,
   CloudFog,
   CloudLightning,
@@ -7,6 +8,7 @@ import {
   CloudSun,
   Crosshair,
   Droplets,
+  Flame,
   MapPin,
   Moon,
   RefreshCw,
@@ -14,7 +16,10 @@ import {
   Wind,
   X,
 } from 'lucide-react';
+import { useSwipeToDismiss } from '../hooks/useSwipeToDismiss';
+import { fetchJsonDedup } from '../lib/dedupFetch';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
+import type { TickerItem } from './HotNewsTicker';
 
 export interface VcbRateData {
   buy_cash: number | null;
@@ -100,6 +105,15 @@ export interface WidgetWeatherData {
 }
 
 const GPS_STORAGE_KEY = 'reporadar_weather_gps';
+const MOBILE_STRIP_HIDDEN_KEY = 'radar-mobile-strip-hidden';
+
+function readMobileStripHidden(): boolean {
+  try {
+    return window.localStorage.getItem(MOBILE_STRIP_HIDDEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function readSavedGps(): { lat: number; lon: number } | null {
   try {
@@ -165,9 +179,13 @@ function locationSourceLabel(src: WidgetWeatherData['location_source']): string 
 export function UtilityWidgetsBar({
   mode,
   maxWidthClass = 'max-w-[1440px]',
+  hotItems = [],
+  onSelectHotItem,
 }: {
   mode: 'nas' | 'vercel';
   maxWidthClass?: string;
+  hotItems?: TickerItem[];
+  onSelectHotItem?: (item: TickerItem) => void;
 }) {
   const [weather, setWeather] = useState<WidgetWeatherData | null>(null);
   const [market, setMarket] = useState<WidgetMarketData | null>(null);
@@ -175,10 +193,18 @@ export function UtilityWidgetsBar({
   const [marketLoading, setMarketLoading] = useState(true);
   const [weatherOpen, setWeatherOpen] = useState(false);
   const [marketModalOpen, setMarketModalOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileStripHidden, setMobileStripHidden] = useState<boolean>(() =>
+    typeof window === 'undefined' ? false : readMobileStripHidden(),
+  );
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [hasSavedGps, setHasSavedGps] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const { panelStyleY, handleProps: sheetHandleProps } = useSwipeToDismiss({
+    onDismiss: () => setMobileSheetOpen(false),
+  });
 
   const weatherUrl = useCallback(
     (opts?: { lat?: number; lon?: number; refresh?: boolean }) => {
@@ -210,11 +236,11 @@ export function UtilityWidgetsBar({
     async (opts?: { lat?: number; lon?: number; refresh?: boolean }) => {
       setWeatherLoading(true);
       try {
-        const res = await fetch(weatherUrl(opts), { credentials: 'same-origin' });
-        if (res.ok) {
-          const data = (await res.json()) as WidgetWeatherData;
-          if (typeof data.temp_c === 'number') setWeather(data);
-        }
+        const data = await fetchJsonDedup<WidgetWeatherData>(weatherUrl(opts), {
+          credentials: 'same-origin',
+          bypassCache: Boolean(opts?.refresh),
+        });
+        if (typeof data.temp_c === 'number') setWeather(data);
       } catch {
         // non-blocking widget
       } finally {
@@ -228,11 +254,11 @@ export function UtilityWidgetsBar({
     async (refresh = false) => {
       setMarketLoading(true);
       try {
-        const res = await fetch(marketUrl(refresh), { credentials: 'same-origin' });
-        if (res.ok) {
-          const data = (await res.json()) as WidgetMarketData;
-          setMarket(data);
-        }
+        const data = await fetchJsonDedup<WidgetMarketData>(marketUrl(refresh), {
+          credentials: 'same-origin',
+          bypassCache: refresh,
+        });
+        setMarket(data);
       } catch {
         // non-blocking widget
       } finally {
@@ -272,13 +298,16 @@ export function UtilityWidgetsBar({
   }, [weatherOpen]);
 
   useEffect(() => {
-    if (!marketModalOpen) return;
+    if (!marketModalOpen && !mobileSheetOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMarketModalOpen(false);
+      if (e.key === 'Escape') {
+        setMarketModalOpen(false);
+        setMobileSheetOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [marketModalOpen]);
+  }, [marketModalOpen, mobileSheetOpen]);
 
   const handleUseGps = () => {
     if (!('geolocation' in navigator)) {
@@ -334,13 +363,71 @@ export function UtilityWidgetsBar({
   const goldDelta = formatSignedPct(market?.world_gold?.change_pct);
   const silverDelta = formatSignedPct(market?.world_silver?.change_pct);
 
+  const dismissMobileStrip = () => {
+    setMobileStripHidden(true);
+    try {
+      window.localStorage.setItem(MOBILE_STRIP_HIDDEN_KEY, '1');
+    } catch {
+      // ignore
+    }
+  };
+
+  const mobileSummaryParts: string[] = [];
+  if (weather) mobileSummaryParts.push(`${Math.round(weather.temp_c)}°C`);
+  if (market?.sjc_gold && (market.sjc_gold.bar_buy || market.sjc_gold.bar_sell)) {
+    mobileSummaryParts.push(
+      `SJC ${formatMillion(market.sjc_gold.bar_buy)}/${formatMillion(market.sjc_gold.bar_sell)}tr`,
+    );
+  }
+  if (market?.vcb_usd?.sell) {
+    mobileSummaryParts.push(`USD ${formatVnd(market.vcb_usd.sell)}`);
+  }
+  if (hotItems.length > 0) {
+    mobileSummaryParts.push(`${hotItems.length} tin nóng`);
+  }
+
   return (
     <div
       aria-label="Tiện ích thời tiết và thị trường"
-      className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
+      className={`${mobileStripHidden ? 'hidden md:block' : ''} border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]`}
     >
+      {/* Mobile (< md): Single 1-line compact summary strip opening unified Bottom Sheet */}
+      {!mobileStripHidden && (
+        <div className="flex min-h-[44px] items-center justify-between gap-1 px-2 md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen(true)}
+            aria-label="Mở bảng thời tiết, thị trường và tin nóng"
+            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 px-1.5 text-left text-[12px] text-[var(--text-secondary)]"
+          >
+            {weather ? (
+              <WeatherGlyph icon={weather.icon} size={14} />
+            ) : (
+              <CloudSun size={14} strokeWidth={1.6} className="shrink-0 text-[var(--text-muted)]" />
+            )}
+            <span className="num-tabular min-w-0 flex-1 truncate font-medium text-[var(--text-primary)]">
+              {mobileSummaryParts.length > 0
+                ? mobileSummaryParts.join(' · ')
+                : weatherLoading || marketLoading
+                  ? 'Đang tải thời tiết & thị trường…'
+                  : 'Thời tiết & thị trường'}
+            </span>
+            <ChevronRight size={15} className="shrink-0 text-[var(--text-muted)]" />
+          </button>
+          <button
+            type="button"
+            onClick={dismissMobileStrip}
+            aria-label="Ẩn thanh tóm tắt tiện ích"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {/* Tablet/Desktop (md+): Full Weather popover + HorizontalScrollStrip Market chips */}
       <div
-        className={`mx-auto flex min-h-[36px] ${maxWidthClass} items-center gap-2 px-3 py-1 sm:px-4`}
+        className={`mx-auto hidden min-h-[36px] ${maxWidthClass} items-center gap-2 px-4 py-1 md:flex`}
       >
         {/* Left: Weather button + popover */}
         <div ref={popoverRef} className="relative shrink-0">
@@ -959,6 +1046,226 @@ export function UtilityWidgetsBar({
                     </div>
                   </div>
                 </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Unified Bottom Sheet: Weather + Market + Hot News */}
+      {mobileSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thời tiết, thị trường và tin nóng"
+          className="fixed inset-0 z-50 flex items-end bg-[var(--bg-overlay)] md:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileSheetOpen(false);
+          }}
+        >
+          <div
+            style={panelStyleY}
+            className="sheet-slide-up flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-t-[16px] border-t border-[var(--border-strong)] bg-[var(--bg-card)] shadow-2xl"
+          >
+            <div
+              {...sheetHandleProps}
+              className="flex shrink-0 flex-col items-center border-b border-[var(--border-hairline)] px-4 pb-2.5 pt-2"
+            >
+              <span className="mb-2 h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+              <div className="flex w-full items-center justify-between gap-2">
+                <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  Tiện ích &amp; Tin nóng
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setMobileSheetOpen(false)}
+                  aria-label="Đóng bảng tiện ích"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="drawer-scroll flex-1 space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] pt-3.5">
+              {/* Weather block */}
+              <section aria-label="Thời tiết" className="space-y-2.5 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+                {weather ? (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1 text-[14px] font-semibold text-[var(--text-primary)]">
+                          <MapPin size={14} className="text-[var(--accent-text)]" />
+                          <span>{weather.city}</span>
+                        </div>
+                        <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                          {weather.condition_vi} · {locationSourceLabel(weather.location_source)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <WeatherGlyph icon={weather.icon} size={24} />
+                        <span className="num-tabular text-[22px] font-bold leading-none text-[var(--text-primary)]">
+                          {Math.round(weather.temp_c)}°C
+                        </span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-center text-[11.5px]">
+                      <div className="rounded-[6px] bg-[var(--bg-card)] py-1.5">
+                        <div className="text-[var(--text-muted)]">Cảm giác</div>
+                        <div className="num-tabular font-semibold text-[var(--text-primary)]">
+                          {weather.feels_like_c !== null ? `${Math.round(weather.feels_like_c)}°C` : '—'}
+                        </div>
+                      </div>
+                      <div className="rounded-[6px] bg-[var(--bg-card)] py-1.5">
+                        <div className="text-[var(--text-muted)]">Độ ẩm</div>
+                        <div className="num-tabular font-semibold text-[var(--text-primary)]">
+                          {weather.humidity_pct !== null ? `${Math.round(weather.humidity_pct)}%` : '—'}
+                        </div>
+                      </div>
+                      <div className="rounded-[6px] bg-[var(--bg-card)] py-1.5">
+                        <div className="text-[var(--text-muted)]">Gió</div>
+                        <div className="num-tabular font-semibold text-[var(--text-primary)]">
+                          {weather.wind_kmh !== null ? `${Math.round(weather.wind_kmh)} km/h` : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-[13px] text-[var(--text-muted)]">
+                    {weatherLoading ? 'Đang tải thời tiết…' : 'Chưa tải được thời tiết.'}
+                  </p>
+                )}
+                {gpsError && <p className="text-[12px] text-[var(--sem-warning)]">{gpsError}</p>}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={gpsBusy}
+                    onClick={handleUseGps}
+                    className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3 text-[13px] font-medium text-[var(--accent-text)] disabled:opacity-50"
+                  >
+                    <Crosshair size={14} />
+                    <span>{gpsBusy ? 'Đang định vị…' : 'Định vị GPS'}</span>
+                  </button>
+                  {hasSavedGps && (
+                    <button
+                      type="button"
+                      onClick={handleUseIp}
+                      className="inline-flex h-11 items-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12.5px] text-[var(--text-secondary)]"
+                    >
+                      Dùng IP
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void loadWeather({ ...(readSavedGps() ?? {}), refresh: true });
+                      void loadMarket(true);
+                    }}
+                    aria-label="Làm mới thời tiết và thị trường"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]"
+                  >
+                    <RefreshCw size={15} className={weatherLoading || marketLoading ? 'animate-spin' : ''} />
+                  </button>
+                </div>
+              </section>
+
+              {/* Market grid */}
+              {market && hasMarketData && (
+                <section aria-label="Giá thị trường" className="space-y-2">
+                  <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
+                    Thị trường
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2 text-[12px]">
+                    {market.sjc_gold && (market.sjc_gold.bar_buy || market.sjc_gold.bar_sell) && (
+                      <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
+                        <div className="font-semibold text-[var(--sem-warning)]">SJC (tr/lượng)</div>
+                        <div className="num-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
+                          {formatMillion(market.sjc_gold.bar_buy, 2)} / {formatMillion(market.sjc_gold.bar_sell, 2)}
+                        </div>
+                      </div>
+                    )}
+                    {market.world_gold && (
+                      <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
+                        <div className="font-medium text-[var(--text-secondary)]">Vàng TG (USD/oz)</div>
+                        <div className="num-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
+                          ${Math.round(market.world_gold.usd_oz).toLocaleString('en-US')}
+                          {goldDelta ? ` ${goldDelta}` : ''}
+                        </div>
+                      </div>
+                    )}
+                    {market.vcb_usd && (
+                      <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
+                        <div className="font-semibold text-[var(--sem-positive)]">USD VCB</div>
+                        <div className="num-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
+                          {formatVnd(market.vcb_usd.buy_cash)} / {formatVnd(market.vcb_usd.sell)}
+                        </div>
+                      </div>
+                    )}
+                    {(market.vn_silver || market.world_silver) && (
+                      <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
+                        <div className="font-medium text-[var(--text-secondary)]">
+                          {market.vn_silver ? 'Bạc VN' : 'Bạc TG'}
+                        </div>
+                        <div className="num-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
+                          {market.vn_silver
+                            ? `${formatMillion(market.vn_silver.buy, 2)}/${formatMillion(market.vn_silver.sell, 2)}tr`
+                            : market.world_silver
+                              ? `$${market.world_silver.usd_oz.toFixed(2)}`
+                              : '—'}
+                        </div>
+                      </div>
+                    )}
+                    {market.vn_index && (
+                      <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
+                        <div className="font-medium text-[var(--text-secondary)]">VN-Index</div>
+                        <div className="num-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
+                          {market.vn_index.value.toLocaleString('en-US', { maximumFractionDigits: 1 })}
+                          {formatSignedPct(market.vn_index.change_pct)
+                            ? ` (${formatSignedPct(market.vn_index.change_pct)})`
+                            : ''}
+                        </div>
+                      </div>
+                    )}
+                    {market.vn_fuel?.ron95_v1 && (
+                      <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
+                        <div className="font-medium text-[var(--text-secondary)]">RON 95-III</div>
+                        <div className="num-tabular mt-0.5 font-semibold text-[var(--text-primary)]">
+                          {formatVnd(market.vn_fuel.ron95_v1)}đ
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {/* Clickable Hot News list */}
+              {hotItems.length > 0 && (
+                <section aria-label="Tin nóng mới nhất" className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--sem-danger)]">
+                    <Flame size={14} />
+                    <span>Tin nóng ({hotItems.length})</span>
+                  </div>
+                  <div className="divide-y divide-[var(--border-hairline)] rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                    {hotItems.map((item) => (
+                      <button
+                        key={`${item.kind}-${item.id}`}
+                        type="button"
+                        onClick={() => {
+                          setMobileSheetOpen(false);
+                          onSelectHotItem?.(item);
+                        }}
+                        className="flex min-h-[48px] w-full items-center gap-2.5 px-3 py-2.5 text-left text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      >
+                        <span className="shrink-0 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                          {item.region === 'vn' ? 'VN' : item.region === 'repo' ? 'Repo' : 'QT'}
+                        </span>
+                        <span className="line-clamp-2 flex-1 font-medium leading-snug">
+                          {item.title}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
               )}
             </div>
           </div>

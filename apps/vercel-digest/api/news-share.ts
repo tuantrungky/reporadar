@@ -24,7 +24,7 @@ export async function handleNewsShareRequest(
   const id = (url.searchParams.get('id') || '').trim();
   const rawDate = (url.searchParams.get('date') || '').trim();
   const validDate = DATE_PATTERN.test(rawDate) ? rawDate : '';
-  const fallbackImage = `${origin}/icon-512.png`;
+  const fallbackImage = `${origin}/og-default.png`;
 
   if (!ID_PATTERN.test(id)) {
     const html = buildSharePreviewHtml({

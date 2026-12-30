@@ -2,8 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Bookmark,
+  Calendar,
+  Check,
+  Compass,
   ExternalLink,
+  Globe,
   HelpCircle,
+  MapPin,
   Search,
   SlidersHorizontal,
   Star,
@@ -14,6 +20,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { Analytics } from '@vercel/analytics/react';
 import { trackSafe } from './analytics';
 import { useBackExitGuard } from './hooks/useBackExitGuard';
+import { useSwipeToDismiss } from './hooks/useSwipeToDismiss';
 import { ArticleDrawer } from './components/ArticleDrawer';
 import { BackToTopButton } from './components/BackToTopButton';
 import { HorizontalScrollStrip } from './components/HorizontalScrollStrip';
@@ -30,6 +37,8 @@ import { RepoThumbnail } from './components/RepoThumbnail';
 import { SiteFooter } from './components/SiteFooter';
 import { ThemePicker } from './components/ThemePicker';
 import { UtilityWidgetsBar } from './components/UtilityWidgetsBar';
+import { useCompactMode } from './lib/compactMode';
+import { fetchJsonDedup } from './lib/dedupFetch';
 import { buildMorningFilteredList, normalizeVi } from './lib/search';
 import {
   WeeklyInfographicBanner,
@@ -198,17 +207,25 @@ export function App() {
   const [page, setPage] = useState(1);
   const [openScoreHelpKey, setOpenScoreHelpKey] = useState<string | null>(null);
   const [weeklyOpen, setWeeklyOpen] = useState(false);
+  const [editionSheetOpen, setEditionSheetOpen] = useState(false);
   const [remoteWeekly, setRemoteWeekly] = useState<WeeklyInfographicSnapshot | null>(null);
   const [hotNewsRaw, setHotNewsRaw] = useState<TickerItem[]>([]);
+  const [compactMode] = useCompactMode();
+
+  const { panelStyleY: editionSheetStyle, handleProps: editionSheetHandle } = useSwipeToDismiss({
+    onDismiss: () => setEditionSheetOpen(false),
+  });
+  const { panelStyleY: filterSheetStyle, handleProps: filterSheetHandle } = useSwipeToDismiss({
+    onDismiss: () => setFilterOpen(false),
+  });
 
   useEffect(() => {
     let cancelled = false;
     void fetchRemoteWeeklySnapshot().then((s) => {
       if (!cancelled && s) setRemoteWeekly(s);
     });
-    void fetch('/api/news?date=latest')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { news?: { clusters?: Array<{ id: string; region?: string; headline_vi: string; importance_score?: number; updated_at: string; source_links?: Array<{ source_name?: string }> }> } } | null) => {
+    void fetchJsonDedup<{ news?: { clusters?: Array<{ id: string; region?: string; headline_vi: string; importance_score?: number; updated_at: string; source_links?: Array<{ source_name?: string }> }> } }>('/api/news')
+      .then((data) => {
         if (cancelled) return;
         const clusters = data?.news?.clusters ?? [];
         const sorted = [...clusters]
@@ -343,11 +360,14 @@ export function App() {
   }, [activeTab, rootView, selectedDate]);
 
   useEffect(() => {
-    if (!filterOpen && !openScoreHelpKey) return;
+    if (!filterOpen && !openScoreHelpKey && !editionSheetOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (filterOpen && filterWrapRef.current && target && !filterWrapRef.current.contains(target)) {
-        setFilterOpen(false);
+        // Ignore clicks inside the mobile bottom sheet
+        if (!target.closest('[data-mobile-filter-sheet]')) {
+          setFilterOpen(false);
+        }
       }
       if (openScoreHelpKey && target && !target.closest('[data-score-popover]')) {
         setOpenScoreHelpKey(null);
@@ -357,6 +377,7 @@ export function App() {
       if (e.key === 'Escape') {
         setFilterOpen(false);
         setOpenScoreHelpKey(null);
+        setEditionSheetOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -365,7 +386,31 @@ export function App() {
       document.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [filterOpen, openScoreHelpKey]);
+  }, [editionSheetOpen, filterOpen, openScoreHelpKey]);
+
+  // Dynamic canonical URL synced with current view & archive date
+  useEffect(() => {
+    if (isNotFound) return;
+    try {
+      const base = 'https://rradarr.vercel.app/';
+      const url = new URL(base);
+      if (rootView === 'news' || rootView === 'vn') {
+        url.searchParams.set('view', rootView);
+      }
+      if (selectedDate !== 'latest') {
+        url.searchParams.set('date', selectedDate);
+      }
+      let link = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+      if (!link) {
+        link = document.createElement('link');
+        link.setAttribute('rel', 'canonical');
+        document.head.appendChild(link);
+      }
+      link.setAttribute('href', url.toString());
+    } catch {
+      // ignore
+    }
+  }, [isNotFound, rootView, selectedDate]);
 
   useEffect(() => {
     if (!isNotFound) return;
@@ -426,9 +471,7 @@ export function App() {
     setErrorMsg(null);
     try {
       const qs = dateParam === 'latest' ? '' : `?date=${encodeURIComponent(dateParam)}`;
-      const res = await fetch(`/api/edition${qs}`, { signal: ac.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as EditionResponse;
+      const data = await fetchJsonDedup<EditionResponse>(`/api/edition${qs}`, { signal: ac.signal });
       if (seq !== editionSeqRef.current) return;
       setSnapshot(data.edition);
       setResolvedDate(dateParam);
@@ -447,8 +490,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    fetch('/api/editions')
-      .then((r) => r.json() as Promise<EditionsIndexResponse>)
+    void fetchJsonDedup<EditionsIndexResponse>('/api/editions')
       .then((idx) => setEditions(idx.editions ?? []))
       .catch(() => {});
   }, []);
@@ -646,14 +688,79 @@ export function App() {
     const editorial = resolveEditorialV2(card);
     const novelty = noveltyLabelVi(card);
     const isRead = readRepoIds.has(card.full_name);
+    const metricBits: string[] = [`★ ${card.stars.toLocaleString('en-US')}`];
+    if (card.stars_1d > 0) metricBits.push(`+${card.stars_1d}`);
+    if (card.has_analysis && card.fit_score !== null) metricBits.push(`Điểm ${card.fit_score}`);
+    if (card.risk_flags.length > 0) metricBits.push(`${card.risk_flags.length} lưu ý`);
 
     return (
       <article
         key={`${options.scopeKey}-${card.full_name}-${card.rank}`}
+        className="radar-transition-surface group border-b border-[var(--border-hairline)] first:pt-1 md:cursor-pointer md:py-4 md:hover:bg-[var(--bg-surface)]/60"
         onClick={() => handleOpenCard(card)}
-        className="radar-transition-surface group cursor-pointer border-b border-[var(--border-hairline)] py-4 first:pt-2 hover:bg-[var(--bg-surface)]/60"
       >
-        <div className="flex items-start justify-between gap-3.5">
+        {/* Mobile (< md): Single accessible button wrapping the entire card */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleOpenCard(card);
+          }}
+          className="flex min-h-[44px] w-full items-start justify-between gap-3 py-3 text-left md:hidden"
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+              {!isRead && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                />
+              )}
+              <span className="truncate font-medium">
+                {card.novelty === 'new'
+                  ? 'NEW'
+                  : card.novelty === 'new_release'
+                    ? 'RELEASE'
+                    : translateArtifactType(card.artifact_type)}
+              </span>
+            </div>
+
+            <h3
+              className={`line-clamp-2 text-[16px] font-semibold leading-snug ${
+                isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
+              }`}
+            >
+              {editorial.headline}
+            </h3>
+
+            {!compactMode && (
+              <p className="line-clamp-1 text-[14px] leading-snug text-[var(--text-secondary)]">
+                {editorial.summary.replace(/[`*_#]/g, '')}
+              </p>
+            )}
+
+            <div className="num-tabular truncate text-[12px] text-[var(--text-muted)]">
+              {metricBits.join(' · ')}
+            </div>
+          </div>
+
+          {options.showRightThumb && Boolean(card.preview_image_url) && (
+            <div className="shrink-0 pt-0.5">
+              <RepoThumbnail
+                variant="compact"
+                sizeClass="h-14 w-14"
+                primaryUrl={card.preview_image_url}
+                fallbackAvatarUrl={card.owner_avatar_url}
+                fullName={card.full_name}
+                priority={options.priorityThumb}
+                hideIfUnavailable
+              />
+            </div>
+          )}
+        </button>
+
+        {/* Tablet/Desktop (md+): Full editorial row with secondary actions */}
+        <div className="hidden items-start justify-between gap-3.5 md:flex">
           <div className="min-w-0 flex-1 space-y-1.5">
             {/* Meta hierarchy: Loại · Mới hôm nay (+ optional contextual rank) */}
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
@@ -721,10 +828,12 @@ export function App() {
             )}
 
             {/* 1-2 sentence summary scaled harmoniously with app font size */}
-            <div
-              className="radar-inline-prose type-small line-clamp-2 text-[var(--text-secondary)]"
-              dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
-            />
+            {!compactMode && (
+              <div
+                className="radar-inline-prose type-small line-clamp-2 text-[var(--text-secondary)]"
+                dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
+              />
+            )}
 
             {/* Metrics, Fit score popover, collapsed risk chip, compact GitHub icon */}
             <div className="flex items-center justify-between gap-2 pt-1 text-[12px] text-[var(--text-muted)]">
@@ -755,7 +864,7 @@ export function App() {
                       e.stopPropagation();
                       handleOpenCard(card);
                     }}
-                    className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)] hover:opacity-90"
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--sem-warning)] hover:opacity-90"
                   >
                     <TriangleAlert size={11} strokeWidth={1.5} />
                     <span>{card.risk_flags.length} lưu ý</span>
@@ -773,7 +882,7 @@ export function App() {
                 }}
                 aria-label={`Mở ${card.full_name} trên GitHub`}
                 title="Mở trên GitHub"
-                className="inline-flex h-9 w-9 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] lg:h-7 lg:w-7"
               >
                 <ExternalLink size={13} strokeWidth={1.5} />
               </a>
@@ -784,7 +893,7 @@ export function App() {
             <div className="shrink-0 pt-1">
               <RepoThumbnail
                 variant="compact"
-                sizeClass="h-16 w-16 sm:h-[72px] sm:w-[72px]"
+                sizeClass="h-[72px] w-[72px]"
                 primaryUrl={card.preview_image_url}
                 fallbackAvatarUrl={card.owner_avatar_url}
                 fullName={card.full_name}
@@ -802,115 +911,175 @@ export function App() {
     const editorial = resolveEditorialV2(card);
     const novelty = noveltyLabelVi(card);
     const isRead = readRepoIds.has(card.full_name);
+    const metricBits: string[] = [`★ ${card.stars.toLocaleString('en-US')}`];
+    if (card.stars_1d > 0) metricBits.push(`+${card.stars_1d}`);
+    if (card.has_analysis && card.fit_score !== null) metricBits.push(`Điểm ${card.fit_score}`);
+    if (card.risk_flags.length > 0) metricBits.push(`${card.risk_flags.length} lưu ý`);
 
     return (
       <article
         key={`lead-${card.full_name}`}
         onClick={() => handleOpenCard(card)}
-        className="radar-transition-surface group cursor-pointer space-y-3 border-b border-[var(--border-hairline)] pb-5"
+        className="radar-transition-surface group border-b border-[var(--border-hairline)] pb-4 md:cursor-pointer md:space-y-3 md:pb-5"
       >
-        <RepoThumbnail
-          variant="hero"
-          aspectClass="aspect-[16/9]"
-          primaryUrl={card.preview_image_url}
-          fallbackAvatarUrl={card.owner_avatar_url}
-          fullName={card.full_name}
-          priority
-        />
-
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
-            {!isRead && (
-              <span
-                aria-label="Chưa đọc"
-                className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
-              />
-            )}
-            <span>{translateArtifactType(card.artifact_type)}</span>
-            <span>·</span>
-            <span className={novelty.isFresh ? 'text-[var(--sem-positive)]' : ''}>{novelty.label}</span>
-            {card.rank > 0 && (
-              <>
-                <span>·</span>
-                <span className="num-tabular">Hạng #{card.rank} Xu hướng</span>
-              </>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenCard(card);
-            }}
-            className={`block w-full text-left group-hover:text-[var(--accent-text)] ${
-              isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
-            }`}
-          >
-            <h3 className="type-lead line-clamp-3 font-semibold text-inherit">
+        {/* Mobile (< md): Single accessible button lead card above the fold */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleOpenCard(card);
+          }}
+          className="block w-full space-y-2.5 text-left md:hidden"
+        >
+          <RepoThumbnail
+            variant="hero"
+            aspectClass="aspect-[16/9]"
+            primaryUrl={card.preview_image_url}
+            fallbackAvatarUrl={card.owner_avatar_url}
+            fullName={card.full_name}
+            priority
+          />
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+              {!isRead && (
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                />
+              )}
+              <span className="truncate font-medium">
+                {card.novelty === 'new'
+                  ? 'NEW'
+                  : card.novelty === 'new_release'
+                    ? 'RELEASE'
+                    : translateArtifactType(card.artifact_type)}
+              </span>
+            </div>
+            <h3
+              className={`line-clamp-2 text-[18px] font-bold leading-snug ${
+                isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
+              }`}
+            >
               {editorial.headline}
             </h3>
-          </button>
+            {!compactMode && (
+              <p className="line-clamp-1 text-[14px] leading-snug text-[var(--text-secondary)]">
+                {editorial.summary.replace(/[`*_#]/g, '')}
+              </p>
+            )}
+            <div className="num-tabular truncate text-[12px] text-[var(--text-muted)]">
+              {metricBits.join(' · ')}
+            </div>
+          </div>
+        </button>
 
-          {editorial.isV2 && (
-            <div className="type-meta text-[var(--text-muted)]">{card.full_name}</div>
-          )}
-
-          <div
-            className="radar-inline-prose type-body line-clamp-3 text-[var(--text-secondary)]"
-            dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
+        {/* Tablet/Desktop (md+): Full Lead Story */}
+        <div className="hidden space-y-3 md:block">
+          <RepoThumbnail
+            variant="hero"
+            aspectClass="aspect-[16/9]"
+            primaryUrl={card.preview_image_url}
+            fallbackAvatarUrl={card.owner_avatar_url}
+            fullName={card.full_name}
+            priority
           />
 
-          <div className="flex items-center justify-between gap-2 pt-1 text-[12px] text-[var(--text-muted)]">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                <Star size={12} strokeWidth={1.5} />
-                {card.stars.toLocaleString('en-US')}
-              </span>
-              <span className="num-tabular text-[var(--sem-positive)]">+{card.stars_1d}</span>
-
-              {renderScoreButton(card, 'lead')}
-
-              {(card.analyzed_date || card.updated_at || card.created_at) && (
-                <span className="num-tabular text-[11px] text-[var(--text-muted)]">
-                  Cập nhật{' '}
-                  {(card.analyzed_date || (card.updated_at ?? card.created_at ?? '').slice(0, 10))
-                    .slice(5)
-                    .split('-')
-                    .reverse()
-                    .join('/')}
-                </span>
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
+              {!isRead && (
+                <span
+                  aria-label="Chưa đọc"
+                  className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                />
               )}
-
-              {card.risk_flags.length > 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenCard(card);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]"
-                >
-                  <TriangleAlert size={11} strokeWidth={1.5} />
-                  <span>{card.risk_flags.length} lưu ý</span>
-                </button>
+              <span>{translateArtifactType(card.artifact_type)}</span>
+              <span>·</span>
+              <span className={novelty.isFresh ? 'text-[var(--sem-positive)]' : ''}>{novelty.label}</span>
+              {card.rank > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="num-tabular">Hạng #{card.rank} Xu hướng</span>
+                </>
               )}
             </div>
 
-            <a
-              href={card.github_url}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                trackSafe('open_github', { repo: card.full_name });
+                handleOpenCard(card);
               }}
-              aria-label={`Mở ${card.full_name} trên GitHub`}
-              title="Mở trên GitHub"
-              className="inline-flex h-9 w-9 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className={`block w-full text-left group-hover:text-[var(--accent-text)] ${
+                isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
+              }`}
             >
-              <ExternalLink size={13} strokeWidth={1.5} />
-            </a>
+              <h3 className="type-lead line-clamp-3 font-semibold text-inherit">
+                {editorial.headline}
+              </h3>
+            </button>
+
+            {editorial.isV2 && (
+              <div className="type-meta text-[var(--text-muted)]">{card.full_name}</div>
+            )}
+
+            {!compactMode && (
+              <div
+                className="radar-inline-prose type-body line-clamp-3 text-[var(--text-secondary)]"
+                dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(editorial.summary) }}
+              />
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-1 text-[12px] text-[var(--text-muted)]">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="num-tabular inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                  <Star size={12} strokeWidth={1.5} />
+                  {card.stars.toLocaleString('en-US')}
+                </span>
+                <span className="num-tabular text-[var(--sem-positive)]">+{card.stars_1d}</span>
+
+                {renderScoreButton(card, 'lead')}
+
+                {(card.analyzed_date || card.updated_at || card.created_at) && (
+                  <span className="num-tabular text-[11px] text-[var(--text-muted)]">
+                    Cập nhật{' '}
+                    {(card.analyzed_date || (card.updated_at ?? card.created_at ?? '').slice(0, 10))
+                      .slice(5)
+                      .split('-')
+                      .reverse()
+                      .join('/')}
+                  </span>
+                )}
+
+                {card.risk_flags.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenCard(card);
+                    }}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]"
+                  >
+                    <TriangleAlert size={11} strokeWidth={1.5} />
+                    <span>{card.risk_flags.length} lưu ý</span>
+                  </button>
+                )}
+              </div>
+
+              <a
+                href={card.github_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  trackSafe('open_github', { repo: card.full_name });
+                }}
+                aria-label={`Mở ${card.full_name} trên GitHub`}
+                title="Mở trên GitHub"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] lg:h-7 lg:w-7"
+              >
+                <ExternalLink size={13} strokeWidth={1.5} />
+              </a>
+            </div>
           </div>
         </div>
       </article>
@@ -959,26 +1128,41 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Single Compact Non-Sticky Header Bar (maximizes reading viewport) */}
-      <header className="safe-top border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex min-h-[52px] max-w-[1280px] items-center justify-between gap-2 px-3 py-2 sm:px-4">
+      {/* Compact Sticky Top Header (single 56px row on mobile < md) */}
+      <header className="safe-top sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] md:static">
+        <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-2 px-3 md:h-[52px] md:px-4">
           <div className="flex min-w-0 shrink-0 items-center gap-2">
             <BrandLogo size={24} />
-            <span className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] sm:hidden">
+            <span className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] md:hidden">
               T-Radar
             </span>
-            <span className="hidden whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] sm:inline">
+            <span className="hidden whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] md:inline">
               Radar Công Nghệ
             </span>
+            <button
+              type="button"
+              onClick={() => setEditionSheetOpen(true)}
+              aria-label="Chọn số báo"
+              className="num-tabular inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap rounded-full px-2 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] md:hidden"
+            >
+              <Calendar size={13} strokeWidth={1.6} aria-hidden="true" />
+              <span>
+                {selectedDate === 'latest'
+                  ? snapshot?.edition_date
+                    ? formatCompactDateVi(snapshot.edition_date)
+                    : 'Mới nhất'
+                  : formatCompactDateVi(selectedDate)}
+              </span>
+            </button>
             {snapshot?.edition_date && (
-              <span className="num-tabular hidden text-[12px] text-[var(--text-muted)] md:inline">
+              <span className="num-tabular hidden text-[12px] text-[var(--text-muted)] lg:inline">
                 · {formatCompactDateVi(snapshot.edition_date)}
               </span>
             )}
             <div
               role="tablist"
               aria-label="Chuyển đổi mục Radar Công Nghệ"
-              className="ml-1 hidden shrink-0 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-0.5 sm:inline-flex"
+              className="ml-1 hidden shrink-0 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] p-0.5 md:inline-flex"
             >
               <button
                 type="button"
@@ -1036,6 +1220,27 @@ export function App() {
           </div>
 
           <div className="flex min-w-0 items-center gap-1.5">
+            {rootView === 'repo' && snapshot && (
+              <button
+                type="button"
+                onClick={() => setFilterOpen((o) => !o)}
+                aria-expanded={filterOpen}
+                aria-label="Tìm kiếm và lọc bài viết"
+                className={`relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[6px] border md:hidden ${
+                  hasActiveFilter || filterOpen
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                }`}
+              >
+                <Search size={17} strokeWidth={1.75} />
+                {activeFilterCount > 0 && (
+                  <span className="num-tabular absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-bold text-[var(--bg-canvas)]">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             <label htmlFor="edition-select" className="sr-only">
               Số báo
             </label>
@@ -1044,7 +1249,7 @@ export function App() {
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
               aria-label="Chọn số báo"
-              className="num-tabular h-10 sm:h-8 w-full min-w-0 max-w-[138px] sm:w-auto sm:max-w-none truncate rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[16px] sm:text-[12px] text-[var(--text-primary)]"
+              className="num-tabular hidden h-10 shrink-0 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-[12px] text-[var(--text-primary)] md:block lg:h-8"
             >
               <option value="latest">Số mới nhất</option>
               {editions.map((ed) => (
@@ -1060,69 +1265,9 @@ export function App() {
           </div>
         </div>
 
-        {/* Mobile-only full-width Repo / Quốc tế / Việt Nam / Quan tâm switcher */}
-        <div
-          role="tablist"
-          aria-label="Chuyển đổi mục Radar Công Nghệ"
-          className="mx-auto grid max-w-[1280px] grid-cols-4 gap-1.5 border-t border-[var(--border-hairline)] px-3 py-2 sm:hidden"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={rootView === 'repo'}
-            onClick={() => setRootView('repo')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border px-1 text-[12px] font-medium ${
-              rootView === 'repo'
-                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
-            }`}
-          >
-            Repo
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={rootView === 'news'}
-            onClick={() => setRootView('news')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border px-1 text-[12px] font-medium ${
-              rootView === 'news'
-                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
-            }`}
-          >
-            Quốc tế
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={rootView === 'vn'}
-            onClick={() => setRootView('vn')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border px-1 text-[12px] font-medium ${
-              rootView === 'vn'
-                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
-            }`}
-          >
-            Việt Nam
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={rootView === 'interests'}
-            onClick={() => setRootView('interests')}
-            className={`radar-transition-surface inline-flex h-10 items-center justify-center whitespace-nowrap rounded-[6px] border px-1 text-[12px] font-medium ${
-              rootView === 'interests'
-                ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)]'
-            }`}
-          >
-            Quan tâm
-          </button>
-        </div>
-
         {/* 1 Row of Counted Filter Chips + Compact Filter Popover Button */}
         {rootView === 'repo' && snapshot && (
-          <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-3 py-2 sm:px-4">
+          <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-3 py-1 md:py-2 md:px-4">
             <HorizontalScrollStrip
               as="nav"
               ariaLabel="Chuyên mục Radar Công Nghệ"
@@ -1137,7 +1282,7 @@ export function App() {
                     key={chip.key}
                     type="button"
                     onClick={() => setActiveTab(chip.key)}
-                    className={`radar-transition-surface inline-flex h-9 sm:h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                    className={`radar-transition-surface inline-flex h-11 md:h-9 lg:h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border px-2.5 text-[13px] font-medium ${
                       active
                         ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                         : 'border-transparent bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -1152,7 +1297,7 @@ export function App() {
               })}
             </HorizontalScrollStrip>
 
-            <div ref={filterWrapRef} className="relative shrink-0">
+            <div ref={filterWrapRef} className="relative hidden shrink-0 md:block">
               <button
                 type="button"
                 onClick={() => setFilterOpen((o) => !o)}
@@ -1293,7 +1438,25 @@ export function App() {
       </header>
 
       {(snapshot?.ui_flags?.widget_utility ?? true) && (
-        <UtilityWidgetsBar mode="vercel" maxWidthClass="max-w-[1280px]" />
+        <UtilityWidgetsBar
+          mode="vercel"
+          maxWidthClass="max-w-[1280px]"
+          hotItems={(snapshot?.ui_flags?.widget_ticker ?? true) ? hotTickerItems : []}
+          onSelectHotItem={(item) => {
+            if (item.kind === 'repo') {
+              const match = [
+                ...(snapshot?.watchlist_items ?? []),
+                ...(snapshot?.top10_goodailist ?? []),
+                ...(snapshot?.featured_analyzed ?? []),
+              ].find((c) => c.full_name === item.id);
+              setRootView('repo');
+              if (match) handleOpenCard(match);
+            } else {
+              setFocusNewsId(item.id);
+              setRootView(item.region === 'vn' ? 'vn' : 'news');
+            }
+          }}
+        />
       )}
       {(snapshot?.ui_flags?.widget_ticker ?? true) && (
         <HotNewsTicker
@@ -1380,24 +1543,26 @@ export function App() {
           </div>
         ) : (
           <>
-            {/* Morning 5-minute Lead Section (shown on page 1 when unfiltered) */}
-            {activeTab === 'morning' && !hasActiveFilter && page === 1 && repoWeeklySnapshot && (
-              <>
-                <WeeklyInfographicBanner
-                  snapshot={repoWeeklySnapshot}
-                  tab="repo"
-                  onOpen={() => setWeeklyOpen(true)}
-                />
-                <WeeklyInfographicDrawer
-                  open={weeklyOpen}
-                  onClose={() => setWeeklyOpen(false)}
-                  snapshot={repoWeeklySnapshot}
-                  tab="repo"
-                />
-              </>
-            )}
-            {activeTab === 'morning' && !hasActiveFilter && page === 1 && morningFive.length > 0 && (
-              <section aria-label="Sáng nay 5 phút" className="space-y-4">
+            {/* Morning 5-minute Lead Section (Story #1 above the fold on mobile; Weekly Banner below on < md) */}
+            {activeTab === 'morning' && !hasActiveFilter && page === 1 && (
+              <div className="flex flex-col gap-5">
+                {repoWeeklySnapshot && (
+                  <div className="order-2 md:order-1">
+                    <WeeklyInfographicBanner
+                      snapshot={repoWeeklySnapshot}
+                      tab="repo"
+                      onOpen={() => setWeeklyOpen(true)}
+                    />
+                    <WeeklyInfographicDrawer
+                      open={weeklyOpen}
+                      onClose={() => setWeeklyOpen(false)}
+                      snapshot={repoWeeklySnapshot}
+                      tab="repo"
+                    />
+                  </div>
+                )}
+                {morningFive.length > 0 && (
+                  <section aria-label="Sáng nay 5 phút" className="order-1 space-y-4 md:order-2">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--border-strong)] pb-2">
                   <div className="flex items-baseline gap-2.5">
                     <h1 className="type-h1 font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
@@ -1437,20 +1602,22 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setActiveTab('top10')}
-                      className="text-[var(--accent-text)] hover:underline"
+                      className="inline-flex min-h-[32px] items-center text-[var(--accent-text)] hover:underline"
                     >
                       Xem Top 10 ({top10.length})
                     </button>
                     <button
                       type="button"
                       onClick={() => setActiveTab('featured')}
-                      className="text-[var(--accent-text)] hover:underline"
+                      className="inline-flex min-h-[32px] items-center text-[var(--accent-text)] hover:underline"
                     >
                       Xem Nổi bật ({featured.length})
                     </button>
                   </div>
                 </div>
               </section>
+                )}
+              </div>
             )}
 
             {/* Remaining / Filtered Feed for Sáng nay */}
@@ -1464,7 +1631,7 @@ export function App() {
                     {morningFilteredAll.length} mục
                   </span>
                 </div>
-                <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-2">
+                <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2">
                   {slicePage(morningFilteredAll).map((c) =>
                     renderStoryRow(c, {
                       scopeKey: 'morning-rest',
@@ -1502,7 +1669,7 @@ export function App() {
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2">
                       {slicePage(watchlist).map((c, idx) =>
                         renderStoryRow(c, {
                           scopeKey: 'watchlist',
@@ -1626,7 +1793,7 @@ export function App() {
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2">
                       {slicePage(featured).map((c, idx) =>
                         renderStoryRow(c, {
                           scopeKey: 'featured',
@@ -1662,6 +1829,261 @@ export function App() {
       />
 
       <BackToTopButton />
+
+      {/* Mobile Bottom Navigation Bar (< md) */}
+      <nav
+        aria-label="Điều hướng chính"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md md:hidden"
+      >
+        <div className="grid h-14 grid-cols-4">
+          {[
+            { key: 'repo' as const, label: 'Sáng nay', Icon: Compass },
+            { key: 'news' as const, label: 'Quốc tế', Icon: Globe },
+            { key: 'vn' as const, label: 'Việt Nam', Icon: MapPin },
+            { key: 'interests' as const, label: 'Quan tâm', Icon: Bookmark },
+          ].map(({ key, label, Icon }) => {
+            const active = rootView === key;
+            const badgeCount = key === 'interests' ? savedRepoIds.size + savedNewsIds.size : 0;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setRootView(key)}
+                className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                  active ? 'text-[var(--accent-text)]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                <span className="relative inline-flex">
+                  <Icon size={20} strokeWidth={active ? 2.1 : 1.7} aria-hidden="true" />
+                  {badgeCount > 0 && (
+                    <span className="num-tabular absolute -right-2.5 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[9.5px] font-bold text-[var(--bg-canvas)]">
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
+                  )}
+                </span>
+                <span className="whitespace-nowrap">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Mobile Edition Picker Bottom Sheet */}
+      {editionSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chọn số báo"
+          className="fixed inset-0 z-50 flex items-end bg-[var(--bg-overlay)] md:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditionSheetOpen(false);
+          }}
+        >
+          <div
+            style={editionSheetStyle}
+            className="sheet-slide-up flex max-h-[75dvh] w-full flex-col overflow-hidden rounded-t-[16px] border-t border-[var(--border-strong)] bg-[var(--bg-card)] shadow-2xl"
+          >
+            <div
+              {...editionSheetHandle}
+              className="flex shrink-0 flex-col items-center border-b border-[var(--border-hairline)] px-4 pb-2.5 pt-2"
+            >
+              <span className="mb-2 h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+              <div className="flex w-full items-center justify-between">
+                <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Chọn số báo</h2>
+                <button
+                  type="button"
+                  onClick={() => setEditionSheetOpen(false)}
+                  aria-label="Đóng chọn số báo"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+            <div className="drawer-scroll flex-1 space-y-1.5 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom,0px)+16px)] pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDate('latest');
+                  setEditionSheetOpen(false);
+                }}
+                className={`flex min-h-[44px] w-full items-center justify-between rounded-[8px] border px-3 text-[14px] font-medium ${
+                  selectedDate === 'latest'
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                }`}
+              >
+                <span>Số mới nhất</span>
+                {selectedDate === 'latest' && <Check size={16} />}
+              </button>
+              {editions.map((ed) => (
+                <button
+                  key={ed.date}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDate(ed.date);
+                    setEditionSheetOpen(false);
+                  }}
+                  className={`num-tabular flex min-h-[44px] w-full items-center justify-between rounded-[8px] border px-3 text-[14px] font-medium ${
+                    selectedDate === ed.date
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span>{formatCompactDateVi(ed.date)}</span>
+                  {selectedDate === ed.date && <Check size={16} />}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Search & Filter Bottom Sheet */}
+      {filterOpen && rootView === 'repo' && snapshot && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tìm kiếm và lọc bài viết"
+          data-mobile-filter-sheet
+          className="fixed inset-0 z-50 flex items-end bg-[var(--bg-overlay)] md:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setFilterOpen(false);
+          }}
+        >
+          <div
+            style={filterSheetStyle}
+            className="sheet-slide-up flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[16px] border-t border-[var(--border-strong)] bg-[var(--bg-card)] shadow-2xl"
+          >
+            <div
+              {...filterSheetHandle}
+              className="flex shrink-0 flex-col items-center border-b border-[var(--border-hairline)] px-4 pb-2.5 pt-2"
+            >
+              <span className="mb-2 h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+              <div className="flex w-full items-center justify-between gap-2">
+                <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+                  Tìm kiếm &amp; Lọc
+                </h2>
+                <div className="flex items-center gap-2">
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setArtifactType('');
+                        setSortBy('editorial');
+                        setSortOrder('desc');
+                      }}
+                      className="min-h-[44px] px-2 text-[13px] font-medium text-[var(--accent-text)]"
+                    >
+                      Đặt lại
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setFilterOpen(false)}
+                    aria-label="Đóng bộ lọc"
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="drawer-scroll flex-1 space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom,0px)+20px)] pt-3.5">
+              <div className="relative">
+                <Search
+                  size={16}
+                  strokeWidth={1.6}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm tên repo, tóm tắt..."
+                  aria-label="Tìm kiếm bài viết"
+                  className="h-11 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-9 pr-11 text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-[var(--text-muted)]"
+                  >
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="m-filter-type" className="text-[13px] font-medium text-[var(--text-secondary)]">
+                  Loại
+                </label>
+                <select
+                  id="m-filter-type"
+                  value={artifactType}
+                  onChange={(e) => setArtifactType(e.target.value)}
+                  className="h-11 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] text-[var(--text-primary)]"
+                >
+                  <option value="">Tất cả loại</option>
+                  {snapshot.facets.artifact_types.map((t) => (
+                    <option key={t} value={t}>
+                      {translateArtifactType(t)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="m-filter-sort" className="text-[13px] font-medium text-[var(--text-secondary)]">
+                  Sắp xếp
+                </label>
+                <div className="flex items-center gap-2">
+                  <select
+                    id="m-filter-sort"
+                    value={sortBy}
+                    onChange={(e) => {
+                      const next = e.target.value as SortKey;
+                      setSortBy(next);
+                      setSortOrder(next === 'rank' ? 'asc' : 'desc');
+                    }}
+                    className="h-11 flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] text-[var(--text-primary)]"
+                  >
+                    <option value="editorial">Thứ tự biên tập</option>
+                    <option value="newest">Mới nhất</option>
+                    <option value="fit">Độ phù hợp</option>
+                    <option value="rank">Thứ hạng</option>
+                    <option value="stars">Sao</option>
+                    <option value="stars_1d">+1 ngày</option>
+                    <option value="stars_7d">+7 ngày</option>
+                  </select>
+                  {sortBy !== 'editorial' && (
+                    <button
+                      type="button"
+                      onClick={() => setSortOrder((o) => (o === 'desc' ? 'asc' : 'desc'))}
+                      aria-label="Đổi chiều sắp xếp"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                    >
+                      {sortOrder === 'desc' ? <ArrowDown size={16} /> : <ArrowUp size={16} />}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setFilterOpen(false)}
+                className="inline-flex h-11 w-full items-center justify-center rounded-[8px] bg-[var(--btn-primary-bg)] text-[14px] font-semibold text-[var(--btn-primary-text)]"
+              >
+                Áp dụng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ArticleDrawer
         card={drawerCard}

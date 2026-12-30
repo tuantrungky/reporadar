@@ -740,7 +740,7 @@ describe('handleShareRequest', () => {
     expect(res.headers.get('Cache-Control')).toContain('s-maxage=60');
     const html = await res.text();
     expect(html).toContain('<meta property="og:title" content="acme/tool · Radar Công Nghệ (T-Radar)" />');
-    expect(html).toContain('https://reporadar.vercel.app/icon-512.png');
+    expect(html).toContain('https://reporadar.vercel.app/og-default.png');
   });
 
   it('falls back when the snapshot fetch is not ok', async () => {
@@ -792,7 +792,7 @@ describe('handleShareRequest', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
     expect(html).toContain('&#39;xss&#39;');
-    expect(html).toContain('content="https://reporadar.vercel.app/icon-512.png"');
+    expect(html).toContain('content="https://reporadar.vercel.app/og-default.png"');
   });
 
   it('GET delegates to handleShareRequest', async () => {

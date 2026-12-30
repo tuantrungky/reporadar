@@ -9,6 +9,15 @@ import {
   buildMorningFilteredList,
   normalizeVi,
 } from '../apps/vercel-digest/src/lib/search.js';
+import {
+  clearDedupFetchCache,
+  fetchJsonDedup,
+} from '../apps/vercel-digest/src/lib/dedupFetch.js';
+import {
+  COMPACT_MODE_STORAGE_KEY,
+  readCompactMode,
+  writeCompactMode,
+} from '../apps/vercel-digest/src/lib/compactMode.js';
 
 beforeEach(() => {
   resetWeatherCache();
@@ -177,5 +186,68 @@ describe('Audit Wave 1: Shoutout 429 Retry-After (P1-6)', () => {
     const limited = await makeReq('Tin thu 4');
     expect(limited.status).toBe(429);
     expect(limited.headers.get('retry-after')).toBe('900');
+  });
+});
+
+describe('Playbook v2: fetchJsonDedup & compactMode', () => {
+  it('deduplicates concurrent GET calls and caches within TTL, bypassing when refresh=1', async () => {
+    clearDedupFetchCache();
+    let calls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 10));
+      return new Response(JSON.stringify({ n: calls, url: String(input) }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const [a, b] = await Promise.all([
+        fetchJsonDedup<{ n: number }>('/api/test-dedup'),
+        fetchJsonDedup<{ n: number }>('/api/test-dedup'),
+      ]);
+      expect(calls).toBe(1);
+      expect(a.n).toBe(1);
+      expect(b.n).toBe(1);
+
+      // Cached hit
+      const c = await fetchJsonDedup<{ n: number }>('/api/test-dedup');
+      expect(calls).toBe(1);
+      expect(c.n).toBe(1);
+
+      // refresh=1 bypasses cache
+      const d = await fetchJsonDedup<{ n: number }>('/api/test-dedup?refresh=1');
+      expect(calls).toBe(2);
+      expect(d.n).toBe(2);
+    } finally {
+      globalThis.fetch = origFetch;
+      clearDedupFetchCache();
+    }
+  });
+
+  it('persists compact mode preference safely in localStorage when available', () => {
+    const store = new Map<string, string>();
+    const prevWin = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+      dispatchEvent: () => true,
+    };
+    try {
+      expect(readCompactMode()).toBe(false);
+      writeCompactMode(true);
+      expect(store.get(COMPACT_MODE_STORAGE_KEY)).toBe('1');
+      expect(readCompactMode()).toBe(true);
+      writeCompactMode(false);
+      expect(store.has(COMPACT_MODE_STORAGE_KEY)).toBe(false);
+      expect(readCompactMode()).toBe(false);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWin;
+    }
   });
 });

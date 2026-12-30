@@ -11,12 +11,14 @@ async function check(name, fn) {
   }
 }
 
-await check('Home security headers (HSTS + CSP + nosniff + DENY)', async () => {
+await check('Home security headers (HSTS + CSP Enforce + nosniff + DENY)', async () => {
   const res = await fetch(BASE);
   const h = res.headers;
   if (!h.get('strict-transport-security')) throw new Error('Missing HSTS');
-  if (!h.get('content-security-policy') && !h.get('content-security-policy-report-only')) {
-    throw new Error('Missing CSP');
+  const csp = h.get('content-security-policy');
+  if (!csp) throw new Error('Missing enforced Content-Security-Policy');
+  if (/script-src[^;]*'unsafe-inline'/.test(csp)) {
+    throw new Error('script-src must not allow unsafe-inline');
   }
   if (h.get('x-frame-options') !== 'DENY') throw new Error('Missing X-Frame-Options: DENY');
   if (h.get('x-content-type-options') !== 'nosniff') throw new Error('Missing nosniff');
@@ -52,11 +54,23 @@ await check('/feed.json & /news-feed.json return JSON Feed 1.1', async () => {
   }
 });
 
-await check('Home HTML contains og:title, og:image, JSON-LD', async () => {
+await check('Home HTML contains canonical, og:title, og-default.png, JSON-LD', async () => {
   const html = await (await fetch(BASE)).text();
-  for (const needle of ['property="og:title"', 'property="og:image"', 'application/ld+json']) {
+  for (const needle of [
+    'rel="canonical"',
+    'property="og:title"',
+    'og-default.png',
+    'application/ld+json',
+    'src="/theme-init.js"',
+  ]) {
     if (!html.includes(needle)) throw new Error(`Missing ${needle}`);
   }
+});
+
+await check('/og-default.png returns 200 image/png', async () => {
+  const res = await fetch(`${BASE}/og-default.png`);
+  const ct = res.headers.get('content-type') ?? '';
+  if (res.status !== 200 || !ct.includes('image/png')) throw new Error(`Got ${res.status} ${ct}`);
 });
 
 await check('/api/widgets?type=weather does not return 5xx', async () => {
