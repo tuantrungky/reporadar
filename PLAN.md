@@ -1,4 +1,4 @@
-# PLAN.md — GoodAIList Daily Radar
+# PLAN.md — Radar Công Nghệ (T-Radar) *(trước đây: GoodAIList Daily Radar)*
 
 > Bản kế hoạch kỹ thuật chuẩn (chốt trước khi code).
 > Môi trường phát triển: **Windows** (`BRIDGE_MODE=mock`).
@@ -462,6 +462,48 @@ RepoRadar/
 - [ ] **Chặng 7.1 — Tab `Clips sáng`** *(chờ chủ sở hữu bổ sung thêm thông tin trước khi triển khai)*:
   - Quyết định đã chốt: Hosting **YouTube Channel + Cloudflare R2** (Vercel Blob chỉ lưu metadata JSON); **chuẩn nén H.264 (`libx264`, `yuv420p`, `-movflags +faststart`)** thay vì H.265 để tương thích 100% trình duyệt/Telegram; bổ sung **Audio Podcast Sáng** (MP3 gửi Telegram); hỗ trợ **ghép Short các tin tức liên quan cùng chủ đề**.
 - [ ] Chèn tối đa 1 đến 2 tin nổi bật vào "Sáng nay 5 phút", giữ nguyên điểm kết thúc "đủ rồi".
+
+### Chặng 8 (Đã hoàn thành): Kho Tri thức Tầng 1, Weekly Infographic, MSN UX, Widgets, SEO/AI Search, Rebrand `T-Radar` & Audit Đợt 1
+- [x] **Kho Tri thức Tầng 1 (Archive + SQLite FTS5):** Lưu trữ dài hạn nhiều tháng/năm, tìm kiếm tức thì toàn văn không dấu tiếng Việt (`Ctrl+K`). *(Xem kế hoạch Tầng 2 Vector RAG tại `docs/PLAN-TIER2-VECTOR-RAG.md`.)*
+- [x] **Weekly Editorial Infographic (4 mục + AI Cron):** Infographic scrollytelling tương tác cho `Repo / Quốc tế / Việt Nam / Quan tâm`, fallback minh họa SVG theo theme, lịch tự biên tập AI (`WEEKLY_AI_*`) và vuốt Back trên mobile (NAS + Vercel).
+- [x] **Giao diện MSN News & Tiện ích Thị trường/Thời tiết:**
+  - Layout Bento Hero + lưới đa cột + chuyển đổi `MSN | Danh sách`, Top `HotNewsTicker`, `SiteFooter` (bản quyền, VietQR, Shoutout 200 chữ).
+  - Thị trường: **SJC** (`SJC XML → SJC JSON → vang.today → BTMC`), **Vàng/Bạc TG** (`goldprice.org → gold-api.com`), **Bạc Phú Quý VN** (`giabac.phuquygroup.vn → giabac.vn`, hỗ trợ decode HTML hex entities), **VCB USD/EUR/JPY**, **Bitcoin (BTC/USD)** (`Binance → CoinGecko`), **VN-Index** (`SSI iBoard → Yahoo ^VNINDEX.VN → CafeF → VNDirect`), **Xăng dầu Petrolimex** (`Petrolimex → api.nhipso.vn → webgia.com`).
+  - Thời tiết (`GPS → Vercel Geo → IP → Hà Nội` + `Open-Meteo` với cache stale-while-revalidate 6h, không bắn `502` ra client).
+- [x] **Đồng bộ chính sách UI & chống flood Shoutout (NAS → Vercel):** 6 công tắc giao diện & Telegram anti-flood tự đồng bộ qua `config/ui-policy.json` trên Vercel Blob ngay khi bấm Lưu trên NAS; 4 lớp bảo vệ DM admin Telegram (`3/15 phút/IP` kèm `Retry-After`, dedupe 30 phút, chặn >1 URL, cooldown 20s & trần/giờ).
+- [x] **Image Proxy chống SSRF & `SafeMediaImage`:** Proxy ảnh `GET /api/media/proxy` (NAS) & `GET /api/img` (Vercel) giải quyết chặn hotlink (CDN Dân trí), chặn IP nội bộ/DNS private/`image/svg+xml`, fallback Editorial SVG gọn khung.
+- [x] **SEO, Web Search & AI Search:** RSS 2.0 (`xmlns:media`), JSON Feed 1.1 (`/feed.json`, `/news-feed.json`), `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/llms-full.txt`, Open Graph, Twitter Card & JSON-LD (`WebSite`/`Organization`, `SoftwareSourceCode`, `NewsArticle`).
+- [x] **Rebrand `Radar Công Nghệ` (`T-Radar`) & Logo SVG mới:** Gỡ toàn bộ text hiển thị `GoodAI*` trên UI, logo vector `T` + radar sweep mới (tông slate-obsidian / hổ phách / ngọc lục bảo).
+- [x] **Kiểm toán Production Đợt 1 (`P0`/`P1`/`P2`):** Sửa Race Condition đổi số báo (`AbortController` + `seqRef` + `resolvedDate`), Search hợp nhất 5 bài Hero + bỏ dấu tiếng Việt, `pageSize` mặc định `20`, ẩn nút `↑` khi nút `Gửi` vào viewport trên mobile `390×844`, `CSP-Report-Only` + `HSTS` + `Cache-Control: immutable` cho `/assets/*`, trang `404` (`noindex`), `Escape` cho modal VietQR, đồng bộ bộ lọc lên URL, script kiểm định `scripts/verify-prod.mjs` (đã xác nhận **7/7 PASS** trên production).
+
+### Chặng 9 (Đợt 2 — Production Scale, Retention & Trải nghiệm Chuyên sâu)
+- [ ] **9.1 Tên miền & Bảo mật Production:**
+  - Mua custom domain ngắn (vd `tradar.vn` / `tradar.dev`), cấu hình **HTTP `301 Permanent Redirect`** từ `rradarr.vercel.app`, bổ sung `<link rel="canonical">` theo domain chính, tạo `BRAND.md`.
+  - Theo dõi báo cáo vi phạm `Content-Security-Policy-Report-Only` sau 48h rồi chuyển sang enforce `Content-Security-Policy`.
+- [ ] **9.2 Hiệu năng Edge (giữ chặt ≤ 12 Serverless Functions trên Vercel Hobby):**
+  - Gộp endpoint bootstrap vào handler sẵn có (`Promise.allSettled` + Edge SWR + `degraded[]`), thay chữ loading bằng **Layout Skeleton** giữ khung giảm `CLS < 0.05`.
+  - Tùy chọn Dynamic OG `1200×630` tiếng Việt (nhúng font `Be Vietnam Pro` / `Inter`).
+- [ ] **9.3 Power-Reader & Retention:**
+  - Phím tắt bàn phím trên bản công khai (`j`/`k` chọn bài, `Enter` mở, `/` focus search, `b` lưu Quan tâm, `Esc` đóng, `?` trợ giúp).
+  - Export/Import danh sách `Quan tâm` (`JSON`/`OPML`) không cần tài khoản.
+  - Nâng cấp popover giải thích **Phương pháp chấm điểm & lưu ý** kèm timestamp từng nguồn dữ liệu.
+  - Tìm kiếm xuyên số báo (Cross-Edition Archive Search 30–90 ngày) trên Vercel.
+- [ ] **9.4 Observability & SLO:**
+  - Gắn Sentry (Frontend + Serverless) + uptime synthetic check mỗi 5 phút (`scripts/verify-prod.mjs`).
+  - Mục tiêu SLO: Availability `≥ 99.9%`, `LCP < 2.0s`, `CLS < 0.05`, `0` lỗi `5xx` rò rỉ ra widget.
+
+### Chặng 10 (Chặng 3 cũ): Xem YouTube Dịch & Lồng tiếng Tiếng Việt phía Client trên Vercel
+- [ ] **10.1 Trình phát YouTube Song ngữ & Lồng tiếng Client-side (Option A):**
+  - Lưu kèm timestamped transcript (`segments`: `startSec`, `endSec`, `textEn`, `textVi`) khi quét video YouTube.
+  - Tích hợp `YouTube IFrame Player API` + phụ đề song ngữ thời gian thực (bấm từng câu để tua đúng giây).
+  - Lồng tiếng tiếng Việt chạy trực tiếp trên trình duyệt bằng **Web Speech API** kèm tự hạ âm lượng video gốc (*audio ducking*) & chỉnh tốc độ đọc.
+- [ ] **10.2 Tùy chọn Giọng Neural Local WebGPU/WASM:**
+  - Nghiên cứu tích hợp model TTS nhẹ chạy cục bộ trên máy người xem (ONNX/WebGPU `Piper-TTS` hoặc `Kokoro`, cache IndexedDB/OPFS) để không phụ thuộc giọng mặc định của hệ điều hành.
+- [ ] **10.3 Gợi ý Extension Mã nguồn mở (Option B):**
+  - Gắn mục hướng dẫn gọn ngay cạnh trình phát giới thiệu các extension chất lượng (`philong-dev/live-translate-for-youtube`, `dangdtr/translator-oss`, `xignoe/videoTranslatorExtenstion`, `egnake/LocalDub`) cho người thích xem trực tiếp trên YouTube.
+
+### Chặng 11: Kho Tri thức Tầng 2 — Semantic Vector RAG & Đồ thị Tri thức
+- [ ] Triển khai theo đặc tả tại `docs/PLAN-TIER2-VECTOR-RAG.md` (embedding + hybrid search vector/BM25) khi kho lưu trữ vượt `3.000–5.000` bài.
 
 ### Checklist sẵn sàng chạy thực tế (Linux server / Synology NAS)
 - [x] Đã deploy Stack `reporadar` trên Portainer Synology NAS (`http://<NAS_IP>:8095`, `Dockerfile.lite`, `Running / healthy`, `TZ=Asia/Ho_Chi_Minh`, `cron=30 5 * * *; 1 12 * * *; 1 15 * * *`).

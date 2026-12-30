@@ -11,10 +11,13 @@ import {
   fetchMarketSnapshot,
   parseBtcPriceJson,
   parseBtmcJson,
+  parsePhuQuySilverHtml,
   parseVangTodayJson,
   parseVcbRatesXml,
   parseVnFuelHtml,
   parseVnFuelJson,
+  parseVnIndexCafefJson,
+  parseVnIndexSsiJson,
   parseVnIndexVndirectJson,
   parseVnIndexYahooJson,
 } from '../worker/widgets/market.js';
@@ -134,14 +137,17 @@ describe('Market SJC Fallbacks & Expanded Commodities', () => {
   it('parses vang.today JSON (SJC bar + ring + XAUUSD)', () => {
     const parsed = parseVangTodayJson({
       success: true,
+      time: '14:30',
+      date: '2026-12-30',
       data: [
-        { type_code: 'SJL1L10', buy: 128400000, sell: 132400000, update_time: 1798600000 },
-        { type_code: 'SJ9999', buy: 127200000, sell: 131200000, update_time: 1798600000 },
+        { type_code: 'SJL1L10', buy: 128400000, sell: 132400000 },
+        { type_code: 'SJ9999', buy: 127200000, sell: 131200000 },
         { type_code: 'XAUUSD', buy: 2850.5, sell: 2851.0 },
       ],
     });
     expect(parsed.sjc?.bar_buy).toBe(128400000);
     expect(parsed.sjc?.ring_sell).toBe(131200000);
+    expect(parsed.sjc?.updated_at).toBe('14:30 2026-12-30');
     expect(parsed.sjc?.source).toBe('SJC (vang.today)');
     expect(parsed.xau_usd_oz).toBe(2850.5);
   });
@@ -274,6 +280,41 @@ describe('Market SJC Fallbacks & Expanded Commodities', () => {
       }
       return new Response('skip', { status: 503 });
     }) as typeof fetch;
+
+    const ssi = parseVnIndexSsiJson({
+      code: 'SUCCESS',
+      data: { indexId: 'VNINDEX', indexValue: 1574.46, prevIndexValue: 1571.66, time: 1798616710112 },
+    });
+    expect(ssi?.value).toBe(1574.46);
+    expect(ssi?.change).toBe(2.8);
+    expect(ssi?.change_pct).toBe(0.18);
+    expect(ssi?.source).toBe('SSI iBoard');
+
+    const cafef = parseVnIndexCafefJson({
+      Data: {
+        Index: 'VNINDEX',
+        DateIndex: '29/12/2026',
+        ClosePriceIndex: 1571.66,
+        ChgIndex: 1571.66,
+        PctIndex: 0,
+        Data: [
+          { Ngay: '29/12/2026', GiaDongCua: 1571.66, ThayDoi: '+2.80(0.18 %)' },
+          { Ngay: '28/12/2026', GiaDongCua: 1568.86 },
+        ],
+      },
+    });
+    expect(cafef?.value).toBe(1571.66);
+    expect(cafef?.change).toBe(2.8);
+    expect(cafef?.change_pct).toBe(0.18);
+    expect(cafef?.source).toBe('CafeF');
+
+    const hexSilverHtml = `<table><tr><td>B&#x1EA0;C MI&#x1EBE;NG PH&#xDA; QU&#xDD; 999 1 L&#x1AF;&#x1EE2;NG</td><td>VN&#x110;/ L&#x1AF;&#x1EE2;NG</td><td>1,499,000</td><td>1,545,000</td></tr></table>`;
+    expect(parsePhuQuySilverHtml(hexSilverHtml, 'Phú Quý')).toEqual({
+      buy: 1_499_000,
+      sell: 1_545_000,
+      unit: 'VNĐ/lượng',
+      source: 'Phú Quý',
+    });
 
     const snap = await fetchMarketSnapshot(fallbackFetch);
     expect(snap.vn_index?.value).toBe(1291.5);

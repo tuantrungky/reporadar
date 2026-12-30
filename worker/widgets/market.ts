@@ -99,14 +99,17 @@ const ENDPOINTS = {
   world: ['https://data-asg.goldprice.org/dbXRates/USD'],
   worldGoldApi: 'https://api.gold-api.com/price/XAU',
   worldSilverApi: 'https://api.gold-api.com/price/XAG',
-  vnSilver: ['https://giabac.vn'],
+  vnSilver: ['https://giabac.phuquygroup.vn/', 'https://giabac.vn'],
   btcBinance: 'https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT',
   btcCoinGecko:
     'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true',
+  vnIndexSsi: 'https://iboard-query.ssi.com.vn/exchange-index/VNINDEX',
   vnIndexYahoo: [
-    'https://query1.finance.yahoo.com/v8/finance/chart/%5EVNINDEX?interval=1d&range=5d',
-    'https://query2.finance.yahoo.com/v8/finance/chart/%5EVNINDEX?interval=1d&range=5d',
+    'https://query1.finance.yahoo.com/v8/finance/chart/%5EVNINDEX.VN?interval=1d&range=5d',
+    'https://query2.finance.yahoo.com/v8/finance/chart/%5EVNINDEX.VN?interval=1d&range=5d',
   ],
+  vnIndexCafef:
+    'https://cafef.vn/du-lieu/Ajax/PageNew/DataHistory/PriceHistory.ashx?Symbol=VNINDEX&StartDate=&EndDate=&PageIndex=1&PageSize=2',
   vnIndexVndirect:
     'https://finfo-api.vndirect.com.vn/v4/vnmarket_prices?sort=date&q=code:VNINDEX&size=2',
   vnFuelPetrolimex: 'https://www.petrolimex.com.vn/',
@@ -229,6 +232,10 @@ function stripTags(html: string): string {
       const n = Number(code);
       return Number.isFinite(n) ? String.fromCharCode(n) : ' ';
     })
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+      const n = Number.parseInt(hex, 16);
+      return Number.isFinite(n) ? String.fromCodePoint(n) : ' ';
+    })
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -338,6 +345,14 @@ export function parseVangTodayJson(payload: unknown): VangTodayResult {
   let ringSell: number | null = null;
   let xauUsd: number | null = null;
   let updatedAt: string | null = null;
+  const topTime = pickString(payload.time);
+  const topDate = pickString(payload.date);
+  if (topTime && topDate) {
+    updatedAt = `${topTime} ${topDate}`;
+  } else if (typeof payload.timestamp === 'number' && Number.isFinite(payload.timestamp)) {
+    const ms = payload.timestamp > 1e12 ? payload.timestamp : payload.timestamp * 1000;
+    updatedAt = new Date(ms).toLocaleString('vi-VN');
+  }
 
   for (const row of rows) {
     const code = String(row.type_code ?? row.code ?? row.type ?? '').toUpperCase();
@@ -388,6 +403,14 @@ export function parseBtmcJson(payload: unknown): MarketSnapshot['sjc_gold'] {
 
   const items: SjcItem[] = [];
   let updatedAt: string | null = null;
+  const topTime = pickString(payload.time);
+  const topDate = pickString(payload.date);
+  if (topTime && topDate) {
+    updatedAt = `${topTime} ${topDate}`;
+  } else if (typeof payload.timestamp === 'number' && Number.isFinite(payload.timestamp)) {
+    const ms = payload.timestamp > 1e12 ? payload.timestamp : payload.timestamp * 1000;
+    updatedAt = new Date(ms).toLocaleString('vi-VN');
+  }
 
   for (const row of rawRows) {
     if (!isRecord(row)) continue;
@@ -452,7 +475,87 @@ export function parseBtcPriceJson(payload: unknown): MarketSnapshot['crypto_btc'
   return null;
 }
 
-/** Parse Yahoo Finance `^VNINDEX` chart JSON. */
+/** Parse SSI iBoard `exchange-index/VNINDEX` JSON. */
+export function parseVnIndexSsiJson(payload: unknown): MarketSnapshot['vn_index'] {
+  if (!isRecord(payload)) return null;
+  const data = isRecord(payload.data) ? payload.data : null;
+  if (!data) return null;
+
+  const value = parseNumber(data.indexValue);
+  if (value === null || value < 200 || value > 10_000) return null;
+
+  const prev = parseNumber(data.prevIndexValue);
+  const change = prev !== null ? Number((value - prev).toFixed(2)) : null;
+  const changePct =
+    prev !== null && prev > 0 && change !== null
+      ? Number(((change / prev) * 100).toFixed(2))
+      : null;
+
+  let updatedAt: string | null = null;
+  if (typeof data.time === 'number' && Number.isFinite(data.time)) {
+    const ms = data.time > 1e12 ? data.time : data.time * 1000;
+    updatedAt = new Date(ms).toLocaleString('vi-VN');
+  }
+
+  return {
+    value: Number(value.toFixed(2)),
+    change,
+    change_pct: changePct,
+    updated_at: updatedAt,
+    source: 'SSI iBoard',
+  };
+}
+
+/** Parse CafeF `PriceHistory.ashx?Symbol=VNINDEX` JSON (guards against ChgIndex===ClosePriceIndex quirk). */
+export function parseVnIndexCafefJson(payload: unknown): MarketSnapshot['vn_index'] {
+  if (!isRecord(payload)) return null;
+  const root = isRecord(payload.Data) ? payload.Data : null;
+  if (!root) return null;
+
+  const rows = Array.isArray(root.Data) ? root.Data : [];
+  const row0 = isRecord(rows[0]) ? rows[0] : null;
+  const row1 = isRecord(rows[1]) ? rows[1] : null;
+
+  const value = parseNumber(root.ClosePriceIndex ?? row0?.GiaDongCua);
+  if (value === null || value < 200 || value > 10_000) return null;
+
+  let change: number | null = null;
+  let changePct: number | null = null;
+
+  if (typeof row0?.ThayDoi === 'string') {
+    const m = /([+\-]?\d+(?:\.\d+)?)\s*\(\s*([+\-]?\d+(?:\.\d+)?)\s*%\s*\)/.exec(row0.ThayDoi);
+    if (m) {
+      change = coerceNumber(m[1], true);
+      changePct = coerceNumber(m[2], true);
+    }
+  }
+
+  if (change === null && row1) {
+    const prev = parseNumber(row1.GiaDongCua);
+    if (prev !== null && prev > 0) {
+      change = Number((value - prev).toFixed(2));
+      changePct = Number(((change / prev) * 100).toFixed(2));
+    }
+  }
+
+  if (change === null) {
+    const rawChg = coerceNumber(root.ChgIndex, true);
+    if (rawChg !== null && Math.abs(rawChg - value) > 0.01) {
+      change = Number(rawChg.toFixed(2));
+      changePct = coerceNumber(root.PctIndex, true);
+    }
+  }
+
+  return {
+    value: Number(value.toFixed(2)),
+    change,
+    change_pct: changePct,
+    updated_at: pickString(root.DateIndex, row0?.Ngay),
+    source: 'CafeF',
+  };
+}
+
+/** Parse Yahoo Finance `^VNINDEX.VN` chart JSON. */
 export function parseVnIndexYahooJson(payload: unknown): MarketSnapshot['vn_index'] {
   if (!isRecord(payload)) return null;
   const chart = isRecord(payload.chart) ? payload.chart : null;
@@ -479,6 +582,14 @@ export function parseVnIndexYahooJson(payload: unknown): MarketSnapshot['vn_inde
       : null;
 
   let updatedAt: string | null = null;
+  const topTime = pickString(payload.time);
+  const topDate = pickString(payload.date);
+  if (topTime && topDate) {
+    updatedAt = `${topTime} ${topDate}`;
+  } else if (typeof payload.timestamp === 'number' && Number.isFinite(payload.timestamp)) {
+    const ms = payload.timestamp > 1e12 ? payload.timestamp : payload.timestamp * 1000;
+    updatedAt = new Date(ms).toLocaleString('vi-VN');
+  }
   if (typeof meta?.regularMarketTime === 'number' && Number.isFinite(meta.regularMarketTime)) {
     updatedAt = new Date(meta.regularMarketTime * 1000).toLocaleString('vi-VN');
   }
@@ -811,7 +922,10 @@ export function parseGoldPriceOrgJson(payload: unknown): GoldPriceOrgResult {
  * Looks for a table row mentioning "Bạc miếng Phú Quý" or "1 lượng" and pulls
  * two plausible VND-per-lượng numbers out of it.
  */
-export function parsePhuQuySilverHtml(html: string): MarketSnapshot['vn_silver'] {
+export function parsePhuQuySilverHtml(
+  html: string,
+  source = 'Phú Quý (giabac.vn)',
+): MarketSnapshot['vn_silver'] {
   if (typeof html !== 'string' || html.length === 0) return null;
 
   const matchesKeyword = (text: string): boolean => {
@@ -845,7 +959,7 @@ export function parsePhuQuySilverHtml(html: string): MarketSnapshot['vn_silver']
       buy: numbers[0],
       sell: numbers.length > 1 ? numbers[1] : numbers[0],
       unit: 'VNĐ/lượng',
-      source: 'Phú Quý (giabac.vn)',
+      source,
     };
   }
 
@@ -1001,15 +1115,34 @@ async function loadWorld(fetchImpl: typeof fetch): Promise<WorldPrices> {
 }
 
 async function loadVnSilver(fetchImpl: typeof fetch): Promise<MarketSnapshot['vn_silver']> {
-  return await tryUrls(ENDPOINTS.vnSilver, fetchImpl, parsePhuQuySilverHtml);
+  for (const url of ENDPOINTS.vnSilver) {
+    try {
+      const raw = await fetchText(url, fetchImpl);
+      const source = url.includes('phuquygroup.vn') ? 'Phú Quý' : 'Phú Quý (giabac.vn)';
+      const result = parsePhuQuySilverHtml(raw, source);
+      if (result) return result;
+    } catch {
+      /* try next endpoint */
+    }
+  }
+  return null;
 }
 
 async function loadVnIndex(fetchImpl: typeof fetch): Promise<MarketSnapshot['vn_index']> {
+  const ssiPayload = await fetchJsonSafe(ENDPOINTS.vnIndexSsi, fetchImpl);
+  const fromSsi = parseVnIndexSsiJson(ssiPayload);
+  if (fromSsi) return fromSsi;
+
   for (const url of ENDPOINTS.vnIndexYahoo) {
     const payload = await fetchJsonSafe(url, fetchImpl);
     const parsed = parseVnIndexYahooJson(payload);
     if (parsed) return parsed;
   }
+
+  const cafefPayload = await fetchJsonSafe(ENDPOINTS.vnIndexCafef, fetchImpl);
+  const fromCafef = parseVnIndexCafefJson(cafefPayload);
+  if (fromCafef) return fromCafef;
+
   const vndPayload = await fetchJsonSafe(ENDPOINTS.vnIndexVndirect, fetchImpl);
   return parseVnIndexVndirectJson(vndPayload);
 }
