@@ -30,6 +30,7 @@ import {
   type WeeklyInfographicSnapshot,
 } from '../../../worker/publish/weekly-editorial.js';
 import {
+  buildUiPolicyFromConfig,
   formatCronScheduleTimes,
   getEffectiveConfig,
   maybeSendTelegramBroadcast,
@@ -581,12 +582,7 @@ async function runPrioritySyncRun(
         const snapshot = buildPublicDigestSnapshot(db, {
           tz: effective.tz,
           scheduleTimes: formatCronScheduleTimes(effective.syncCron),
-          uiFlags: {
-            widget_utility: effective.widgetUtilityEnabled ?? true,
-            widget_ticker: effective.widgetTickerEnabled ?? true,
-            footer_donate: effective.footerDonateEnabled ?? true,
-            footer_shoutout: effective.footerShoutoutEnabled ?? true,
-          },
+          uiFlags: buildUiPolicyFromConfig(effective),
           extraSecrets: [
             effective.githubToken,
             effective.agentBridgeToken,

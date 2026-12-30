@@ -6,6 +6,7 @@ import {
   type PublicDigestRepoCard,
   type PublicDigestSnapshot,
   type PublicNovelty,
+  type PublicUiPolicy,
 } from './schema.js';
 
 export interface BuildPublicDigestOptions {
@@ -509,6 +510,51 @@ export async function publishSnapshotToVercel(
     return {
       ok: false,
       edition_date: snapshot.edition_date,
+      error: scrubPublicText(msg, [cleanToken]),
+    };
+  }
+}
+
+export async function publishUiPolicyToVercel(
+  policy: PublicUiPolicy,
+  publishUrl: string,
+  publishToken: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; updated_at?: string; error?: string }> {
+  const cleanUrl = publishUrl.trim();
+  const cleanToken = publishToken.trim();
+  if (!cleanUrl || !cleanToken) {
+    return { ok: false, error: 'Chưa cấu hình VERCEL_PUBLISH_URL hoặc VERCEL_PUBLISH_TOKEN.' };
+  }
+
+  try {
+    const res = await fetchImpl(cleanUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cleanToken}`,
+      },
+      body: JSON.stringify({ kind: 'ui_policy', policy }),
+      signal: AbortSignal.timeout(8_000),
+    });
+
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        error: scrubPublicText(`Vercel HTTP ${res.status}: ${bodyText.slice(0, 200)}`, [cleanToken]),
+      };
+    }
+
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; updated_at?: string };
+    return {
+      ok: json.ok !== false,
+      updated_at: json.updated_at,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Policy sync failed';
+    return {
+      ok: false,
       error: scrubPublicText(msg, [cleanToken]),
     };
   }

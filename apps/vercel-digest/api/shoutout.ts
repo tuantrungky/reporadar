@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { list, put } from '@vercel/blob';
 import { z } from 'zod';
 import { safeCompareBearerToken } from './_lib/auth.js';
+import { PublicUiPolicySchema, type PublicUiPolicy } from './_lib/schema.js';
 
 const ShoutoutSchema = z.object({
   message: z.string().trim().min(2, 'Nội dung tối thiểu 2 ký tự').max(200, 'Tối đa 200 ký tự'),
@@ -17,6 +18,14 @@ interface StoredShoutout {
   source: 'vercel';
   page: string | null;
   created_at: string;
+}
+
+export interface ShoutoutPostDeps {
+  listBlobs?: typeof list;
+  putBlob?: typeof put;
+  fetchImpl?: typeof fetch;
+  env?: Record<string, string | undefined>;
+  skipRateLimit?: boolean;
 }
 
 const RATE_WINDOW_MS = 15 * 60_000;
@@ -52,17 +61,37 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-async function readStoredShoutouts(): Promise<StoredShoutout[]> {
+async function readStoredShoutouts(
+  listFn: typeof list = list,
+  fetchFn: typeof fetch = fetch,
+): Promise<StoredShoutout[]> {
   try {
-    const listing = await list({ prefix: 'shoutouts/latest.json', limit: 3 });
+    const listing = await listFn({ prefix: 'shoutouts/latest.json', limit: 3 });
     const blob = listing.blobs.find((b) => b.pathname === 'shoutouts/latest.json');
     if (!blob) return [];
-    const res = await fetch(blob.url, { cache: 'no-store' });
+    const res = await fetchFn(blob.url, { cache: 'no-store' });
     if (!res.ok) return [];
     const data = (await res.json()) as unknown;
     return Array.isArray(data) ? (data as StoredShoutout[]) : [];
   } catch {
     return [];
+  }
+}
+
+async function readUiPolicy(
+  listFn: typeof list = list,
+  fetchFn: typeof fetch = fetch,
+): Promise<PublicUiPolicy | null> {
+  try {
+    const listing = await listFn({ prefix: 'config/ui-policy.json', limit: 3 });
+    const blob = listing.blobs.find((b) => b.pathname === 'config/ui-policy.json');
+    if (!blob) return null;
+    const res = await fetchFn(blob.url, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const parsed = PublicUiPolicySchema.safeParse(await res.json());
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
   }
 }
 
@@ -75,11 +104,21 @@ export async function GET(request: Request): Promise<Response> {
   return json({ ok: true, items, total: items.length });
 }
 
-export async function POST(request: Request): Promise<Response> {
-  const forwarded = request.headers.get('x-forwarded-for');
-  const ip = (forwarded ? forwarded.split(',')[0]?.trim() : '') || 'unknown';
-  if (!checkRateLimit(ip)) {
-    return json({ ok: false, error: 'Bạn gửi quá nhanh. Vui lòng thử lại sau ít phút.' }, 429);
+export async function handleShoutoutPost(
+  request: Request,
+  deps: ShoutoutPostDeps = {},
+): Promise<Response> {
+  const env = deps.env ?? process.env;
+  const listFn = deps.listBlobs ?? list;
+  const putFn = deps.putBlob ?? put;
+  const fetchFn = deps.fetchImpl ?? fetch;
+
+  if (!deps.skipRateLimit) {
+    const forwarded = request.headers.get('x-forwarded-for');
+    const ip = (forwarded ? forwarded.split(',')[0]?.trim() : '') || 'unknown';
+    if (!checkRateLimit(ip)) {
+      return json({ ok: false, error: 'Bạn gửi quá nhanh. Vui lòng thử lại sau ít phút.' }, 429);
+    }
   }
 
   let raw: unknown;
@@ -108,7 +147,15 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const nowMs = Date.now();
-  const existing = process.env.BLOB_READ_WRITE_TOKEN ? await readStoredShoutouts() : [];
+  const hasBlob = Boolean(deps.listBlobs || env.BLOB_READ_WRITE_TOKEN);
+  const [existing, policy] = hasBlob
+    ? await Promise.all([readStoredShoutouts(listFn, fetchFn), readUiPolicy(listFn, fetchFn)])
+    : [[], null];
+
+  if (policy?.footer_shoutout === false) {
+    return json({ ok: false, error: 'Tính năng góp ý nhanh hiện đang tắt.' }, 403);
+  }
+
   const norm = normalizeMsg(trimmedMessage);
   const dup = existing.find((it) => {
     const t = Date.parse(it.created_at);
@@ -128,7 +175,7 @@ export async function POST(request: Request): Promise<Response> {
   };
 
   let savedBlob = false;
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
+  if (Boolean(deps.putBlob || env.BLOB_READ_WRITE_TOKEN)) {
     try {
       const next = [entry, ...existing].slice(0, 200);
       const putOpts = {
@@ -137,7 +184,7 @@ export async function POST(request: Request): Promise<Response> {
         addRandomSuffix: false,
         contentType: 'application/json; charset=utf-8',
       };
-      await put('shoutouts/latest.json', JSON.stringify(next), putOpts);
+      await putFn('shoutouts/latest.json', JSON.stringify(next), putOpts);
       savedBlob = true;
     } catch {
       savedBlob = false;
@@ -146,12 +193,20 @@ export async function POST(request: Request): Promise<Response> {
 
   let telegramSent = false;
   let telegramThrottled: 'disabled' | 'no_admin_id' | 'hourly_cap' | 'cooldown' | null = null;
-  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const botToken = env.TELEGRAM_BOT_TOKEN?.trim();
   // Never fall back to public TELEGRAM_CHANNEL_ID for private reader shoutouts
-  const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID?.trim();
-  const tgEnabled = (process.env.SHOUTOUT_TELEGRAM_ENABLED || 'true').toLowerCase() !== 'false';
-  const maxPerHourRaw = Number.parseInt(process.env.SHOUTOUT_TELEGRAM_MAX_PER_HOUR || '10', 10);
-  const maxPerHour = Number.isFinite(maxPerHourRaw) ? Math.max(1, Math.min(30, maxPerHourRaw)) : 10;
+  const chatId = env.TELEGRAM_ADMIN_CHAT_ID?.trim();
+  const tgEnabled =
+    policy?.shoutout_telegram_enabled !== undefined
+      ? policy.shoutout_telegram_enabled
+      : (env.SHOUTOUT_TELEGRAM_ENABLED || 'true').toLowerCase() !== 'false';
+  const maxPerHourRaw =
+    policy?.shoutout_telegram_max_per_hour !== undefined
+      ? policy.shoutout_telegram_max_per_hour
+      : Number.parseInt(env.SHOUTOUT_TELEGRAM_MAX_PER_HOUR || '10', 10);
+  const maxPerHour = Number.isFinite(maxPerHourRaw)
+    ? Math.max(1, Math.min(30, maxPerHourRaw))
+    : 10;
 
   if (!tgEnabled) {
     telegramThrottled = 'disabled';
@@ -179,7 +234,7 @@ export async function POST(request: Request): Promise<Response> {
           '',
           escapeHtml(entry.message) + capNote,
         ].join('\n');
-        const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        const tgRes = await fetchFn(`https://api.telegram.org/bot${botToken}/sendMessage`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: AbortSignal.timeout(5000),
@@ -207,4 +262,8 @@ export async function POST(request: Request): Promise<Response> {
     },
     201,
   );
+}
+
+export async function POST(request: Request): Promise<Response> {
+  return handleShoutoutPost(request);
 }

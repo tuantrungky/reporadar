@@ -25,6 +25,7 @@ import {
 import {
   buildPublicDigestSnapshot,
   publishSnapshotToVercel,
+  publishUiPolicyToVercel,
   renderDigestAsMarkdown,
 } from '../../../worker/publish/exporter.js';
 import { getCachedMarketSnapshot } from '../../../worker/widgets/market.js';
@@ -83,6 +84,7 @@ import {
 } from './scheduler.js';
 import { startTelegramIngestBot } from './telegram-bot.js';
 import {
+  buildUiPolicyFromConfig,
   discoverStrataModels,
   formatCronScheduleTimes,
   getEffectiveConfig,
@@ -425,12 +427,7 @@ export function createApiRouter(
     return c.json({
       ...snap,
       integrations,
-      ui_flags: {
-        widget_utility: effective.widgetUtilityEnabled ?? true,
-        widget_ticker: effective.widgetTickerEnabled ?? true,
-        footer_donate: effective.footerDonateEnabled ?? true,
-        footer_shoutout: effective.footerShoutoutEnabled ?? true,
-      },
+      ui_flags: buildUiPolicyFromConfig(effective),
       schedule_times: formatCronScheduleTimes(effective.syncCron),
       max_analyses_per_run: effective.maxAnalysesPerRun,
       storage: getStorageStats(config.databasePath),
@@ -926,12 +923,7 @@ export function createApiRouter(
     const snapshot = buildPublicDigestSnapshot(db, {
       tz: effective.tz,
       scheduleTimes: formatCronScheduleTimes(effective.syncCron),
-      uiFlags: {
-        widget_utility: effective.widgetUtilityEnabled ?? true,
-        widget_ticker: effective.widgetTickerEnabled ?? true,
-        footer_donate: effective.footerDonateEnabled ?? true,
-        footer_shoutout: effective.footerShoutoutEnabled ?? true,
-      },
+      uiFlags: buildUiPolicyFromConfig(effective),
       extraSecrets: [
         effective.githubToken,
         effective.agentBridgeToken,
@@ -981,12 +973,7 @@ export function createApiRouter(
     const snapshot = buildPublicDigestSnapshot(db, {
       tz: effective.tz,
       scheduleTimes: formatCronScheduleTimes(effective.syncCron),
-      uiFlags: {
-        widget_utility: effective.widgetUtilityEnabled ?? true,
-        widget_ticker: effective.widgetTickerEnabled ?? true,
-        footer_donate: effective.footerDonateEnabled ?? true,
-        footer_shoutout: effective.footerShoutoutEnabled ?? true,
-      },
+      uiFlags: buildUiPolicyFromConfig(effective),
       extraSecrets: [
         effective.githubToken,
         effective.agentBridgeToken,
@@ -1195,7 +1182,49 @@ export function createApiRouter(
     ) {
       startTelegramIngestBot(db, config);
     }
-    return c.json(updated);
+
+    let vercelPolicySync:
+      | { attempted: boolean; ok: boolean; updated_at?: string; error?: string }
+      | undefined;
+    const uiPolicyChanged =
+      parsed.data.WIDGET_UTILITY_ENABLED !== undefined ||
+      parsed.data.WIDGET_TICKER_ENABLED !== undefined ||
+      parsed.data.FOOTER_DONATE_ENABLED !== undefined ||
+      parsed.data.FOOTER_SHOUTOUT_ENABLED !== undefined ||
+      parsed.data.SHOUTOUT_TELEGRAM_ENABLED !== undefined ||
+      parsed.data.SHOUTOUT_TELEGRAM_MAX_PER_HOUR !== undefined ||
+      parsed.data.VERCEL_PUBLISH_URL !== undefined ||
+      parsed.data.VERCEL_PUBLISH_TOKEN !== undefined;
+
+    if (uiPolicyChanged) {
+      const effective = getEffectiveConfig(db, config);
+      if (effective.vercelPublishUrl && effective.vercelPublishToken) {
+        try {
+          const syncRes = await publishUiPolicyToVercel(
+            buildUiPolicyFromConfig(effective),
+            effective.vercelPublishUrl,
+            effective.vercelPublishToken,
+          );
+          vercelPolicySync = {
+            attempted: true,
+            ok: syncRes.ok,
+            updated_at: syncRes.updated_at,
+            error: syncRes.error,
+          };
+        } catch (err) {
+          vercelPolicySync = {
+            attempted: true,
+            ok: false,
+            error: err instanceof Error ? err.message : 'Policy sync failed',
+          };
+        }
+      }
+    }
+
+    return c.json({
+      ...updated,
+      ...(vercelPolicySync ? { vercel_policy_sync: vercelPolicySync } : {}),
+    });
   });
 
   api.post('/repos/:id/chat', async (c) => {

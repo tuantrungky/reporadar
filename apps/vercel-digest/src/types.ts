@@ -130,6 +130,9 @@ export interface PublicDigestSnapshot {
     widget_ticker: boolean;
     footer_donate: boolean;
     footer_shoutout: boolean;
+    shoutout_telegram_enabled?: boolean;
+    shoutout_telegram_max_per_hour?: number;
+    updated_at?: string;
   };
 }
 

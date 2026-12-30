@@ -546,6 +546,17 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
   };
 }
 
+export function buildUiPolicyFromConfig(effective: AppConfig) {
+  return {
+    widget_utility: effective.widgetUtilityEnabled ?? true,
+    widget_ticker: effective.widgetTickerEnabled ?? true,
+    footer_donate: effective.footerDonateEnabled ?? true,
+    footer_shoutout: effective.footerShoutoutEnabled ?? true,
+    shoutout_telegram_enabled: effective.shoutoutTelegramEnabled ?? true,
+    shoutout_telegram_max_per_hour: effective.shoutoutTelegramMaxPerHour ?? 10,
+  };
+}
+
 export function getPublicSettings(db: Database.Database, base: AppConfig): PublicSettingsResponse {
   const map = readDbSettingsMap(db);
   const effective = getEffectiveConfig(db, base);

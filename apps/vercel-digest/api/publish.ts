@@ -14,6 +14,7 @@ import { renderRssFeedXml } from './_lib/rss.js';
 import {
   PublicDigestEditionIndexSchema,
   PublicDigestSnapshotSchema,
+  PublicUiPolicySchema,
   type PublicDigestEditionSummary,
 } from './_lib/schema.js';
 
@@ -86,6 +87,27 @@ export async function handlePublishRequest(
     ...putOpts,
     contentType: 'application/rss+xml; charset=utf-8',
   };
+
+  if (
+    parsedJson &&
+    typeof parsedJson === 'object' &&
+    !Array.isArray(parsedJson) &&
+    (parsedJson as { kind?: unknown }).kind === 'ui_policy'
+  ) {
+    const validatedPolicy = PublicUiPolicySchema.safeParse(
+      (parsedJson as { policy?: unknown }).policy,
+    );
+    if (!validatedPolicy.success) {
+      return jsonResponse(
+        { ok: false, error: 'UI policy validation failed', details: validatedPolicy.error.flatten() },
+        400,
+      );
+    }
+    const updatedAt = validatedPolicy.data.updated_at || new Date().toISOString();
+    const policyPayload = { ...validatedPolicy.data, updated_at: updatedAt };
+    await putFn('config/ui-policy.json', JSON.stringify(policyPayload), putOpts);
+    return jsonResponse({ ok: true, kind: 'ui_policy', updated_at: updatedAt });
+  }
 
   if (
     parsedJson &&
@@ -307,11 +329,21 @@ export async function handlePublishRequest(
   const serializedSnapshot = JSON.stringify(snapshot);
   const rssXml = renderRssFeedXml(snapshot, baseUrl);
 
-  const [archiveBlob] = await Promise.all([
+  const digestWrites: Promise<unknown>[] = [
     putFn(archivePath, serializedSnapshot, putOpts),
     putFn(latestPath, serializedSnapshot, putOpts),
     putFn(feedPath, rssXml, feedPutOpts),
-  ]);
+  ];
+  if (snapshot.ui_flags) {
+    digestWrites.push(
+      putFn(
+        'config/ui-policy.json',
+        JSON.stringify({ ...snapshot.ui_flags, updated_at: snapshot.published_at }),
+        putOpts,
+      ),
+    );
+  }
+  const [archiveBlob] = (await Promise.all(digestWrites)) as [Awaited<ReturnType<typeof put>>];
 
   let existingEditions: PublicDigestEditionSummary[] = [];
   try {

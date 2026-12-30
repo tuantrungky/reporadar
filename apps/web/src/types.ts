@@ -224,6 +224,9 @@ export interface UiFlags {
   widget_ticker: boolean;
   footer_donate: boolean;
   footer_shoutout: boolean;
+  shoutout_telegram_enabled?: boolean;
+  shoutout_telegram_max_per_hour?: number;
+  updated_at?: string;
 }
 
 export interface SyncRun {
@@ -387,6 +390,12 @@ export interface PublicSettingsResponse {
     AUTH_PASS: SecretStatus;
   };
   sources: Record<string, 'db' | 'env'>;
+  vercel_policy_sync?: {
+    attempted: boolean;
+    ok: boolean;
+    updated_at?: string;
+    error?: string;
+  };
 }
 
 export interface CineticScene {

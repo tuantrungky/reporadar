@@ -727,7 +727,17 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
 
       const updated = await saveSettings(payload);
       hydrateFromResponse(updated);
-      setFeedback({ kind: 'ok', text: 'Đã lưu cấu hình vào SQLite và áp dụng ngay.' });
+      const syncStatus = updated.vercel_policy_sync;
+      if (syncStatus?.attempted) {
+        setFeedback({
+          kind: 'ok',
+          text: syncStatus.ok
+            ? 'Đã lưu cấu hình vào SQLite và đồng bộ ngay lên Vercel.'
+            : `Đã lưu cấu hình trên NAS (chưa đẩy được lên Vercel: ${syncStatus.error || 'lỗi mạng'} — sẽ tự đồng bộ ở lần xuất bản tiếp theo).`,
+        });
+      } else {
+        setFeedback({ kind: 'ok', text: 'Đã lưu cấu hình vào SQLite và áp dụng ngay.' });
+      }
       onSettingsSaved();
     } catch (err) {
       setFeedback({
@@ -2087,10 +2097,10 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
               </span>
               <HelpTip
                 title="Đồng bộ công tắc giao diện"
-                hint="Áp dụng ngay trên NAS sau khi Lưu; trên Vercel sẽ đồng bộ theo lần xuất bản bản tin Repo tiếp theo."
+                hint="Áp dụng ngay trên NAS và tự động đồng bộ tức thì lên Vercel (cả giao diện lẫn chặn/giới hạn Telegram Shoutout) mỗi khi bấm Lưu — không cần chỉnh biến môi trường trên Vercel."
               />
             </div>
-            <span className="text-[11px] text-[var(--text-muted)]">NAS tức thì · Vercel theo bản xuất bản</span>
+            <span className="text-[11px] text-[var(--text-muted)]">NAS &amp; Vercel đồng bộ tức thì</span>
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

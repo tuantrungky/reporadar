@@ -139,6 +139,18 @@ export const PublicDigestRepoCardSchema = z.object({
     .optional(),
 });
 
+export const PublicUiPolicySchema = z.object({
+  widget_utility: z.boolean(),
+  widget_ticker: z.boolean(),
+  footer_donate: z.boolean(),
+  footer_shoutout: z.boolean(),
+  shoutout_telegram_enabled: z.boolean().optional(),
+  shoutout_telegram_max_per_hour: z.number().int().min(1).max(30).optional(),
+  updated_at: z.string().optional(),
+});
+
+export type PublicUiPolicy = z.infer<typeof PublicUiPolicySchema>;
+
 export const PublicDigestSnapshotSchema = z.object({
   schema_version: z.literal(1),
   edition_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -159,14 +171,7 @@ export const PublicDigestSnapshotSchema = z.object({
   watchlist_items: z.array(PublicDigestRepoCardSchema),
   top10_goodailist: z.array(PublicDigestRepoCardSchema),
   featured_analyzed: z.array(PublicDigestRepoCardSchema),
-  ui_flags: z
-    .object({
-      widget_utility: z.boolean(),
-      widget_ticker: z.boolean(),
-      footer_donate: z.boolean(),
-      footer_shoutout: z.boolean(),
-    })
-    .optional(),
+  ui_flags: PublicUiPolicySchema.optional(),
 });
 
 export type PublicDigestSnapshot = z.infer<typeof PublicDigestSnapshotSchema>;

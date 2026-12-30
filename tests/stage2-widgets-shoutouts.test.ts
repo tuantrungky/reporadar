@@ -3,6 +3,9 @@ import type { AppConfig } from '../apps/api/src/config.js';
 import { openDatabase } from '../apps/api/src/db.js';
 import { createApiRouter } from '../apps/api/src/routes.js';
 import { UpdateSettingsSchema, updateSettings } from '../apps/api/src/settings.js';
+import { handlePublishRequest } from '../apps/vercel-digest/api/publish.js';
+import { handleShoutoutPost } from '../apps/vercel-digest/api/shoutout.js';
+import { publishUiPolicyToVercel } from '../worker/publish/exporter.js';
 import {
   fetchMarketSnapshot,
   OZ_PER_LUONG,
@@ -333,6 +336,8 @@ describe('Stage 2: Shoutouts & Hot News API', () => {
         widget_ticker: true,
         footer_donate: false,
         footer_shoutout: false,
+        shoutout_telegram_enabled: true,
+        shoutout_telegram_max_per_hour: 10,
       });
 
       // Disabled shoutout returns 403
@@ -408,5 +413,247 @@ describe('Stage 2: Shoutouts & Hot News API', () => {
     } finally {
       db.close();
     }
+  });
+
+  it('auto-syncs UI & Shoutout anti-flood policy to Vercel Blob and enforces it without env vars', async () => {
+    const blobs = new Map<string, string>();
+    const putBlob = async (pathname: string, body: unknown) => {
+      const content = typeof body === 'string' ? body : String(body);
+      blobs.set(pathname, content);
+      return {
+        url: `https://blob.test/${pathname}`,
+        downloadUrl: `https://blob.test/${pathname}`,
+        pathname,
+        contentType: 'application/json',
+        contentDisposition: 'inline',
+      };
+    };
+    const listBlobs = async ({ prefix }: { prefix?: string }) => {
+      const entries = Array.from(blobs.keys())
+        .filter((k) => !prefix || k.startsWith(prefix))
+        .map((k) => ({
+          url: `https://blob.test/${k}`,
+          downloadUrl: `https://blob.test/${k}`,
+          pathname: k,
+          size: blobs.get(k)?.length ?? 0,
+          uploadedAt: new Date(),
+        }));
+      return { blobs: entries, cursor: '', hasMore: false };
+    };
+    const telegramCalls: Array<{ url: string; body: string }> = [];
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://blob.test/')) {
+        const key = url.slice('https://blob.test/'.length);
+        const content = blobs.get(key);
+        if (content === undefined) return new Response('Not found', { status: 404 });
+        return new Response(content, { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('api.telegram.org')) {
+        telegramCalls.push({ url, body: String(init?.body ?? '') });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response('Unexpected URL', { status: 500 });
+    }) as unknown as typeof fetch;
+
+    // 1. publishUiPolicyToVercel sends { kind: 'ui_policy', policy } and scrubs secret on failure
+    let capturedAuth = '';
+    let capturedBody = '';
+    const okSync = await publishUiPolicyToVercel(
+      {
+        widget_utility: false,
+        widget_ticker: true,
+        footer_donate: true,
+        footer_shoutout: true,
+        shoutout_telegram_enabled: false,
+        shoutout_telegram_max_per_hour: 5,
+      },
+      'https://example.vercel.app/api/publish',
+      'super-secret-token-123',
+      (async (_url, init) => {
+        capturedAuth = String((init?.headers as Record<string, string>)?.Authorization ?? '');
+        capturedBody = String(init?.body ?? '');
+        return new Response(JSON.stringify({ ok: true, updated_at: '2026-12-30T06:00:00Z' }), { status: 200 });
+      }) as typeof fetch,
+    );
+    expect(okSync).toEqual({ ok: true, updated_at: '2026-12-30T06:00:00Z' });
+    expect(capturedAuth).toBe('Bearer super-secret-token-123');
+    expect(JSON.parse(capturedBody)).toMatchObject({
+      kind: 'ui_policy',
+      policy: {
+        widget_utility: false,
+        shoutout_telegram_enabled: false,
+        shoutout_telegram_max_per_hour: 5,
+      },
+    });
+
+    const failSync = await publishUiPolicyToVercel(
+      { widget_utility: true, widget_ticker: true, footer_donate: true, footer_shoutout: true },
+      'https://example.vercel.app/api/publish',
+      'super-secret-token-123',
+      (async () => new Response('leak super-secret-token-123 here', { status: 401 })) as typeof fetch,
+    );
+    expect(failSync.ok).toBe(false);
+    expect(failSync.error).not.toContain('super-secret-token-123');
+    expect(failSync.error).toContain('[REDACTED]');
+
+    // 2. handlePublishRequest validates & stores config/ui-policy.json
+    const badPolicyRes = await handlePublishRequest(
+      new Request('https://example.vercel.app/api/publish', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer pub-tok',
+        },
+        body: JSON.stringify({
+          kind: 'ui_policy',
+          policy: {
+            widget_utility: true,
+            widget_ticker: true,
+            footer_donate: true,
+            footer_shoutout: true,
+            shoutout_telegram_max_per_hour: 99,
+          },
+        }),
+      }),
+      { publishToken: 'pub-tok', putBlob: putBlob as never, listBlobs: listBlobs as never, fetchImpl: mockFetch },
+    );
+    expect(badPolicyRes.status).toBe(400);
+
+    const savePolicy = async (policy: Record<string, unknown>) => {
+      const res = await handlePublishRequest(
+        new Request('https://example.vercel.app/api/publish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer pub-tok' },
+          body: JSON.stringify({ kind: 'ui_policy', policy }),
+        }),
+        { publishToken: 'pub-tok', putBlob: putBlob as never, listBlobs: listBlobs as never, fetchImpl: mockFetch },
+      );
+      expect(res.status).toBe(200);
+      expect(blobs.has('config/ui-policy.json')).toBe(true);
+    };
+
+    // 3. Daily digest publish with ui_flags also writes config/ui-policy.json
+    const digestRes = await handlePublishRequest(
+      new Request('https://example.vercel.app/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer pub-tok' },
+        body: JSON.stringify({
+          schema_version: 1,
+          edition_date: '2026-12-30',
+          published_at: '2026-12-30T06:00:00Z',
+          schedule_times: ['05:30'],
+          source_summary: 'test',
+          stats: {
+            watchlist_count: 0,
+            top10_analyzed_count: 0,
+            fit_high_count: 0,
+            new_count: 0,
+            carried_over_count: 0,
+          },
+          facets: { artifact_types: [], layers: [] },
+          watchlist_items: [],
+          top10_goodailist: [],
+          featured_analyzed: [],
+          ui_flags: {
+            widget_utility: false,
+            widget_ticker: true,
+            footer_donate: true,
+            footer_shoutout: true,
+            shoutout_telegram_enabled: false,
+            shoutout_telegram_max_per_hour: 2,
+          },
+        }),
+      }),
+      { publishToken: 'pub-tok', putBlob: putBlob as never, listBlobs: listBlobs as never, fetchImpl: mockFetch },
+    );
+    expect(digestRes.status).toBe(200);
+    expect(JSON.parse(blobs.get('config/ui-policy.json') || '{}')).toMatchObject({
+      widget_utility: false,
+      shoutout_telegram_enabled: false,
+      shoutout_telegram_max_per_hour: 2,
+    });
+
+    // 4. Shoutout endpoint enforces footer_shoutout: false (403, no blob write, no Telegram)
+    await savePolicy({
+      widget_utility: true,
+      widget_ticker: true,
+      footer_donate: true,
+      footer_shoutout: false,
+      shoutout_telegram_enabled: true,
+      shoutout_telegram_max_per_hour: 10,
+    });
+    const envWithTg = {
+      BLOB_READ_WRITE_TOKEN: 'rw-tok',
+      TELEGRAM_BOT_TOKEN: 'bot-tok',
+      TELEGRAM_ADMIN_CHAT_ID: '123456',
+    };
+    const offRes = await handleShoutoutPost(
+      new Request('https://example.vercel.app/api/shoutout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Should be rejected' }),
+      }),
+      { listBlobs: listBlobs as never, putBlob: putBlob as never, fetchImpl: mockFetch, env: envWithTg, skipRateLimit: true },
+    );
+    expect(offRes.status).toBe(403);
+    expect(blobs.has('shoutouts/latest.json')).toBe(false);
+    expect(telegramCalls).toHaveLength(0);
+
+    // 5. Shoutout endpoint enforces shoutout_telegram_enabled: false from Blob policy
+    await savePolicy({
+      widget_utility: true,
+      widget_ticker: true,
+      footer_donate: true,
+      footer_shoutout: true,
+      shoutout_telegram_enabled: false,
+      shoutout_telegram_max_per_hour: 10,
+    });
+    const tgOffRes = await handleShoutoutPost(
+      new Request('https://example.vercel.app/api/shoutout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Save only, no telegram' }),
+      }),
+      { listBlobs: listBlobs as never, putBlob: putBlob as never, fetchImpl: mockFetch, env: envWithTg, skipRateLimit: true },
+    );
+    expect(tgOffRes.status).toBe(201);
+    const tgOffJson = (await tgOffRes.json()) as { saved_blob: boolean; telegram_sent: boolean; telegram_throttled?: string };
+    expect(tgOffJson.saved_blob).toBe(true);
+    expect(tgOffJson.telegram_sent).toBe(false);
+    expect(tgOffJson.telegram_throttled).toBe('disabled');
+    expect(telegramCalls).toHaveLength(0);
+
+    // 6. Shoutout endpoint enforces shoutout_telegram_max_per_hour: 2 from Blob policy
+    const tenMinAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const twentyMinAgo = new Date(Date.now() - 20 * 60_000).toISOString();
+    blobs.set(
+      'shoutouts/latest.json',
+      JSON.stringify([
+        { id: 'sh-1', author: 'A', message: 'msg 1', source: 'vercel', page: null, created_at: tenMinAgo },
+        { id: 'sh-2', author: 'B', message: 'msg 2', source: 'vercel', page: null, created_at: twentyMinAgo },
+      ]),
+    );
+    await savePolicy({
+      widget_utility: true,
+      widget_ticker: true,
+      footer_donate: true,
+      footer_shoutout: true,
+      shoutout_telegram_enabled: true,
+      shoutout_telegram_max_per_hour: 2,
+    });
+    const capRes = await handleShoutoutPost(
+      new Request('https://example.vercel.app/api/shoutout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Third message in the hour' }),
+      }),
+      { listBlobs: listBlobs as never, putBlob: putBlob as never, fetchImpl: mockFetch, env: envWithTg, skipRateLimit: true },
+    );
+    expect(capRes.status).toBe(201);
+    const capJson = (await capRes.json()) as { telegram_sent: boolean; telegram_throttled?: string };
+    expect(capJson.telegram_sent).toBe(false);
+    expect(capJson.telegram_throttled).toBe('hourly_cap');
+    expect(telegramCalls).toHaveLength(0);
   });
 });
