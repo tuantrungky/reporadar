@@ -34,6 +34,21 @@ export interface WidgetMarketData {
     change_24h_pct: number | null;
     source: string;
   } | null;
+  vn_index?: {
+    value: number;
+    change: number | null;
+    change_pct: number | null;
+    updated_at: string | null;
+    source: string;
+  } | null;
+  vn_fuel?: {
+    ron95_v1: number | null;
+    ron95_v2: number | null;
+    e5_ron92_v1: number | null;
+    do_v1: number | null;
+    updated_at: string | null;
+    source: string;
+  } | null;
   sjc_gold: {
     bar_buy: number | null;
     bar_sell: number | null;
@@ -306,7 +321,14 @@ export function UtilityWidgetsBar({
   };
 
   const hasMarketData = Boolean(
-    market && (market.sjc_gold || market.world_gold || market.world_silver || market.vcb_usd),
+    market &&
+      (market.sjc_gold ||
+        market.world_gold ||
+        market.world_silver ||
+        market.vcb_usd ||
+        market.crypto_btc ||
+        market.vn_index ||
+        market.vn_fuel),
   );
   const goldDelta = formatSignedPct(market?.world_gold?.change_pct);
   const silverDelta = formatSignedPct(market?.world_silver?.change_pct);
@@ -570,6 +592,43 @@ export function UtilityWidgetsBar({
                   )}
                 </button>
               )}
+
+              {market?.vn_index && (
+                <button
+                  type="button"
+                  onClick={() => setMarketModalOpen(true)}
+                  className="radar-transition-surface num-tabular inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] hover:border-[var(--accent-border)]"
+                >
+                  <span className="font-semibold text-[var(--text-secondary)]">VN-Index</span>
+                  <span className="text-[var(--text-primary)]">
+                    {market.vn_index.value.toLocaleString('en-US', { maximumFractionDigits: 1 })}
+                  </span>
+                  {formatSignedPct(market.vn_index.change_pct) && (
+                    <span
+                      className={
+                        (market.vn_index.change_pct ?? 0) >= 0
+                          ? 'text-[var(--sem-positive)]'
+                          : 'text-[var(--sem-danger)]'
+                      }
+                    >
+                      {formatSignedPct(market.vn_index.change_pct)}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {market?.vn_fuel?.ron95_v1 && (
+                <button
+                  type="button"
+                  onClick={() => setMarketModalOpen(true)}
+                  className="radar-transition-surface num-tabular inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] hover:border-[var(--accent-border)]"
+                >
+                  <span className="font-medium text-[var(--text-secondary)]">RON 95</span>
+                  <span className="text-[var(--text-primary)]">
+                    {formatVnd(market.vn_fuel.ron95_v1)}đ
+                  </span>
+                </button>
+              )}
             </>
           )}
         </HorizontalScrollStrip>
@@ -590,7 +649,7 @@ export function UtilityWidgetsBar({
             <header className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-3">
               <div>
                 <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                  Thị trường Vàng · Bạc · Ngoại tệ · BTC
+                  Thị trường Vàng · Bạc · Ngoại tệ · VN-Index · Xăng dầu
                 </h2>
                 <p className="num-tabular text-[11px] text-[var(--text-muted)]">
                   Cập nhật: {new Date(market.fetched_at).toLocaleString('vi-VN')} (quy đổi 1 lượng = 37.5g ≈ 1.2057 oz theo bán VCB)
@@ -816,6 +875,86 @@ export function UtilityWidgetsBar({
                   </div>
                   <div className="text-[10.5px] text-[var(--text-muted)]">
                     Nguồn: {market.crypto_btc.source}
+                  </div>
+                </div>
+              )}
+
+              {/* VN-Index */}
+              {market.vn_index && (
+                <div className="space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+                  <h3 className="text-[12px] font-semibold text-[var(--text-primary)]">
+                    Chứng khoán · VN-Index (HoSE)
+                  </h3>
+                  <div className="space-y-1.5 text-[12px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--text-secondary)]">Chỉ số</span>
+                      <span className="num-tabular font-semibold text-[var(--text-primary)]">
+                        {market.vn_index.value.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    {(market.vn_index.change !== null || market.vn_index.change_pct !== null) && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--text-secondary)]">Biến động</span>
+                        <span
+                          className={`num-tabular font-medium ${
+                            (market.vn_index.change ?? market.vn_index.change_pct ?? 0) >= 0
+                              ? 'text-[var(--sem-positive)]'
+                              : 'text-[var(--sem-danger)]'
+                          }`}
+                        >
+                          {market.vn_index.change !== null
+                            ? `${market.vn_index.change >= 0 ? '+' : ''}${market.vn_index.change.toFixed(2)}`
+                            : ''}{' '}
+                          {formatSignedPct(market.vn_index.change_pct)
+                            ? `(${formatSignedPct(market.vn_index.change_pct)})`
+                            : ''}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+                      <span>Nguồn: {market.vn_index.source}</span>
+                      {market.vn_index.updated_at && <span>{market.vn_index.updated_at}</span>}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Vietnam Fuel Prices */}
+              {market.vn_fuel && (
+                <div className="space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+                  <h3 className="text-[12px] font-semibold text-[var(--sem-warning)]">
+                    Xăng dầu Việt Nam (VNĐ/lít)
+                  </h3>
+                  <div className="space-y-1.5 text-[12px]">
+                    {market.vn_fuel.ron95_v1 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--text-secondary)]">RON 95-III (V1 / V2)</span>
+                        <span className="num-tabular font-semibold text-[var(--text-primary)]">
+                          {formatVnd(market.vn_fuel.ron95_v1)}
+                          {market.vn_fuel.ron95_v2 ? ` / ${formatVnd(market.vn_fuel.ron95_v2)}` : ''} đ
+                        </span>
+                      </div>
+                    )}
+                    {market.vn_fuel.e5_ron92_v1 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--text-secondary)]">E5 RON 92-II</span>
+                        <span className="num-tabular font-medium text-[var(--text-primary)]">
+                          {formatVnd(market.vn_fuel.e5_ron92_v1)} đ
+                        </span>
+                      </div>
+                    )}
+                    {market.vn_fuel.do_v1 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--text-secondary)]">Dầu DO 0,05S</span>
+                        <span className="num-tabular font-medium text-[var(--text-primary)]">
+                          {formatVnd(market.vn_fuel.do_v1)} đ
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+                      <span>Nguồn: {market.vn_fuel.source}</span>
+                      {market.vn_fuel.updated_at && <span>{market.vn_fuel.updated_at}</span>}
+                    </div>
                   </div>
                 </div>
               )}

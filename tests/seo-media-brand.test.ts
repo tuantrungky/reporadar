@@ -13,6 +13,10 @@ import {
   parseBtmcJson,
   parseVangTodayJson,
   parseVcbRatesXml,
+  parseVnFuelHtml,
+  parseVnFuelJson,
+  parseVnIndexVndirectJson,
+  parseVnIndexYahooJson,
 } from '../worker/widgets/market.js';
 
 const sampleDigest: PublicDigestSnapshot = {
@@ -190,6 +194,92 @@ describe('Market SJC Fallbacks & Expanded Commodities', () => {
     expect(snap.sjc_gold?.bar_buy).toBe(129000000);
     expect(snap.sjc_gold?.source).toBe('SJC (vang.today)');
     expect(snap.crypto_btc?.usd).toBe(95000);
+  });
+
+  it('parses VN-Index (Yahoo Finance & VNDirect) and Vietnam fuel prices (Petrolimex / webgia / JSON)', async () => {
+    const yahoo = parseVnIndexYahooJson({
+      chart: {
+        result: [
+          {
+            meta: { regularMarketPrice: 1285.4, chartPreviousClose: 1277.5, regularMarketTime: 1798600000 },
+          },
+        ],
+      },
+    });
+    expect(yahoo?.value).toBe(1285.4);
+    expect(yahoo?.change).toBe(7.9);
+    expect(yahoo?.change_pct).toBe(0.62);
+    expect(yahoo?.source).toBe('Yahoo Finance');
+
+    const vnd = parseVnIndexVndirectJson({
+      data: [
+        { code: 'VNINDEX', close: 1290.2, date: '2026-12-30' },
+        { code: 'VNINDEX', close: 1280.0, date: '2026-12-29' },
+      ],
+    });
+    expect(vnd?.value).toBe(1290.2);
+    expect(vnd?.change).toBe(10.2);
+    expect(vnd?.source).toBe('VNDirect');
+
+    const fuelDotHtml = `
+      <table>
+        <tr><td>Xăng RON 95-III</td><td>20.850</td><td>21.260</td></tr>
+        <tr><td>Xăng E5 RON 92-II</td><td>19.810</td><td>20.200</td></tr>
+        <tr><td>Dầu DO 0,05S-II</td><td>18.430</td><td>18.790</td></tr>
+      </table>
+      <p>Cập nhật 15:00 26/12/2026</p>
+    `;
+    const dotFuel = parseVnFuelHtml(fuelDotHtml, 'Petrolimex');
+    expect(dotFuel).toEqual({
+      ron95_v1: 20850,
+      ron95_v2: 21260,
+      e5_ron92_v1: 19810,
+      do_v1: 18430,
+      updated_at: '15:00 26/12/2026',
+      source: 'Petrolimex',
+    });
+
+    const commaFuel = parseVnFuelHtml(
+      '<table><tr><td>Xăng RON 95-III</td><td>20,900</td><td>21,310</td></tr></table>',
+      'Petrolimex (webgia)',
+    );
+    expect(commaFuel?.ron95_v1).toBe(20900);
+    expect(commaFuel?.ron95_v2).toBe(21310);
+
+    const jsonFuel = parseVnFuelJson({
+      updatedAt: '2026-12-26',
+      data: [
+        { name: 'Xăng RON 95-III', zone1: 20850, zone2: 21260 },
+        { name: 'Xăng E5 RON 92', zone1: 19810 },
+        { name: 'Dầu DO 0,05S', zone1: 18430 },
+      ],
+    });
+    expect(jsonFuel?.ron95_v1).toBe(20850);
+    expect(jsonFuel?.do_v1).toBe(18430);
+
+    const fallbackFetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('finance.yahoo.com')) return new Response('429', { status: 429 });
+      if (url.includes('vndirect.com.vn')) {
+        return new Response(
+          JSON.stringify({ data: [{ close: 1291.5, change: 5.1, pctChange: 0.4, date: '2026-12-30' }] }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('petrolimex.com.vn')) return new Response('blocked', { status: 403 });
+      if (url.includes('nhipso.vn')) {
+        return new Response(JSON.stringify({ data: [{ name: 'Xăng RON 95-III', zone1: 20880, zone2: 21290 }] }), {
+          status: 200,
+        });
+      }
+      return new Response('skip', { status: 503 });
+    }) as typeof fetch;
+
+    const snap = await fetchMarketSnapshot(fallbackFetch);
+    expect(snap.vn_index?.value).toBe(1291.5);
+    expect(snap.vn_index?.source).toBe('VNDirect');
+    expect(snap.vn_fuel?.ron95_v1).toBe(20880);
+    expect(snap.vn_fuel?.source).toBe('Petrolimex (API)');
   });
 });
 

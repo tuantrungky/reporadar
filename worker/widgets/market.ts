@@ -32,6 +32,21 @@ export interface MarketSnapshot {
     change_24h_pct: number | null;
     source: string;
   } | null;
+  vn_index?: {
+    value: number;
+    change: number | null;
+    change_pct: number | null;
+    updated_at: string | null;
+    source: string;
+  } | null;
+  vn_fuel?: {
+    ron95_v1: number | null;
+    ron95_v2: number | null;
+    e5_ron92_v1: number | null;
+    do_v1: number | null;
+    updated_at: string | null;
+    source: string;
+  } | null;
   sjc_gold: {
     bar_buy: number | null;
     bar_sell: number | null;
@@ -88,6 +103,15 @@ const ENDPOINTS = {
   btcBinance: 'https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT',
   btcCoinGecko:
     'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true',
+  vnIndexYahoo: [
+    'https://query1.finance.yahoo.com/v8/finance/chart/%5EVNINDEX?interval=1d&range=5d',
+    'https://query2.finance.yahoo.com/v8/finance/chart/%5EVNINDEX?interval=1d&range=5d',
+  ],
+  vnIndexVndirect:
+    'https://finfo-api.vndirect.com.vn/v4/vnmarket_prices?sort=date&q=code:VNINDEX&size=2',
+  vnFuelPetrolimex: 'https://www.petrolimex.com.vn/',
+  vnFuelJson: 'https://api.nhipso.vn/v1/fuel',
+  vnFuelWebgia: 'https://webgia.com/gia-xang-dau/petrolimex/',
 } as const;
 
 const SILVER_MIN_VND = 300_000;
@@ -428,6 +452,225 @@ export function parseBtcPriceJson(payload: unknown): MarketSnapshot['crypto_btc'
   return null;
 }
 
+/** Parse Yahoo Finance `^VNINDEX` chart JSON. */
+export function parseVnIndexYahooJson(payload: unknown): MarketSnapshot['vn_index'] {
+  if (!isRecord(payload)) return null;
+  const chart = isRecord(payload.chart) ? payload.chart : null;
+  const result = Array.isArray(chart?.result) ? chart.result[0] : null;
+  if (!isRecord(result)) return null;
+
+  const meta = isRecord(result.meta) ? result.meta : null;
+  const price = parseNumber(meta?.regularMarketPrice);
+  if (price === null || price < 200 || price > 10_000) return null;
+
+  let prev = parseNumber(meta?.chartPreviousClose ?? meta?.previousClose);
+  if (prev === null) {
+    const indicators = isRecord(result.indicators) ? result.indicators : null;
+    const quote0 = Array.isArray(indicators?.quote) ? indicators.quote[0] : null;
+    const closes = isRecord(quote0) && Array.isArray(quote0.close) ? quote0.close : [];
+    const valid = closes.map((v) => parseNumber(v)).filter((v): v is number => v !== null);
+    if (valid.length >= 2) prev = valid[valid.length - 2]!;
+  }
+
+  const change = prev !== null ? Number((price - prev).toFixed(2)) : null;
+  const changePct =
+    prev !== null && prev > 0 && change !== null
+      ? Number(((change / prev) * 100).toFixed(2))
+      : null;
+
+  let updatedAt: string | null = null;
+  if (typeof meta?.regularMarketTime === 'number' && Number.isFinite(meta.regularMarketTime)) {
+    updatedAt = new Date(meta.regularMarketTime * 1000).toLocaleString('vi-VN');
+  }
+
+  return {
+    value: Number(price.toFixed(2)),
+    change,
+    change_pct: changePct,
+    updated_at: updatedAt,
+    source: 'Yahoo Finance',
+  };
+}
+
+/** Parse VNDirect Finfo API `vnmarket_prices` JSON for VNINDEX. */
+export function parseVnIndexVndirectJson(payload: unknown): MarketSnapshot['vn_index'] {
+  if (!isRecord(payload)) return null;
+  const data = Array.isArray(payload.data) ? payload.data : [];
+  const latest = isRecord(data[0]) ? data[0] : null;
+  if (!latest) return null;
+
+  const value = parseNumber(latest.close ?? latest.adClose);
+  if (value === null || value < 200 || value > 10_000) return null;
+
+  const prev = isRecord(data[1]) ? data[1] : null;
+  const prevClose = parseNumber(prev?.close ?? prev?.adClose);
+  const rawChange = coerceNumber(latest.change, true);
+  const change =
+    rawChange !== null
+      ? Number(rawChange.toFixed(2))
+      : prevClose !== null
+        ? Number((value - prevClose).toFixed(2))
+        : null;
+  const rawPct = coerceNumber(latest.pctChange, true);
+  const changePct =
+    rawPct !== null
+      ? Number(rawPct.toFixed(2))
+      : prevClose !== null && prevClose > 0 && change !== null
+        ? Number(((change / prevClose) * 100).toFixed(2))
+        : null;
+
+  return {
+    value: Number(value.toFixed(2)),
+    change,
+    change_pct: changePct,
+    updated_at: pickString(latest.date, latest.time),
+    source: 'VNDirect',
+  };
+}
+
+/** Parse Vietnamese fuel price token (handles single-dot thousands separator like "20.850"). */
+function parseFuelVndToken(token: unknown): number | null {
+  if (typeof token === 'number' && Number.isFinite(token)) {
+    const v = token >= 10 && token <= 50 ? token * 1000 : token;
+    return v >= 10_000 && v <= 50_000 ? Math.round(v) : null;
+  }
+  if (typeof token !== 'string') return null;
+  const cleaned = token.replace(/[\s\u00A0\u202Fđ₫]/gi, '').replace(/[^0-9.,]/g, '');
+  if (!cleaned) return null;
+
+  let normalized = cleaned;
+  if (/^\d{2}\.\d{3}$/.test(cleaned) || /^\d{2},\d{3}$/.test(cleaned)) {
+    normalized = cleaned.replace(/[.,]/g, '');
+  } else {
+    normalized = cleaned.replace(/,/g, '');
+  }
+  const n = Number(normalized);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const v = n >= 10 && n <= 50 ? n * 1000 : n;
+  return v >= 10_000 && v <= 50_000 ? Math.round(v) : null;
+}
+
+function extractFuelPricesFromText(text: string): number[] {
+  const matches = text.match(/\b\d{2}[.,]\d{3}\b/g) ?? [];
+  const out: number[] = [];
+  for (const m of matches) {
+    const v = parseFuelVndToken(m);
+    if (v !== null) out.push(v);
+  }
+  return out;
+}
+
+/** Parse Vietnam fuel price table HTML (Petrolimex / webgia.com). */
+export function parseVnFuelHtml(html: string, source = 'Petrolimex'): MarketSnapshot['vn_fuel'] {
+  if (typeof html !== 'string' || html.length === 0) return null;
+
+  const blocks: string[] = [];
+  const trMatches = html.match(/<tr\b[\s\S]*?<\/tr>/gi) ?? [];
+  blocks.push(...trMatches);
+  const divMatches = html.match(/<div\b[^>]*class="[^"]*(?:list-table|row|item)[^"]*"[^>]*>[\s\S]*?<\/div>/gi) ?? [];
+  blocks.push(...divMatches);
+
+  let ron95V1: number | null = null;
+  let ron95V2: number | null = null;
+  let ron95FallbackV1: number | null = null;
+  let ron95FallbackV2: number | null = null;
+  let e5V1: number | null = null;
+  let doV1: number | null = null;
+
+  for (const block of blocks) {
+    const text = stripTags(block);
+    if (!text) continue;
+    const f = fold(text);
+    const prices = extractFuelPricesFromText(text);
+    if (prices.length === 0) continue;
+
+    if (f.includes('ron 95-iii') || f.includes('ron 95 iii')) {
+      if (ron95V1 === null) {
+        ron95V1 = prices[0]!;
+        ron95V2 = prices[1] ?? null;
+      }
+    } else if (f.includes('ron 95') && !f.includes('e5')) {
+      if (ron95FallbackV1 === null) {
+        ron95FallbackV1 = prices[0]!;
+        ron95FallbackV2 = prices[1] ?? null;
+      }
+    } else if (f.includes('e5 ron 92') || f.includes('ron 92')) {
+      if (e5V1 === null) e5V1 = prices[0]!;
+    } else if (f.includes('do 0,05') || f.includes('do 0.05') || f.includes('dau do') || f.includes('diesel')) {
+      if (doV1 === null) doV1 = prices[0]!;
+    }
+  }
+
+  const finalRon95V1 = ron95V1 ?? ron95FallbackV1;
+  const finalRon95V2 = ron95V1 !== null ? ron95V2 : ron95FallbackV2;
+
+  if (finalRon95V1 === null && e5V1 === null && doV1 === null) return null;
+
+  const plainAll = stripTags(html);
+  const dtMatch =
+    /\b\d{1,2}[:h]\d{2}[^\d]{0,8}\d{1,2}\/\d{1,2}\/\d{4}\b/i.exec(plainAll) ??
+    /\b\d{1,2}\/\d{1,2}\/\d{4}\b/.exec(plainAll);
+
+  return {
+    ron95_v1: finalRon95V1,
+    ron95_v2: finalRon95V2,
+    e5_ron92_v1: e5V1,
+    do_v1: doV1,
+    updated_at: dtMatch ? dtMatch[0].trim() : null,
+    source,
+  };
+}
+
+/** Parse JSON fuel price API (e.g. api.nhipso.vn/v1/fuel). */
+export function parseVnFuelJson(payload: unknown): MarketSnapshot['vn_fuel'] {
+  const rows: Array<Record<string, unknown>> = [];
+  if (Array.isArray(payload)) {
+    for (const r of payload) if (isRecord(r)) rows.push(r);
+  } else if (isRecord(payload)) {
+    const list = payload.data ?? payload.items ?? payload.prices;
+    if (Array.isArray(list)) {
+      for (const r of list) if (isRecord(r)) rows.push(r);
+    }
+  }
+  if (rows.length === 0) return null;
+
+  let ron95V1: number | null = null;
+  let ron95V2: number | null = null;
+  let e5V1: number | null = null;
+  let doV1: number | null = null;
+  let updatedAt: string | null = isRecord(payload)
+    ? pickString(payload.updatedAt, payload.updated_at, payload.date)
+    : null;
+
+  for (const row of rows) {
+    const name = fold(String(row.name ?? row.title ?? row.product ?? row.type ?? ''));
+    const p1 = parseFuelVndToken(row.zone1 ?? row.zone_1 ?? row.vung1 ?? row.price ?? row.price_v1);
+    const p2 = parseFuelVndToken(row.zone2 ?? row.zone_2 ?? row.vung2 ?? row.price_v2);
+    if (!updatedAt) updatedAt = pickString(row.updatedAt, row.updated_at, row.date);
+    if (p1 === null) continue;
+
+    if (name.includes('ron 95-iii') || (name.includes('ron 95') && ron95V1 === null)) {
+      ron95V1 = p1;
+      ron95V2 = p2;
+    } else if ((name.includes('e5') || name.includes('ron 92')) && e5V1 === null) {
+      e5V1 = p1;
+    } else if ((name.includes('do ') || name.includes('do 0') || name.includes('diesel')) && doV1 === null) {
+      doV1 = p1;
+    }
+  }
+
+  if (ron95V1 === null && e5V1 === null && doV1 === null) return null;
+
+  return {
+    ron95_v1: ron95V1,
+    ron95_v2: ron95V2,
+    e5_ron92_v1: e5V1,
+    do_v1: doV1,
+    updated_at: updatedAt,
+    source: 'Petrolimex (API)',
+  };
+}
+
 interface SjcItem {
   type: string;
   buy: number | null;
@@ -761,6 +1004,41 @@ async function loadVnSilver(fetchImpl: typeof fetch): Promise<MarketSnapshot['vn
   return await tryUrls(ENDPOINTS.vnSilver, fetchImpl, parsePhuQuySilverHtml);
 }
 
+async function loadVnIndex(fetchImpl: typeof fetch): Promise<MarketSnapshot['vn_index']> {
+  for (const url of ENDPOINTS.vnIndexYahoo) {
+    const payload = await fetchJsonSafe(url, fetchImpl);
+    const parsed = parseVnIndexYahooJson(payload);
+    if (parsed) return parsed;
+  }
+  const vndPayload = await fetchJsonSafe(ENDPOINTS.vnIndexVndirect, fetchImpl);
+  return parseVnIndexVndirectJson(vndPayload);
+}
+
+async function loadVnFuel(fetchImpl: typeof fetch): Promise<MarketSnapshot['vn_fuel']> {
+  try {
+    const html = await fetchText(ENDPOINTS.vnFuelPetrolimex, fetchImpl, {
+      Referer: 'https://www.petrolimex.com.vn/',
+    });
+    const parsed = parseVnFuelHtml(html, 'Petrolimex');
+    if (parsed) return parsed;
+  } catch {
+    /* try fallback */
+  }
+
+  const jsonPayload = await fetchJsonSafe(ENDPOINTS.vnFuelJson, fetchImpl);
+  const fromJson = parseVnFuelJson(jsonPayload);
+  if (fromJson) return fromJson;
+
+  try {
+    const html = await fetchText(ENDPOINTS.vnFuelWebgia, fetchImpl, {
+      Referer: 'https://webgia.com/',
+    });
+    return parseVnFuelHtml(html, 'Petrolimex (webgia)');
+  } catch {
+    return null;
+  }
+}
+
 function settled<T>(result: PromiseSettledResult<T>): T | null {
   return result.status === 'fulfilled' ? (result.value ?? null) : null;
 }
@@ -774,13 +1052,16 @@ export async function fetchMarketSnapshot(
 ): Promise<MarketSnapshot> {
   const impl: typeof fetch = fetchImpl ?? globalThis.fetch;
 
-  const [vcbRes, sjcRes, worldRes, silverRes, btcRes] = await Promise.allSettled([
-    loadVcbRates(impl),
-    loadSjc(impl),
-    loadWorld(impl),
-    loadVnSilver(impl),
-    loadBtc(impl),
-  ]);
+  const [vcbRes, sjcRes, worldRes, silverRes, btcRes, vnIndexRes, vnFuelRes] =
+    await Promise.allSettled([
+      loadVcbRates(impl),
+      loadSjc(impl),
+      loadWorld(impl),
+      loadVnSilver(impl),
+      loadBtc(impl),
+      loadVnIndex(impl),
+      loadVnFuel(impl),
+    ]);
 
   const vcbRates = settled(vcbRes) ?? { usd: null, eur: null, jpy: null };
   const vcb = vcbRates.usd;
@@ -789,6 +1070,8 @@ export async function fetchMarketSnapshot(
   const world = settled(worldRes);
   const vnSilver = settled(silverRes);
   const btc = settled(btcRes);
+  const vnIndex = settled(vnIndexRes);
+  const vnFuel = settled(vnFuelRes);
 
   const usdOz = world?.xau_usd_oz ?? sjcBundle.fallbackXauUsd ?? null;
   const worldGoldSource =
@@ -819,6 +1102,8 @@ export async function fetchMarketSnapshot(
     vcb_eur: vcbRates.eur,
     vcb_jpy: vcbRates.jpy,
     crypto_btc: btc,
+    vn_index: vnIndex,
+    vn_fuel: vnFuel,
     sjc_gold: sjc,
     world_gold:
       usdOz !== null
