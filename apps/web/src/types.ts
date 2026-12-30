@@ -215,7 +215,15 @@ export interface HealthResponse {
     configured: boolean;
     detail: string;
   }>;
+  ui_flags?: UiFlags;
   services: HealthServiceItem[];
+}
+
+export interface UiFlags {
+  widget_utility: boolean;
+  widget_ticker: boolean;
+  footer_donate: boolean;
+  footer_shoutout: boolean;
 }
 
 export interface SyncRun {
@@ -355,6 +363,12 @@ export interface PublicSettingsResponse {
     WEEKLY_AI_AUTO_ENABLED?: boolean;
     WEEKLY_AI_CRON?: string;
     WEEKLY_AI_AUTO_PUBLISH?: boolean;
+    WIDGET_UTILITY_ENABLED?: boolean;
+    WIDGET_TICKER_ENABLED?: boolean;
+    FOOTER_DONATE_ENABLED?: boolean;
+    FOOTER_SHOUTOUT_ENABLED?: boolean;
+    SHOUTOUT_TELEGRAM_ENABLED?: boolean;
+    SHOUTOUT_TELEGRAM_MAX_PER_HOUR?: number;
     READER_PROFILE: string;
     EDITORIAL_RULES_MD?: string;
     RSSHUB_BASE_URL: string;

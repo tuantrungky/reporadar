@@ -19,9 +19,15 @@ interface StoredShoutout {
   created_at: string;
 }
 
-const RATE_WINDOW_MS = 10 * 60_000;
-const RATE_MAX = 5;
+const RATE_WINDOW_MS = 15 * 60_000;
+const RATE_MAX = 3;
+const DEDUPE_WINDOW_MS = 30 * 60_000;
+const TELEGRAM_COOLDOWN_MS = 20_000;
 const rateHits = new Map<string, number[]>();
+
+function normalizeMsg(s: string): string {
+  return s.toLowerCase().replace(/\s+/g, ' ').trim();
+}
 
 function checkRateLimit(ip: string): boolean {
   const now = Date.now();
@@ -95,19 +101,35 @@ export async function POST(request: Request): Promise<Response> {
     return json({ ok: true, id: 'ignored', saved_blob: false, telegram_sent: false });
   }
 
+  const trimmedMessage = parsed.data.message.trim();
+  const urlCount = (trimmedMessage.match(/(?:https?:\/\/|t\.me\/)/gi) ?? []).length;
+  if (urlCount > 1) {
+    return json({ ok: false, error: 'Góp ý không được chứa quá 1 liên kết.' }, 400);
+  }
+
+  const nowMs = Date.now();
+  const existing = process.env.BLOB_READ_WRITE_TOKEN ? await readStoredShoutouts() : [];
+  const norm = normalizeMsg(trimmedMessage);
+  const dup = existing.find((it) => {
+    const t = Date.parse(it.created_at);
+    return Number.isFinite(t) && nowMs - t < DEDUPE_WINDOW_MS && normalizeMsg(it.message) === norm;
+  });
+  if (dup) {
+    return json({ ok: true, id: dup.id, duplicate: true, saved_blob: false, telegram_sent: false });
+  }
+
   const entry: StoredShoutout = {
     id: `sh-${crypto.randomUUID().slice(0, 10)}`,
     author: parsed.data.author?.trim() || 'Ẩn danh',
-    message: parsed.data.message.trim(),
+    message: trimmedMessage,
     source: 'vercel',
     page: parsed.data.page?.trim() || null,
-    created_at: new Date().toISOString(),
+    created_at: new Date(nowMs).toISOString(),
   };
 
   let savedBlob = false;
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     try {
-      const existing = await readStoredShoutouts();
       const next = [entry, ...existing].slice(0, 200);
       const putOpts = {
         access: 'public' as const,
@@ -123,36 +145,66 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   let telegramSent = false;
+  let telegramThrottled: 'disabled' | 'no_admin_id' | 'hourly_cap' | 'cooldown' | null = null;
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = (
-    process.env.TELEGRAM_ADMIN_CHAT_ID ||
-    process.env.TELEGRAM_CHANNEL_ID ||
-    ''
-  ).trim();
-  if (botToken && chatId) {
-    try {
-      const text = [
-        '<b>Góp ý nhanh (Báo sáng Vercel)</b>',
-        `Từ: <b>${escapeHtml(entry.author)}</b>${entry.page ? ` · mục ${escapeHtml(entry.page)}` : ''}`,
-        '',
-        escapeHtml(entry.message),
-      ].join('\n');
-      const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(5000),
-        body: JSON.stringify({
-          chat_id: chatId,
-          text,
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        }),
-      });
-      telegramSent = tgRes.ok;
-    } catch {
-      telegramSent = false;
+  // Never fall back to public TELEGRAM_CHANNEL_ID for private reader shoutouts
+  const chatId = process.env.TELEGRAM_ADMIN_CHAT_ID?.trim();
+  const tgEnabled = (process.env.SHOUTOUT_TELEGRAM_ENABLED || 'true').toLowerCase() !== 'false';
+  const maxPerHourRaw = Number.parseInt(process.env.SHOUTOUT_TELEGRAM_MAX_PER_HOUR || '10', 10);
+  const maxPerHour = Number.isFinite(maxPerHourRaw) ? Math.max(1, Math.min(30, maxPerHourRaw)) : 10;
+
+  if (!tgEnabled) {
+    telegramThrottled = 'disabled';
+  } else if (!botToken || !chatId) {
+    telegramThrottled = 'no_admin_id';
+  } else {
+    const recentHour = existing.filter((it) => {
+      const t = Date.parse(it.created_at);
+      return Number.isFinite(t) && nowMs - t < 60 * 60_000;
+    });
+    const latestMs = existing[0] ? Date.parse(existing[0].created_at) : 0;
+    if (recentHour.length >= maxPerHour) {
+      telegramThrottled = 'hourly_cap';
+    } else if (Number.isFinite(latestMs) && latestMs > 0 && nowMs - latestMs < TELEGRAM_COOLDOWN_MS) {
+      telegramThrottled = 'cooldown';
+    } else {
+      try {
+        const capNote =
+          recentHour.length + 1 === maxPerHour
+            ? `\n\n<i>(Đã đạt giới hạn ${maxPerHour} thông báo/giờ — góp ý thêm sẽ chỉ lưu Blob.)</i>`
+            : '';
+        const text = [
+          '<b>Góp ý nhanh (Báo sáng Vercel)</b>',
+          `Từ: <b>${escapeHtml(entry.author)}</b>${entry.page ? ` · mục ${escapeHtml(entry.page)}` : ''}`,
+          '',
+          escapeHtml(entry.message) + capNote,
+        ].join('\n');
+        const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(5000),
+          body: JSON.stringify({
+            chat_id: chatId,
+            text,
+            parse_mode: 'HTML',
+            disable_web_page_preview: true,
+          }),
+        });
+        telegramSent = tgRes.ok;
+      } catch {
+        telegramSent = false;
+      }
     }
   }
 
-  return json({ ok: true, id: entry.id, saved_blob: savedBlob, telegram_sent: telegramSent }, 201);
+  return json(
+    {
+      ok: true,
+      id: entry.id,
+      saved_blob: savedBlob,
+      telegram_sent: telegramSent,
+      ...(telegramThrottled ? { telegram_throttled: telegramThrottled } : {}),
+    },
+    201,
+  );
 }

@@ -159,6 +159,14 @@ export const PublicDigestSnapshotSchema = z.object({
   watchlist_items: z.array(PublicDigestRepoCardSchema),
   top10_goodailist: z.array(PublicDigestRepoCardSchema),
   featured_analyzed: z.array(PublicDigestRepoCardSchema),
+  ui_flags: z
+    .object({
+      widget_utility: z.boolean(),
+      widget_ticker: z.boolean(),
+      footer_donate: z.boolean(),
+      footer_shoutout: z.boolean(),
+    })
+    .optional(),
 });
 
 export type PublicDigestSnapshot = z.infer<typeof PublicDigestSnapshotSchema>;

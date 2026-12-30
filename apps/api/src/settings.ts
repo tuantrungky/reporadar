@@ -121,6 +121,12 @@ export interface PublicSettingsResponse {
     WEEKLY_AI_AUTO_ENABLED: boolean;
     WEEKLY_AI_CRON: string;
     WEEKLY_AI_AUTO_PUBLISH: boolean;
+    WIDGET_UTILITY_ENABLED: boolean;
+    WIDGET_TICKER_ENABLED: boolean;
+    FOOTER_DONATE_ENABLED: boolean;
+    FOOTER_SHOUTOUT_ENABLED: boolean;
+    SHOUTOUT_TELEGRAM_ENABLED: boolean;
+    SHOUTOUT_TELEGRAM_MAX_PER_HOUR: number;
     READER_PROFILE: string;
     EDITORIAL_RULES_MD: string;
     RSSHUB_BASE_URL: string;
@@ -307,6 +313,12 @@ export const UpdateSettingsSchema = z.object({
     )
     .optional(),
   WEEKLY_AI_AUTO_PUBLISH: z.boolean().optional(),
+  WIDGET_UTILITY_ENABLED: z.boolean().optional(),
+  WIDGET_TICKER_ENABLED: z.boolean().optional(),
+  FOOTER_DONATE_ENABLED: z.boolean().optional(),
+  FOOTER_SHOUTOUT_ENABLED: z.boolean().optional(),
+  SHOUTOUT_TELEGRAM_ENABLED: z.boolean().optional(),
+  SHOUTOUT_TELEGRAM_MAX_PER_HOUR: z.number().int().min(1).max(30).optional(),
   AUTH_MODE: z.enum(['none', 'basic', 'passcode']).optional(),
   AUTH_USER: z.string().trim().min(1).max(64).optional(),
   AUTH_PASS: SecretPatchSchema,
@@ -506,6 +518,18 @@ export function getEffectiveConfig(db: Database.Database, base: AppConfig): AppC
     weeklyAiAutoEnabled: getBool('WEEKLY_AI_AUTO_ENABLED', base.weeklyAiAutoEnabled ?? false),
     weeklyAiCron: getStr('WEEKLY_AI_CRON', base.weeklyAiCron ?? '0 7 * * 0'),
     weeklyAiAutoPublish: getBool('WEEKLY_AI_AUTO_PUBLISH', base.weeklyAiAutoPublish ?? true),
+    widgetUtilityEnabled: getBool('WIDGET_UTILITY_ENABLED', base.widgetUtilityEnabled ?? true),
+    widgetTickerEnabled: getBool('WIDGET_TICKER_ENABLED', base.widgetTickerEnabled ?? true),
+    footerDonateEnabled: getBool('FOOTER_DONATE_ENABLED', base.footerDonateEnabled ?? true),
+    footerShoutoutEnabled: getBool('FOOTER_SHOUTOUT_ENABLED', base.footerShoutoutEnabled ?? true),
+    shoutoutTelegramEnabled: getBool(
+      'SHOUTOUT_TELEGRAM_ENABLED',
+      base.shoutoutTelegramEnabled ?? true,
+    ),
+    shoutoutTelegramMaxPerHour: Math.max(
+      1,
+      Math.min(30, getInt('SHOUTOUT_TELEGRAM_MAX_PER_HOUR', base.shoutoutTelegramMaxPerHour ?? 10)),
+    ),
     authMode: (() => {
       const raw = getStr('AUTH_MODE', base.authMode);
       return raw === 'basic' || raw === 'passcode' ? raw : 'none';
@@ -584,6 +608,12 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       WEEKLY_AI_AUTO_ENABLED: effective.weeklyAiAutoEnabled ?? false,
       WEEKLY_AI_CRON: effective.weeklyAiCron ?? '0 7 * * 0',
       WEEKLY_AI_AUTO_PUBLISH: effective.weeklyAiAutoPublish ?? true,
+      WIDGET_UTILITY_ENABLED: effective.widgetUtilityEnabled ?? true,
+      WIDGET_TICKER_ENABLED: effective.widgetTickerEnabled ?? true,
+      FOOTER_DONATE_ENABLED: effective.footerDonateEnabled ?? true,
+      FOOTER_SHOUTOUT_ENABLED: effective.footerShoutoutEnabled ?? true,
+      SHOUTOUT_TELEGRAM_ENABLED: effective.shoutoutTelegramEnabled ?? true,
+      SHOUTOUT_TELEGRAM_MAX_PER_HOUR: effective.shoutoutTelegramMaxPerHour ?? 10,
       READER_PROFILE: effective.readerProfile ?? DEFAULT_READER_PROFILE,
       EDITORIAL_RULES_MD: effective.editorialRulesMd ?? '',
       RSSHUB_BASE_URL: effective.rsshubBaseUrl ?? '',
@@ -648,6 +678,12 @@ export function getPublicSettings(db: Database.Database, base: AppConfig): Publi
       WEEKLY_AI_AUTO_ENABLED: src('WEEKLY_AI_AUTO_ENABLED'),
       WEEKLY_AI_CRON: src('WEEKLY_AI_CRON'),
       WEEKLY_AI_AUTO_PUBLISH: src('WEEKLY_AI_AUTO_PUBLISH'),
+      WIDGET_UTILITY_ENABLED: src('WIDGET_UTILITY_ENABLED'),
+      WIDGET_TICKER_ENABLED: src('WIDGET_TICKER_ENABLED'),
+      FOOTER_DONATE_ENABLED: src('FOOTER_DONATE_ENABLED'),
+      FOOTER_SHOUTOUT_ENABLED: src('FOOTER_SHOUTOUT_ENABLED'),
+      SHOUTOUT_TELEGRAM_ENABLED: src('SHOUTOUT_TELEGRAM_ENABLED'),
+      SHOUTOUT_TELEGRAM_MAX_PER_HOUR: src('SHOUTOUT_TELEGRAM_MAX_PER_HOUR'),
       AUTH_MODE: src('AUTH_MODE'),
       AUTH_USER: src('AUTH_USER'),
       READER_PROFILE: src('READER_PROFILE'),
@@ -734,6 +770,12 @@ export function updateSettings(
       ['WEEKLY_AI_AUTO_ENABLED', input.WEEKLY_AI_AUTO_ENABLED],
       ['WEEKLY_AI_CRON', input.WEEKLY_AI_CRON?.trim()],
       ['WEEKLY_AI_AUTO_PUBLISH', input.WEEKLY_AI_AUTO_PUBLISH],
+      ['WIDGET_UTILITY_ENABLED', input.WIDGET_UTILITY_ENABLED],
+      ['WIDGET_TICKER_ENABLED', input.WIDGET_TICKER_ENABLED],
+      ['FOOTER_DONATE_ENABLED', input.FOOTER_DONATE_ENABLED],
+      ['FOOTER_SHOUTOUT_ENABLED', input.FOOTER_SHOUTOUT_ENABLED],
+      ['SHOUTOUT_TELEGRAM_ENABLED', input.SHOUTOUT_TELEGRAM_ENABLED],
+      ['SHOUTOUT_TELEGRAM_MAX_PER_HOUR', input.SHOUTOUT_TELEGRAM_MAX_PER_HOUR],
       ['AUTH_MODE', input.AUTH_MODE],
       ['AUTH_USER', input.AUTH_USER?.trim()],
       ['READER_PROFILE', input.READER_PROFILE?.trim().slice(0, 1500)],

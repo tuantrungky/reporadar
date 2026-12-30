@@ -99,6 +99,12 @@ export interface AppConfig {
   weeklyAiAutoEnabled?: boolean;
   weeklyAiCron?: string;
   weeklyAiAutoPublish?: boolean;
+  widgetUtilityEnabled?: boolean;
+  widgetTickerEnabled?: boolean;
+  footerDonateEnabled?: boolean;
+  footerShoutoutEnabled?: boolean;
+  shoutoutTelegramEnabled?: boolean;
+  shoutoutTelegramMaxPerHour?: number;
   readerProfile?: string;
   editorialRulesMd?: string;
   rsshubBaseUrl?: string;
@@ -226,6 +232,15 @@ export function loadConfig(): AppConfig {
     weeklyAiAutoEnabled: parseBool(process.env.WEEKLY_AI_AUTO_ENABLED, false),
     weeklyAiCron: process.env.WEEKLY_AI_CRON || '0 7 * * 0',
     weeklyAiAutoPublish: parseBool(process.env.WEEKLY_AI_AUTO_PUBLISH, true),
+    widgetUtilityEnabled: parseBool(process.env.WIDGET_UTILITY_ENABLED, true),
+    widgetTickerEnabled: parseBool(process.env.WIDGET_TICKER_ENABLED, true),
+    footerDonateEnabled: parseBool(process.env.FOOTER_DONATE_ENABLED, true),
+    footerShoutoutEnabled: parseBool(process.env.FOOTER_SHOUTOUT_ENABLED, true),
+    shoutoutTelegramEnabled: parseBool(process.env.SHOUTOUT_TELEGRAM_ENABLED, true),
+    shoutoutTelegramMaxPerHour: Math.max(
+      1,
+      Math.min(30, parseIntSafe(process.env.SHOUTOUT_TELEGRAM_MAX_PER_HOUR, 10)),
+    ),
     readerProfile:
       (process.env.READER_PROFILE || '').trim().slice(0, 1500) || DEFAULT_READER_PROFILE,
     rsshubBaseUrl: (process.env.RSSHUB_BASE_URL || '').trim().replace(/\/+$/, ''),

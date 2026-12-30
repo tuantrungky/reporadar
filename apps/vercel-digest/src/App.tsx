@@ -1158,25 +1158,29 @@ export function App() {
         )}
       </header>
 
-      <UtilityWidgetsBar mode="vercel" maxWidthClass="max-w-[1280px]" />
-      <HotNewsTicker
-        items={hotTickerItems}
-        maxWidthClass="max-w-[1280px]"
-        onSelectItem={(item) => {
-          if (item.kind === 'repo') {
-            const match = [
-              ...(snapshot?.watchlist_items ?? []),
-              ...(snapshot?.top10_goodailist ?? []),
-              ...(snapshot?.featured_analyzed ?? []),
-            ].find((c) => c.full_name === item.id);
-            setRootView('repo');
-            if (match) handleOpenCard(match);
-          } else {
-            setFocusNewsId(item.id);
-            setRootView(item.region === 'vn' ? 'vn' : 'news');
-          }
-        }}
-      />
+      {(snapshot?.ui_flags?.widget_utility ?? true) && (
+        <UtilityWidgetsBar mode="vercel" maxWidthClass="max-w-[1280px]" />
+      )}
+      {(snapshot?.ui_flags?.widget_ticker ?? true) && (
+        <HotNewsTicker
+          items={hotTickerItems}
+          maxWidthClass="max-w-[1280px]"
+          onSelectItem={(item) => {
+            if (item.kind === 'repo') {
+              const match = [
+                ...(snapshot?.watchlist_items ?? []),
+                ...(snapshot?.top10_goodailist ?? []),
+                ...(snapshot?.featured_analyzed ?? []),
+              ].find((c) => c.full_name === item.id);
+              setRootView('repo');
+              if (match) handleOpenCard(match);
+            } else {
+              setFocusNewsId(item.id);
+              setRootView(item.region === 'vn' ? 'vn' : 'news');
+            }
+          }}
+        />
+      )}
 
       <main className="safe-bottom mx-auto max-w-[1280px] space-y-6 px-3 py-4 sm:px-4">
         {rootView === 'interests' ? (
@@ -1518,6 +1522,8 @@ export function App() {
         endpoint="/api/shoutout"
         page={rootView}
         showRssLinks
+        showDonate={snapshot?.ui_flags?.footer_donate ?? true}
+        showShoutout={snapshot?.ui_flags?.footer_shoutout ?? true}
         maxWidthClass="max-w-[1280px]"
       />
 

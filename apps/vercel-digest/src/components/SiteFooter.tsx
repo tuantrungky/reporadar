@@ -35,11 +35,15 @@ export function SiteFooter({
   endpoint = '/api/shoutout',
   page = 'home',
   showRssLinks = false,
+  showDonate = true,
+  showShoutout = true,
   maxWidthClass = 'max-w-[1280px]',
 }: {
   endpoint?: string;
   page?: string;
   showRssLinks?: boolean;
+  showDonate?: boolean;
+  showShoutout?: boolean;
   maxWidthClass?: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -95,9 +99,13 @@ export function SiteFooter({
     }
   };
 
+  const colCount = 1 + (showDonate ? 1 : 0) + (showShoutout ? 1 : 0);
+  const gridColsClass =
+    colCount === 3 ? 'md:grid-cols-3' : colCount === 2 ? 'md:grid-cols-2' : 'md:grid-cols-1';
+
   return (
     <footer className="mt-8 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-      <div className={`mx-auto grid ${maxWidthClass} grid-cols-1 gap-6 px-4 py-6 md:grid-cols-3`}>
+      <div className={`mx-auto grid ${maxWidthClass} grid-cols-1 gap-6 px-4 py-6 ${gridColsClass}`}>
         <div className="space-y-2.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
           <div className="text-[14px] font-semibold text-[var(--text-primary)]">
             © 2026 RepoRadar · Báo sáng Công nghệ
@@ -136,6 +144,7 @@ export function SiteFooter({
           )}
         </div>
 
+        {showDonate && (
         <div className="space-y-2">
           <div className="text-[13px] font-semibold text-[var(--text-primary)]">
             Ủng hộ cà phê (Donate)
@@ -185,7 +194,9 @@ export function SiteFooter({
             </div>
           </div>
         </div>
+        )}
 
+        {showShoutout && (
         <form onSubmit={handleSubmit} className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label
@@ -256,6 +267,7 @@ export function SiteFooter({
             </button>
           </div>
         </form>
+        )}
       </div>
 
       {qrZoom && (

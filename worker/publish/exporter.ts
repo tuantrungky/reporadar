@@ -13,6 +13,7 @@ export interface BuildPublicDigestOptions {
   scheduleTimes?: string[];
   extraSecrets?: string[];
   now?: Date;
+  uiFlags?: PublicDigestSnapshot['ui_flags'];
 }
 
 const PRIVATE_IP_RE =
@@ -403,6 +404,7 @@ export function buildPublicDigestSnapshot(
     watchlist_items,
     top10_goodailist,
     featured_analyzed,
+    ...(options.uiFlags ? { ui_flags: options.uiFlags } : {}),
   };
 
   return PublicDigestSnapshotSchema.parse(snapshot);

@@ -512,22 +512,26 @@ export function App() {
 
       {viewMode !== 'split' && (
         <>
-          <UtilityWidgetsBar mode="nas" maxWidthClass="max-w-[1440px]" />
-          <HotNewsTicker
-            items={hotItems}
-            maxWidthClass="max-w-[1440px]"
-            onSelectItem={(item) => {
-              if (item.kind === 'repo') {
-                setActiveTab('all');
-                setSelectedId(item.id);
-                setViewMode('split');
-                void loadRepos();
-              } else {
-                setPendingNewsClusterId(item.id);
-                setViewMode(item.region === 'vn' ? 'vn_news' : 'news');
-              }
-            }}
-          />
+          {(health?.ui_flags?.widget_utility ?? true) && (
+            <UtilityWidgetsBar mode="nas" maxWidthClass="max-w-[1440px]" />
+          )}
+          {(health?.ui_flags?.widget_ticker ?? true) && (
+            <HotNewsTicker
+              items={hotItems}
+              maxWidthClass="max-w-[1440px]"
+              onSelectItem={(item) => {
+                if (item.kind === 'repo') {
+                  setActiveTab('all');
+                  setSelectedId(item.id);
+                  setViewMode('split');
+                  void loadRepos();
+                } else {
+                  setPendingNewsClusterId(item.id);
+                  setViewMode(item.region === 'vn' ? 'vn_news' : 'news');
+                }
+              }}
+            />
+          )}
         </>
       )}
 
@@ -714,7 +718,13 @@ export function App() {
         </main>
       )}
       {viewMode !== 'split' && (
-        <SiteFooter endpoint="/api/shoutouts" page={viewMode} maxWidthClass="max-w-[1440px]" />
+        <SiteFooter
+          endpoint="/api/shoutouts"
+          page={viewMode}
+          showDonate={health?.ui_flags?.footer_donate ?? true}
+          showShoutout={health?.ui_flags?.footer_shoutout ?? true}
+          maxWidthClass="max-w-[1440px]"
+        />
       )}
       <KnowledgeArchiveModal
         open={showKnowledgeModal}

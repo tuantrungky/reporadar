@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AppConfig } from '../apps/api/src/config.js';
 import { openDatabase } from '../apps/api/src/db.js';
 import { createApiRouter } from '../apps/api/src/routes.js';
+import { UpdateSettingsSchema, updateSettings } from '../apps/api/src/settings.js';
 import {
   fetchMarketSnapshot,
   OZ_PER_LUONG,
@@ -283,6 +284,127 @@ describe('Stage 2: Shoutouts & Hot News API', () => {
       const data = (await res.json()) as { items: Array<{ id: string; kind: string }> };
       expect(data.items.length).toBe(5);
       expect(data.items[0]?.kind).toBe('news');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('validates UI toggle settings, exposes ui_flags on /health, and enforces shoutout anti-flood', async () => {
+    expect(
+      UpdateSettingsSchema.safeParse({
+        WIDGET_UTILITY_ENABLED: false,
+        WIDGET_TICKER_ENABLED: true,
+        FOOTER_DONATE_ENABLED: false,
+        FOOTER_SHOUTOUT_ENABLED: true,
+        SHOUTOUT_TELEGRAM_ENABLED: false,
+        SHOUTOUT_TELEGRAM_MAX_PER_HOUR: 10,
+      }).success,
+    ).toBe(true);
+    expect(UpdateSettingsSchema.safeParse({ SHOUTOUT_TELEGRAM_MAX_PER_HOUR: 0 }).success).toBe(false);
+    expect(UpdateSettingsSchema.safeParse({ SHOUTOUT_TELEGRAM_MAX_PER_HOUR: 31 }).success).toBe(false);
+
+    const db = openDatabase(':memory:');
+    try {
+      const base = makeConfig({
+        telegramBotToken: 'bot123456:TESTTOKEN',
+        telegramChannelId: '@public_channel_must_not_receive_shoutout',
+        telegramAllowedUserId: '',
+      });
+      const api = createApiRouter(db, base);
+
+      updateSettings(db, base, {
+        WIDGET_UTILITY_ENABLED: false,
+        FOOTER_DONATE_ENABLED: false,
+        FOOTER_SHOUTOUT_ENABLED: false,
+      });
+
+      const healthRes = await api.request('/health');
+      expect(healthRes.status).toBe(200);
+      const healthJson = (await healthRes.json()) as {
+        ui_flags: {
+          widget_utility: boolean;
+          widget_ticker: boolean;
+          footer_donate: boolean;
+          footer_shoutout: boolean;
+        };
+      };
+      expect(healthJson.ui_flags).toEqual({
+        widget_utility: false,
+        widget_ticker: true,
+        footer_donate: false,
+        footer_shoutout: false,
+      });
+
+      // Disabled shoutout returns 403
+      const disabledRes = await api.request('/shoutouts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'Test khi tắt' }),
+      });
+      expect(disabledRes.status).toBe(403);
+
+      // Re-enable shoutout
+      updateSettings(db, base, { FOOTER_SHOUTOUT_ENABLED: true });
+
+      // Multi-URL spam rejected with 400
+      const spamRes = await api.request('/shoutouts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'Xem https://a.com va https://b.com' }),
+      });
+      expect(spamRes.status).toBe(400);
+
+      // First valid message succeeds, does NOT send to public TELEGRAM_CHANNEL_ID
+      const firstRes = await api.request('/shoutouts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'Góp ý hợp lệ số 1' }),
+      });
+      expect(firstRes.status).toBe(201);
+      const firstBody = (await firstRes.json()) as {
+        telegram_sent: boolean;
+        telegram_throttled?: string;
+      };
+      expect(firstBody.telegram_sent).toBe(false);
+      expect(firstBody.telegram_throttled).toBe('no_admin_id');
+
+      // Duplicate message within 30 min is deduped cleanly
+      const dupRes = await api.request('/shoutouts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: '  góp ý hợp lệ số 1  ' }),
+      });
+      expect(dupRes.status).toBe(200);
+      expect(((await dupRes.json()) as { duplicate?: boolean }).duplicate).toBe(true);
+
+      // 2nd & 3rd distinct messages succeed, 4th from same IP returns 429
+      expect(
+        (
+          await api.request('/shoutouts', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: 'Góp ý hợp lệ số 2' }),
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        (
+          await api.request('/shoutouts', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: 'Góp ý hợp lệ số 3' }),
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        (
+          await api.request('/shoutouts', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: 'Góp ý hợp lệ số 4' }),
+          })
+        ).status,
+      ).toBe(429);
     } finally {
       db.close();
     }

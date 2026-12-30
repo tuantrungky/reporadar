@@ -278,6 +278,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
   const [weeklyAiAutoEnabled, setWeeklyAiAutoEnabled] = useState(false);
   const [weeklyAiCron, setWeeklyAiCron] = useState('0 7 * * 0');
   const [weeklyAiAutoPublish, setWeeklyAiAutoPublish] = useState(true);
+  const [widgetUtilityEnabled, setWidgetUtilityEnabled] = useState(true);
+  const [widgetTickerEnabled, setWidgetTickerEnabled] = useState(true);
+  const [footerDonateEnabled, setFooterDonateEnabled] = useState(true);
+  const [footerShoutoutEnabled, setFooterShoutoutEnabled] = useState(true);
+  const [shoutoutTelegramEnabled, setShoutoutTelegramEnabled] = useState(true);
+  const [shoutoutTelegramMaxPerHour, setShoutoutTelegramMaxPerHour] = useState(10);
   const [runningWeeklyAi, setRunningWeeklyAi] = useState(false);
   const [weeklyAiFeedback, setWeeklyAiFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [mcpEnabled, setMcpEnabled] = useState(true);
@@ -377,6 +383,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     setWeeklyAiAutoEnabled(Boolean(res.values.WEEKLY_AI_AUTO_ENABLED));
     setWeeklyAiCron(res.values.WEEKLY_AI_CRON ?? '0 7 * * 0');
     setWeeklyAiAutoPublish(res.values.WEEKLY_AI_AUTO_PUBLISH ?? true);
+    setWidgetUtilityEnabled(res.values.WIDGET_UTILITY_ENABLED ?? true);
+    setWidgetTickerEnabled(res.values.WIDGET_TICKER_ENABLED ?? true);
+    setFooterDonateEnabled(res.values.FOOTER_DONATE_ENABLED ?? true);
+    setFooterShoutoutEnabled(res.values.FOOTER_SHOUTOUT_ENABLED ?? true);
+    setShoutoutTelegramEnabled(res.values.SHOUTOUT_TELEGRAM_ENABLED ?? true);
+    setShoutoutTelegramMaxPerHour(res.values.SHOUTOUT_TELEGRAM_MAX_PER_HOUR ?? 10);
     setMcpEnabled(res.values.MCP_ENABLED ?? true);
     setAuthMode(res.values.AUTH_MODE ?? 'none');
     setAuthUser(res.values.AUTH_USER ?? 'admin');
@@ -499,6 +511,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       weeklyAiAutoEnabled !== Boolean(v.WEEKLY_AI_AUTO_ENABLED) ||
       weeklyAiCron.trim() !== (v.WEEKLY_AI_CRON ?? '0 7 * * 0').trim() ||
       weeklyAiAutoPublish !== (v.WEEKLY_AI_AUTO_PUBLISH ?? true) ||
+      widgetUtilityEnabled !== (v.WIDGET_UTILITY_ENABLED ?? true) ||
+      widgetTickerEnabled !== (v.WIDGET_TICKER_ENABLED ?? true) ||
+      footerDonateEnabled !== (v.FOOTER_DONATE_ENABLED ?? true) ||
+      footerShoutoutEnabled !== (v.FOOTER_SHOUTOUT_ENABLED ?? true) ||
+      shoutoutTelegramEnabled !== (v.SHOUTOUT_TELEGRAM_ENABLED ?? true) ||
+      Number(shoutoutTelegramMaxPerHour) !== (v.SHOUTOUT_TELEGRAM_MAX_PER_HOUR ?? 10) ||
       mcpEnabled !== (v.MCP_ENABLED ?? true) ||
       authMode !== (v.AUTH_MODE ?? 'none') ||
       authUser.trim() !== (v.AUTH_USER ?? 'admin').trim() ||
@@ -571,6 +589,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
     weeklyAiAutoEnabled,
     weeklyAiCron,
     weeklyAiAutoPublish,
+    widgetUtilityEnabled,
+    widgetTickerEnabled,
+    footerDonateEnabled,
+    footerShoutoutEnabled,
+    shoutoutTelegramEnabled,
+    shoutoutTelegramMaxPerHour,
     mcpEnabled,
     authMode,
     authUser,
@@ -658,6 +682,12 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         WEEKLY_AI_AUTO_ENABLED: weeklyAiAutoEnabled,
         WEEKLY_AI_CRON: weeklyAiCron.trim(),
         WEEKLY_AI_AUTO_PUBLISH: weeklyAiAutoPublish,
+        WIDGET_UTILITY_ENABLED: widgetUtilityEnabled,
+        WIDGET_TICKER_ENABLED: widgetTickerEnabled,
+        FOOTER_DONATE_ENABLED: footerDonateEnabled,
+        FOOTER_SHOUTOUT_ENABLED: footerShoutoutEnabled,
+        SHOUTOUT_TELEGRAM_ENABLED: shoutoutTelegramEnabled,
+        SHOUTOUT_TELEGRAM_MAX_PER_HOUR: Number(shoutoutTelegramMaxPerHour),
         MCP_ENABLED: mcpEnabled,
         AUTH_MODE: authMode,
         AUTH_USER: authUser.trim() || 'admin',
@@ -1576,7 +1606,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
       )}
 
       {/* Group 4: Notifications & Auth */}
-      {matchSection('thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook') && (
+      {matchSection('thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook widget thoi tiet vang bac usd ticker tin nong donate qr shoutout gop y chong flood') && (
       <CollapsibleSection
         title="Thông báo, Vercel, Telegram & Xác thực"
         description={`Vercel: ${vercelAutoPublish ? 'tự động' : 'thủ công'} · Telegram: ${telegramBroadcastEnabled ? 'bật' : 'tắt'} · Auth: ${settings?.values.AUTH_MODE ?? 'none'}`}
@@ -1585,7 +1615,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
           telegramBroadcastEnabled || vercelAutoPublish ? 'Đang bật' : 'Tắt',
           telegramBroadcastEnabled || vercelAutoPublish,
         )}
-        open={isSectionOpen('notify', 'thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook')}
+        open={isSectionOpen('notify', 'thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook widget thoi tiet vang bac usd ticker tin nong donate qr shoutout gop y chong flood')}
         onToggle={() => toggleSection('notify')}
       >
 
@@ -2048,6 +2078,114 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
             </div>
           )}
         </div>
+
+        <div className="space-y-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                Giao diện công khai, Widgets &amp; Chống spam Shoutout
+              </span>
+              <HelpTip
+                title="Đồng bộ công tắc giao diện"
+                hint="Áp dụng ngay trên NAS sau khi Lưu; trên Vercel sẽ đồng bộ theo lần xuất bản bản tin Repo tiếp theo."
+              />
+            </div>
+            <span className="text-[11px] text-[var(--text-muted)]">NAS tức thì · Vercel theo bản xuất bản</span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={widgetUtilityEnabled}
+                onChange={(e) => {
+                  setWidgetUtilityEnabled(e.target.checked);
+                  markDirty();
+                }}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>Thanh Thời tiết &amp; Vàng/Bạc/USD</span>
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={widgetTickerEnabled}
+                onChange={(e) => {
+                  setWidgetTickerEnabled(e.target.checked);
+                  markDirty();
+                }}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>Thanh Tin nóng xuyên suốt (Top)</span>
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={footerDonateEnabled}
+                onChange={(e) => {
+                  setFooterDonateEnabled(e.target.checked);
+                  markDirty();
+                }}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>Khối Donate QR Vietcombank</span>
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={footerShoutoutEnabled}
+                onChange={(e) => {
+                  setFooterShoutoutEnabled(e.target.checked);
+                  markDirty();
+                }}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>Ô Shoutout góp ý nhanh (200 chữ)</span>
+            </label>
+          </div>
+
+          <div className="space-y-2 border-t border-[var(--border-hairline)] pt-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={shoutoutTelegramEnabled}
+                  onChange={(e) => {
+                    setShoutoutTelegramEnabled(e.target.checked);
+                    markDirty();
+                  }}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+                <span>Chuyển tiếp Shoutout về Telegram riêng (SHOUTOUT_TELEGRAM_ENABLED)</span>
+              </label>
+              <HelpTip
+                title="Bảo vệ chống flood Telegram"
+                hint="Chỉ gửi riêng tới ID admin trong TELEGRAM_ALLOWED_USER_ID (tuyệt đối không gửi ra kênh công khai). Tự chặn trùng 30 phút, tối đa 3 góp ý/15 phút/IP, tối đa 1 link, nghỉ 20s giữa 2 tin và cắt theo trần/giờ."
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="shoutout-tg-max" className="text-[12px] text-[var(--text-secondary)]">
+                Trần thông báo Shoutout Telegram/giờ (1–30):
+              </label>
+              <input
+                id="shoutout-tg-max"
+                type="number"
+                min={1}
+                max={30}
+                value={shoutoutTelegramMaxPerHour}
+                onChange={(e) => {
+                  setShoutoutTelegramMaxPerHour(Number(e.target.value));
+                  markDirty();
+                }}
+                className="num-tabular h-8 w-20 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-center text-[13px] text-[var(--text-primary)]"
+              />
+            </div>
+          </div>
+        </div>
       </CollapsibleSection>
       )}
 
@@ -2507,7 +2645,7 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
         !matchSection('nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses backfill github token') &&
         !matchSection('ai engine strata analyzer chain model concurrency max tokens timeout vision factcheck tu kiem chung') &&
         !matchSection('agent bridge linux host mock http token hermes agy opencode') &&
-        !matchSection('thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook') &&
+        !matchSection('thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook widget thoi tiet vang bac usd ticker tin nong donate qr shoutout gop y chong flood') &&
         !matchSection('tin tuc ai nguon rss youtube reddit nguong ttl kho tho horizon markdown profile') &&
         !matchSection('obsidian vault rest api aissubuntu graph note') &&
         !matchSection('mcp server api agent token claude antigravity') && (

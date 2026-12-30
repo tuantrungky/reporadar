@@ -425,6 +425,12 @@ export function createApiRouter(
     return c.json({
       ...snap,
       integrations,
+      ui_flags: {
+        widget_utility: effective.widgetUtilityEnabled ?? true,
+        widget_ticker: effective.widgetTickerEnabled ?? true,
+        footer_donate: effective.footerDonateEnabled ?? true,
+        footer_shoutout: effective.footerShoutoutEnabled ?? true,
+      },
       schedule_times: formatCronScheduleTimes(effective.syncCron),
       max_analyses_per_run: effective.maxAnalysesPerRun,
       storage: getStorageStats(config.databasePath),
@@ -920,6 +926,12 @@ export function createApiRouter(
     const snapshot = buildPublicDigestSnapshot(db, {
       tz: effective.tz,
       scheduleTimes: formatCronScheduleTimes(effective.syncCron),
+      uiFlags: {
+        widget_utility: effective.widgetUtilityEnabled ?? true,
+        widget_ticker: effective.widgetTickerEnabled ?? true,
+        footer_donate: effective.footerDonateEnabled ?? true,
+        footer_shoutout: effective.footerShoutoutEnabled ?? true,
+      },
       extraSecrets: [
         effective.githubToken,
         effective.agentBridgeToken,
@@ -969,6 +981,12 @@ export function createApiRouter(
     const snapshot = buildPublicDigestSnapshot(db, {
       tz: effective.tz,
       scheduleTimes: formatCronScheduleTimes(effective.syncCron),
+      uiFlags: {
+        widget_utility: effective.widgetUtilityEnabled ?? true,
+        widget_ticker: effective.widgetTickerEnabled ?? true,
+        footer_donate: effective.footerDonateEnabled ?? true,
+        footer_shoutout: effective.footerShoutoutEnabled ?? true,
+      },
       extraSecrets: [
         effective.githubToken,
         effective.agentBridgeToken,
@@ -1619,11 +1637,15 @@ export function createApiRouter(
 
   api.post('/shoutouts', async (c) => {
     const effective = getEffectiveConfig(db, config);
+    if (effective.footerShoutoutEnabled === false) {
+      return c.json({ ok: false, error: 'Ô góp ý nhanh hiện đang tắt trong Cài đặt.' }, 403);
+    }
+
     const ip = extractClientIp(c, { trustProxy: Boolean(effective.trustProxy) });
     const now = Date.now();
-    const prevHits = (shoutoutRateHits.get(ip) ?? []).filter((t) => now - t < 10 * 60_000);
-    if (prevHits.length >= 5) {
-      return c.json({ ok: false, error: 'Bạn gửi quá nhanh. Vui lòng thử lại sau ít phút.' }, 429);
+    const prevHits = (shoutoutRateHits.get(ip) ?? []).filter((t) => now - t < 15 * 60_000);
+    if (prevHits.length >= 3) {
+      return c.json({ ok: false, error: 'Bạn gửi quá nhanh (tối đa 3 góp ý / 15 phút).' }, 429);
     }
 
     const body = await c.req.json().catch(() => null);
@@ -1639,14 +1661,31 @@ export function createApiRouter(
       return c.json({ ok: true, id: 'ignored', telegram_sent: false });
     }
 
+    const author = parsed.data.author?.trim() || 'Ẩn danh';
+    const message = parsed.data.message.trim();
+    const page = parsed.data.page?.trim() || null;
+
+    const urlCount = (message.match(/(?:https?:\/\/|t\.me\/)/gi) ?? []).length;
+    if (urlCount > 1) {
+      return c.json({ ok: false, error: 'Góp ý không được chứa quá 1 liên kết.' }, 400);
+    }
+
+    // Dedupe identical message within 30 minutes
+    const dedupeCutoffIso = new Date(now - 30 * 60_000).toISOString();
+    const dupRow = db
+      .prepare(
+        `SELECT id FROM shoutouts WHERE LOWER(TRIM(message)) = LOWER(TRIM(?)) AND created_at >= ? LIMIT 1`,
+      )
+      .get(message, dedupeCutoffIso) as { id: string } | undefined;
+    if (dupRow) {
+      return c.json({ ok: true, id: dupRow.id, duplicate: true, telegram_sent: false });
+    }
+
     prevHits.push(now);
     shoutoutRateHits.set(ip, prevHits);
 
     const id = `sh-${crypto.randomUUID().slice(0, 10)}`;
-    const author = parsed.data.author?.trim() || 'Ẩn danh';
-    const message = parsed.data.message.trim();
-    const page = parsed.data.page?.trim() || null;
-    const createdAt = new Date().toISOString();
+    const createdAt = new Date(now).toISOString();
 
     db.prepare(
       `INSERT INTO shoutouts (id, author, message, source, page, created_at)
@@ -1654,25 +1693,56 @@ export function createApiRouter(
     ).run(id, author, message, page, createdAt);
 
     let telegramSent = false;
+    let telegramThrottled: 'disabled' | 'no_admin_id' | 'hourly_cap' | 'cooldown' | null = null;
     const botToken = (effective.telegramBotToken ?? '').trim();
-    const firstAllowed = (effective.telegramAllowedUserId ?? '')
+    // Never fall back to public TELEGRAM_CHANNEL_ID for private reader shoutouts
+    const adminChatId = (effective.telegramAllowedUserId ?? '')
       .split(',')
       .map((s) => s.trim())
       .find(Boolean);
-    const targetChatId = firstAllowed || (effective.telegramChannelId ?? '').trim();
-    if (botToken && targetChatId) {
-      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const html = [
-        '<b>Góp ý nhanh (RepoRadar NAS)</b>',
-        `Từ: <b>${esc(author)}</b>${page ? ` · mục ${esc(page)}` : ''}`,
-        '',
-        esc(message),
-      ].join('\n');
-      const tg = await sendTelegramBroadcast({ botToken, channelId: targetChatId, html });
-      telegramSent = tg.ok;
+
+    if (effective.shoutoutTelegramEnabled === false) {
+      telegramThrottled = 'disabled';
+    } else if (!botToken || !adminChatId) {
+      telegramThrottled = 'no_admin_id';
+    } else {
+      const hourCutoffIso = new Date(now - 60 * 60_000).toISOString();
+      const recent = db
+        .prepare(
+          `SELECT COUNT(*) AS cnt, MAX(created_at) AS latest
+           FROM shoutouts
+           WHERE created_at >= ? AND id != ?`,
+        )
+        .get(hourCutoffIso, id) as { cnt: number; latest: string | null } | undefined;
+      const recentCnt = recent?.cnt ?? 0;
+      const maxPerHour = Math.max(1, Math.min(30, effective.shoutoutTelegramMaxPerHour ?? 10));
+      const lastMs = recent?.latest ? Date.parse(recent.latest) : 0;
+
+      if (recentCnt >= maxPerHour) {
+        telegramThrottled = 'hourly_cap';
+      } else if (lastMs > 0 && now - lastMs < 20_000) {
+        telegramThrottled = 'cooldown';
+      } else {
+        const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const capNote =
+          recentCnt + 1 === maxPerHour
+            ? `\n\n<i>(Đã đạt giới hạn ${maxPerHour} thông báo/giờ — góp ý thêm sẽ chỉ lưu DB.)</i>`
+            : '';
+        const html = [
+          '<b>Góp ý nhanh (RepoRadar NAS)</b>',
+          `Từ: <b>${esc(author)}</b>${page ? ` · mục ${esc(page)}` : ''}`,
+          '',
+          esc(message) + capNote,
+        ].join('\n');
+        const tg = await sendTelegramBroadcast({ botToken, channelId: adminChatId, html });
+        telegramSent = tg.ok;
+      }
     }
 
-    return c.json({ ok: true, id, telegram_sent: telegramSent }, 201);
+    return c.json(
+      { ok: true, id, telegram_sent: telegramSent, ...(telegramThrottled ? { telegram_throttled: telegramThrottled } : {}) },
+      201,
+    );
   });
 
   api.delete('/shoutouts/:id', (c) => {

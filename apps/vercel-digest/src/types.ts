@@ -125,6 +125,12 @@ export interface PublicDigestSnapshot {
   watchlist_items: PublicDigestRepoCard[];
   top10_goodailist: PublicDigestRepoCard[];
   featured_analyzed: PublicDigestRepoCard[];
+  ui_flags?: {
+    widget_utility: boolean;
+    widget_ticker: boolean;
+    footer_donate: boolean;
+    footer_shoutout: boolean;
+  };
 }
 
 export interface PublicDigestEditionSummary {
