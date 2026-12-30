@@ -119,31 +119,34 @@ export function useDrawerBackTrap({
     setDragOffsetX(0);
     setIsDragging(false);
 
+    let wentBack = false;
     if (pushedRef.current) {
       pushedRef.current = false;
       const state = window.history.state as DrawerHistoryState | null;
       if (state?.radarDrawerKey) {
-        window.history.back();
-        // Safety fallback: if a WebKit standalone PWA stalls history.back(), close anyway.
-        window.setTimeout(() => {
-          onCloseRef.current();
-          closingRef.current = false;
-        }, 260);
-        return;
+        wentBack = true;
+        try {
+          window.history.back();
+        } catch {
+          wentBack = false;
+        }
       }
     }
 
-    try {
-      const nextUrl = buildUrlWithParams(window.location.href, {
-        [urlParam]: null,
-      });
-      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (nextUrl !== currentUrl) {
-        window.history.replaceState(null, '', nextUrl);
+    if (!wentBack) {
+      try {
+        const nextUrl = buildUrlWithParams(window.location.href, {
+          [urlParam]: null,
+        });
+        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        if (nextUrl !== currentUrl) {
+          window.history.replaceState(null, '', nextUrl);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
+
     onCloseRef.current();
     closingRef.current = false;
   }, [urlParam]);

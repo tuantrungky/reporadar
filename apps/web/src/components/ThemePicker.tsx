@@ -131,10 +131,10 @@ export function ThemePicker() {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={`Chọn giao diện đọc (đang dùng ${currentOpt.label})`}
-        className="radar-transition-surface inline-flex h-10 w-10 sm:h-8 sm:w-auto items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] sm:px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        className="radar-transition-surface inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:h-8 lg:w-auto lg:px-2.5"
       >
         <ThemeIcon pref={pref} />
-        <span className="hidden sm:inline">{currentOpt.label}</span>
+        <span className="hidden whitespace-nowrap lg:inline">{currentOpt.label}</span>
       </button>
 
       {open && (

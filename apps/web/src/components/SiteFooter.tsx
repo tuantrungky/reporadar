@@ -208,7 +208,7 @@ export function SiteFooter({
             onChange={(e) => setAuthor(e.target.value)}
             placeholder="Tên / biệt danh (tùy chọn)"
             aria-label="Tên hoặc biệt danh"
-            className="h-8 w-full rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            className="h-11 md:h-8 w-full rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[16px] lg:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
 
           <input
@@ -232,7 +232,7 @@ export function SiteFooter({
               if (status) setStatus(null);
             }}
             placeholder="Nhắn nhanh, báo lỗi hoặc đề xuất nguồn tin mới (tối đa 200 chữ)..."
-            className="w-full resize-none rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-2 text-[13px] leading-snug text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            className="w-full resize-none rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-2 text-[16px] lg:text-[13px] leading-snug text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
 
           <div className="flex items-center justify-between gap-2">
@@ -252,7 +252,7 @@ export function SiteFooter({
               type="submit"
               data-cta-anchor="shoutout-submit"
               disabled={submitting || message.trim().length < 2}
-              className="radar-transition-surface inline-flex h-10 sm:h-8 shrink-0 items-center gap-1.5 rounded-[7px] bg-[var(--btn-primary-bg)] px-3.5 sm:px-3 text-[12.5px] sm:text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-45"
+              className="radar-transition-surface inline-flex h-11 md:h-8 shrink-0 items-center gap-1.5 rounded-[7px] bg-[var(--btn-primary-bg)] px-4 md:px-3 text-[13px] md:text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-45"
             >
               {submitting ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
               <span>Gửi</span>
@@ -280,9 +280,9 @@ export function SiteFooter({
                 type="button"
                 onClick={() => setQrZoom(false)}
                 aria-label="Đóng QR"
-                className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
               >
-                <X size={14} />
+                <X size={16} />
               </button>
             </div>
             <div className="mx-auto w-fit rounded-[10px] bg-white p-2">

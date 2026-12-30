@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useDrawerBackTrap } from '../../hooks/useDrawerBackTrap';
+import { useSwipeToDismiss } from '../../hooks/useSwipeToDismiss';
 import { EditorialMedia } from './EditorialMedia';
 import type {
   WeeklyInfographicSnapshot,
@@ -561,6 +562,10 @@ export function WeeklyInfographicDrawer({
     onClose,
   });
 
+  const { panelStyleY, handleProps: dismissHandleProps } = useSwipeToDismiss({
+    onDismiss: requestClose,
+  });
+
   useEffect(() => {
     if (!open) return;
     setProgress(0);
@@ -584,9 +589,9 @@ export function WeeklyInfographicDrawer({
       role="dialog"
       aria-modal="true"
       aria-label={`Infographic tuần - ${ed.tab_label}`}
-      style={panelStyle}
+      style={panelStyleY ?? panelStyle}
       {...swipeHandlers}
-      className="fixed inset-0 z-50 flex touch-pan-y flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+      className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     >
       {/* Reading progress bar */}
       <div className="h-[3px] w-full shrink-0 bg-[var(--bg-raised)]">
@@ -596,15 +601,18 @@ export function WeeklyInfographicDrawer({
         />
       </div>
 
-      {/* Sticky reader header */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 sm:px-6">
+      {/* Sticky reader header (supports swipe-down drag to close on touch) */}
+      <header
+        {...dismissHandleProps}
+        className="flex min-h-[56px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 sm:px-6"
+      >
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={requestClose}
-            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+            className="inline-flex h-11 md:h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
           >
-            <ArrowLeft size={14} />
+            <ArrowLeft size={15} />
             <span>Quay lại</span>
           </button>
           <span className="truncate text-xs text-[var(--text-muted)]">
@@ -624,19 +632,20 @@ export function WeeklyInfographicDrawer({
               type="button"
               disabled={generating}
               onClick={onGenerateAi}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-xs font-medium text-[var(--accent-text)] disabled:opacity-50"
+              aria-label="Biên tập AI"
+              className="inline-flex h-11 w-11 md:h-9 md:w-auto cursor-pointer items-center justify-center gap-1.5 rounded-[8px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] md:px-2.5 text-xs font-medium text-[var(--accent-text)] disabled:opacity-50"
             >
-              {generating ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-              <span className="hidden sm:inline">{generating ? 'Đang biên tập…' : 'Biên tập AI'}</span>
+              {generating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+              <span className="hidden md:inline">{generating ? 'Đang biên tập…' : 'Biên tập AI'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={requestClose}
             aria-label="Đóng"
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-11 w-11 md:h-9 md:w-9 cursor-pointer items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
-            <X size={16} />
+            <X size={18} />
           </button>
         </div>
       </header>
