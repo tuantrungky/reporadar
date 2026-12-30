@@ -1775,6 +1775,7 @@ export function createApiRouter(
     const now = Date.now();
     const prevHits = (shoutoutRateHits.get(ip) ?? []).filter((t) => now - t < 15 * 60_000);
     if (prevHits.length >= 3) {
+      c.header('Retry-After', '900');
       return c.json({ ok: false, error: 'Bạn gửi quá nhanh (tối đa 3 góp ý / 15 phút).' }, 429);
     }
 

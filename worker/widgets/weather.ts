@@ -16,6 +16,7 @@ export interface WeatherSnapshot {
   condition_vi: string;
   icon: 'sun' | 'moon' | 'partly-cloudy' | 'cloud' | 'fog' | 'rain' | 'storm';
   is_day: boolean;
+  stale?: boolean;
 }
 
 export interface FetchWeatherOptions {
@@ -32,6 +33,7 @@ export interface FetchWeatherOptions {
 }
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
+const STALE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 64;
 
 const DEFAULT_LOCATION = {
@@ -49,6 +51,12 @@ interface CacheEntry {
 }
 
 const weatherCache = new Map<string, CacheEntry>();
+const staleWeatherCache = new Map<string, CacheEntry>();
+
+export function resetWeatherCache(): void {
+  weatherCache.clear();
+  staleWeatherCache.clear();
+}
 
 export function describeWmoCodeVi(
   code: number,
@@ -296,6 +304,20 @@ function readCache(key: string, now: number): WeatherSnapshot | null {
   return hit.snapshot;
 }
 
+function staleKey(lat: number, lon: number): string {
+  return `${lat.toFixed(1)},${lon.toFixed(1)}`;
+}
+
+function readStale(key: string, now: number): WeatherSnapshot | null {
+  const hit = staleWeatherCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= now) {
+    staleWeatherCache.delete(key);
+    return null;
+  }
+  return { ...hit.snapshot, stale: true };
+}
+
 function writeCache(key: string, snapshot: WeatherSnapshot, ttlMs: number, now: number): void {
   if (ttlMs <= 0) return;
   if (weatherCache.size >= MAX_CACHE_ENTRIES) {
@@ -303,6 +325,12 @@ function writeCache(key: string, snapshot: WeatherSnapshot, ttlMs: number, now: 
     if (!oldest.done) weatherCache.delete(oldest.value);
   }
   weatherCache.set(key, { expiresAt: now + ttlMs, snapshot });
+  const sKey = staleKey(snapshot.lat, snapshot.lon);
+  if (staleWeatherCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = staleWeatherCache.keys().next();
+    if (!oldest.done) staleWeatherCache.delete(oldest.value);
+  }
+  staleWeatherCache.set(sKey, { expiresAt: now + STALE_TTL_MS, snapshot });
 }
 
 export async function fetchWeatherSnapshot(
@@ -369,6 +397,7 @@ export async function fetchWeatherSnapshot(
   }
 
   const key = cacheKey(lat, lon, city);
+  const sKey = staleKey(lat, lon);
   if (!force) {
     const cached = readCache(key, now);
     if (cached) return cached;
@@ -383,8 +412,10 @@ export async function fetchWeatherSnapshot(
 
   let data: OpenMeteoResponse;
   try {
-    data = await fetchJson<OpenMeteoResponse>(url, 5000, fetchImpl);
+    data = await fetchJson<OpenMeteoResponse>(url, 4000, fetchImpl);
   } catch (err) {
+    const fallback = readStale(sKey, now);
+    if (fallback) return fallback;
     const reason = err instanceof Error ? err.message : String(err);
     throw new Error(`Không lấy được thời tiết từ Open-Meteo: ${reason}`);
   }

@@ -96,6 +96,7 @@ export interface WidgetWeatherData {
   condition_vi: string;
   icon: 'sun' | 'moon' | 'partly-cloudy' | 'cloud' | 'fog' | 'rain' | 'storm';
   is_day: boolean;
+  stale?: boolean;
 }
 
 const GPS_STORAGE_KEY = 'reporadar_weather_gps';
@@ -348,7 +349,7 @@ export function UtilityWidgetsBar({
             onClick={() => setWeatherOpen((o) => !o)}
             aria-expanded={weatherOpen}
             title="Xem chi tiết thời tiết & đổi vị trí"
-            className="radar-transition-surface inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+            className="radar-transition-surface inline-flex h-9 sm:h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
           >
             {weather ? (
               <>
@@ -382,6 +383,7 @@ export function UtilityWidgetsBar({
                       </div>
                       <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                         {weather.condition_vi} · {locationSourceLabel(weather.location_source)}
+                        {weather.stale ? ' · Dữ liệu lưu tạm' : ''}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">

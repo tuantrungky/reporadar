@@ -1,6 +1,10 @@
 import { getCachedMarketSnapshot } from './_lib/market.js';
 import { fetchWeatherSnapshot } from './_lib/weather.js';
 
+export interface WidgetsHandlerDeps {
+  fetchImpl?: typeof fetch;
+}
+
 function json(body: unknown, status: number, cacheControl: string): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -20,23 +24,26 @@ function safeDecode(raw: string | null): string | undefined {
   }
 }
 
-export async function GET(request: Request): Promise<Response> {
+export async function handleWidgetsRequest(
+  request: Request,
+  deps: WidgetsHandlerDeps = {},
+): Promise<Response> {
   const url = new URL(request.url);
   const type = (url.searchParams.get('type') || '').trim().toLowerCase();
   const force = url.searchParams.get('refresh') === '1';
 
   if (type === 'market') {
     try {
-      const data = await getCachedMarketSnapshot({ force });
+      const data = await getCachedMarketSnapshot({ force, fetchImpl: deps.fetchImpl });
       return json(
         data,
         200,
         force ? 'no-store' : 'public, s-maxage=600, stale-while-revalidate=900',
       );
-    } catch (err) {
+    } catch {
       return json(
-        { error: err instanceof Error ? err.message : 'Không tải được dữ liệu thị trường.' },
-        502,
+        { available: false, retryable: true, error: 'Tạm thời chưa cập nhật được dữ liệu thị trường.' },
+        200,
         'no-store',
       );
     }
@@ -83,16 +90,26 @@ export async function GET(request: Request): Promise<Response> {
         clientIp,
         locationSource,
         force,
+        fetchImpl: deps.fetchImpl,
       });
-      return json(data, 200, force ? 'no-store' : 'private, max-age=300');
-    } catch (err) {
+      const cacheHeader = force
+        ? 'no-store'
+        : locationSource === 'gps'
+          ? 'private, max-age=300'
+          : 'public, s-maxage=300, stale-while-revalidate=1800';
+      return json(data, 200, cacheHeader);
+    } catch {
       return json(
-        { error: err instanceof Error ? err.message : 'Không tải được dữ liệu thời tiết.' },
-        502,
+        { available: false, retryable: true, error: 'Tạm thời chưa cập nhật được thời tiết.' },
+        200,
         'no-store',
       );
     }
   }
 
   return json({ error: 'Invalid type parameter (expected market or weather)' }, 400, 'no-store');
+}
+
+export async function GET(request: Request): Promise<Response> {
+  return handleWidgetsRequest(request);
 }

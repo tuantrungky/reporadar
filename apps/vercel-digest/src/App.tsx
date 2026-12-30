@@ -30,6 +30,7 @@ import { RepoThumbnail } from './components/RepoThumbnail';
 import { SiteFooter } from './components/SiteFooter';
 import { ThemePicker } from './components/ThemePicker';
 import { UtilityWidgetsBar } from './components/UtilityWidgetsBar';
+import { buildMorningFilteredList, normalizeVi } from './lib/search';
 import {
   WeeklyInfographicBanner,
   WeeklyInfographicDrawer,
@@ -116,9 +117,20 @@ export function App() {
     }
     return 'latest';
   });
+  const [isNotFound, setIsNotFound] = useState<boolean>(() => {
+    try {
+      const p = window.location.pathname;
+      return p !== '/' && p !== '/index.html';
+    } catch {
+      return false;
+    }
+  });
   const [snapshot, setSnapshot] = useState<PublicDigestSnapshot | null>(null);
+  const [resolvedDate, setResolvedDate] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const editionSeqRef = useRef(0);
+  const editionAbortRef = useRef<AbortController | null>(null);
 
   const [drawerCard, setDrawerCard] = useState<PublicDigestRepoCard | null>(null);
   const [openedViaDeepLink, setOpenedViaDeepLink] = useState(false);
@@ -156,9 +168,31 @@ export function App() {
     return 'morning';
   });
   const [filterOpen, setFilterOpen] = useState(false);
-  const [artifactType, setArtifactType] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<SortKey>('editorial');
+  const [artifactType, setArtifactType] = useState<string>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('type')?.trim() || '';
+    } catch {
+      return '';
+    }
+  });
+  const [searchQuery, setSearchQuery] = useState<string>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('q') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [sortBy, setSortBy] = useState<SortKey>(() => {
+    try {
+      const s = new URLSearchParams(window.location.search).get('sort');
+      if (s === 'fit' || s === 'rank' || s === 'stars' || s === 'stars_1d' || s === 'stars_7d' || s === 'newest' || s === 'editorial') {
+        return s;
+      }
+    } catch {
+      // ignore
+    }
+    return 'editorial';
+  });
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [pageSize, setPageSize] = useState<PageSizeOption>(readStoredPageSize);
   const [page, setPage] = useState(1);
@@ -333,20 +367,83 @@ export function App() {
     };
   }, [filterOpen, openScoreHelpKey]);
 
+  useEffect(() => {
+    if (!isNotFound) return;
+    let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    const prev = meta?.getAttribute('content') ?? null;
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.setAttribute('name', 'robots');
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute('content', 'noindex, nofollow');
+    return () => {
+      if (meta && prev !== null) meta.setAttribute('content', prev);
+    };
+  }, [isNotFound]);
+
+  useEffect(() => {
+    if (isNotFound) return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (rootView !== 'repo') params.set('view', rootView);
+      else params.delete('view');
+
+      if (selectedDate !== 'latest') params.set('date', selectedDate);
+      else params.delete('date');
+
+      if (rootView === 'repo' && activeTab !== 'morning') params.set('filter', activeTab);
+      else params.delete('filter');
+
+      const q = searchQuery.trim();
+      if (rootView === 'repo' && q) params.set('q', q);
+      else params.delete('q');
+
+      if (rootView === 'repo' && artifactType) params.set('type', artifactType);
+      else params.delete('type');
+
+      if (rootView === 'repo' && sortBy !== 'editorial') params.set('sort', sortBy);
+      else params.delete('sort');
+
+      const qs = params.toString();
+      const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+      const curUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextUrl !== curUrl) {
+        window.history.replaceState(null, '', nextUrl);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activeTab, artifactType, isNotFound, rootView, searchQuery, selectedDate, sortBy]);
+
   const loadEdition = useCallback(async (dateParam: string) => {
+    const seq = ++editionSeqRef.current;
+    editionAbortRef.current?.abort();
+    const ac = new AbortController();
+    editionAbortRef.current = ac;
+
     setLoading(true);
     setErrorMsg(null);
     try {
       const qs = dateParam === 'latest' ? '' : `?date=${encodeURIComponent(dateParam)}`;
-      const res = await fetch(`/api/edition${qs}`);
+      const res = await fetch(`/api/edition${qs}`, { signal: ac.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as EditionResponse;
+      if (seq !== editionSeqRef.current) return;
       setSnapshot(data.edition);
+      setResolvedDate(dateParam);
     } catch (err) {
+      if (ac.signal.aborted || seq !== editionSeqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : 'Không tải được số báo.');
     } finally {
-      setLoading(false);
+      if (seq === editionSeqRef.current) setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      editionAbortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -389,10 +486,12 @@ export function App() {
   const matchesFilters = useCallback(
     (card: PublicDigestRepoCard) => {
       if (artifactType && card.artifact_type !== artifactType) return false;
-      const q = searchQuery.trim().toLowerCase();
+      const q = normalizeVi(searchQuery.trim());
       if (q) {
         const editorial = resolveEditorialV2(card);
-        const hay = `${card.full_name} ${editorial.headline} ${editorial.summary} ${card.description} ${translateArtifactType(card.artifact_type)}`.toLowerCase();
+        const hay = normalizeVi(
+          `${card.full_name} ${editorial.headline} ${editorial.summary} ${card.description} ${translateArtifactType(card.artifact_type)}`,
+        );
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -469,22 +568,25 @@ export function App() {
     setPage(1);
   }, []);
 
+  const hasActiveFilter = Boolean(searchQuery.trim() || artifactType || sortBy !== 'editorial');
+  const activeFilterCount =
+    (searchQuery.trim() ? 1 : 0) + (artifactType ? 1 : 0) + (sortBy !== 'editorial' ? 1 : 0);
+
   const morningFilteredAll = useMemo(() => {
     if (!snapshot) return [];
-    const map = new Map<string, PublicDigestRepoCard>();
-    for (const c of [...snapshot.watchlist_items, ...snapshot.top10_goodailist, ...snapshot.featured_analyzed]) {
-      const k = c.full_name.toLowerCase();
-      if (!map.has(k)) map.set(k, c);
-    }
-    const base = Array.from(map.values()).filter(matchesFilters);
-    if (sortBy === 'editorial') {
-      const morningSet = new Set(morningFive.map((m) => m.full_name.toLowerCase()));
-      return base
-        .filter((c) => !morningSet.has(c.full_name.toLowerCase()))
-        .sort(sortCards('newest', 'desc'));
-    }
-    return base.sort(sortCards(sortBy, sortOrder));
-  }, [matchesFilters, morningFive, snapshot, sortBy, sortOrder]);
+    const effectiveSort = sortBy === 'editorial' ? 'newest' : sortBy;
+    const effectiveOrder = sortBy === 'editorial' ? 'desc' : sortOrder;
+    return buildMorningFilteredList({
+      watchlist: snapshot.watchlist_items,
+      top10: snapshot.top10_goodailist,
+      featured: snapshot.featured_analyzed,
+      morningFive,
+      matches: matchesFilters,
+      hasActiveFilter,
+      sortBy,
+      sortFn: sortCards(effectiveSort, effectiveOrder),
+    });
+  }, [hasActiveFilter, matchesFilters, morningFive, snapshot, sortBy, sortOrder]);
 
   const slicePage = useCallback(
     (list: PublicDigestRepoCard[]) => {
@@ -495,10 +597,6 @@ export function App() {
     },
     [page, pageSize],
   );
-
-  const hasActiveFilter = Boolean(searchQuery.trim() || artifactType || sortBy !== 'editorial');
-  const activeFilterCount =
-    (searchQuery.trim() ? 1 : 0) + (artifactType ? 1 : 0) + (sortBy !== 'editorial' ? 1 : 0);
 
   const renderScoreButton = (card: PublicDigestRepoCard, scopeKey: string) => {
     if (!card.has_analysis || card.fit_score === null) return null;
@@ -825,6 +923,39 @@ export function App() {
     { key: 'top10', label: 'Top 10', count: top10.length },
     { key: 'featured', label: 'Nổi bật', count: featured.length },
   ];
+
+  if (isNotFound) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 text-center text-[var(--text-primary)]">
+        <div className="max-w-md space-y-4 rounded-[14px] border border-[var(--border-strong)] bg-[var(--bg-card)] p-6 shadow-sm">
+          <div className="flex justify-center">
+            <BrandLogo size={44} />
+          </div>
+          <div className="num-tabular text-[40px] font-bold leading-none text-[var(--accent-text)]">
+            404
+          </div>
+          <h1 className="text-[18px] font-semibold">Không tìm thấy trang này</h1>
+          <p className="text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
+            Đường dẫn bạn truy cập không tồn tại hoặc đã được thay đổi trên Radar Công Nghệ (T-Radar).
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                window.history.pushState(null, '', '/');
+              } catch {
+                // ignore
+              }
+              setIsNotFound(false);
+            }}
+            className="radar-transition-surface inline-flex h-10 items-center justify-center rounded-[8px] bg-[var(--btn-primary-bg)] px-4 text-[13px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]"
+          >
+            Về trang chủ Radar Công Nghệ
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -1235,9 +1366,9 @@ export function App() {
             onSelectFocusId={(id) => setFocusNewsId(id)}
             onClearFocusId={() => setFocusNewsId(null)}
           />
-        ) : loading && !snapshot ? (
+        ) : (loading && (!snapshot || resolvedDate !== selectedDate)) ? (
           <div className="border-b border-[var(--border-hairline)] py-10 text-center text-[13px] text-[var(--text-muted)]">
-            Đang tải số báo mới nhất…
+            Đang tải số báo…
           </div>
         ) : errorMsg ? (
           <div className="rounded-[10px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] p-4 text-[13px] text-[var(--sem-danger)]">

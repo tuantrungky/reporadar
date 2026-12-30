@@ -14,6 +14,7 @@ export function BackToTopButton({
   label = 'Lên đầu trang',
 }: BackToTopButtonProps) {
   const [visible, setVisible] = useState(false);
+  const [obscuredByCta, setObscuredByCta] = useState(false);
 
   useEffect(() => {
     const el = containerRef?.current ?? null;
@@ -26,7 +27,38 @@ export function BackToTopButton({
     return () => target.removeEventListener('scroll', onScroll);
   }, [containerRef]);
 
-  if (!visible) return null;
+  useEffect(() => {
+    if (containerRef || typeof IntersectionObserver === 'undefined') {
+      setObscuredByCta(false);
+      return;
+    }
+    let observer: IntersectionObserver | null = null;
+    const attach = () => {
+      const anchor = document.querySelector('[data-cta-anchor="shoutout-submit"]');
+      if (!anchor) return false;
+      observer = new IntersectionObserver(
+        (entries) => {
+          setObscuredByCta(entries.some((entry) => entry.isIntersecting));
+        },
+        { threshold: 0.05 },
+      );
+      observer.observe(anchor);
+      return true;
+    };
+    if (!attach()) {
+      const mo = new MutationObserver(() => {
+        if (attach()) mo.disconnect();
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+      return () => {
+        mo.disconnect();
+        observer?.disconnect();
+      };
+    }
+    return () => observer?.disconnect();
+  }, [containerRef]);
+
+  if (!visible || obscuredByCta) return null;
 
   const scrollToTop = () => {
     const prefersReduced =

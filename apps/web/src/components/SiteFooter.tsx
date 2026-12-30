@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Copy, Heart, Loader2, Rss, Send, X } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { copyTextToClipboard } from '../utils/clipboard';
@@ -33,6 +33,15 @@ export function SiteFooter({
   const [website, setWebsite] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!qrZoom) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQrZoom(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [qrZoom]);
 
   const handleCopyAccount = () => {
     void copyTextToClipboard(VCB_ACCOUNT).then((ok) => {
@@ -83,7 +92,7 @@ export function SiteFooter({
 
   return (
     <footer className="mt-8 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-      <div className={`mx-auto grid ${maxWidthClass} grid-cols-1 gap-6 px-4 py-6 ${gridColsClass}`}>
+      <div className={`mx-auto grid ${maxWidthClass} grid-cols-1 gap-6 px-4 pt-6 pb-[calc(env(safe-area-inset-bottom,0px)+76px)] md:pb-6 ${gridColsClass}`}>
         {/* Col 1: Copyright & Thank you */}
         <div className="space-y-2.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text-primary)]">
@@ -170,7 +179,7 @@ export function SiteFooter({
               </div>
               <div className="font-semibold text-[var(--text-primary)]">{VCB_NAME}</div>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Mọi sự đóng góp đều rất trân trọng.
+                Đóng góp duy trì hạ tầng — hoàn toàn độc lập với điểm số và xếp hạng.
               </p>
             </div>
           </div>
@@ -237,12 +246,13 @@ export function SiteFooter({
               }`}
               title={status?.text}
             >
-              {status ? status.text : 'Gửi riêng tới tác giả (lưu DB & Telegram)'}
+              {status ? status.text : 'Gửi riêng tới tác giả · Không công khai'}
             </span>
             <button
               type="submit"
+              data-cta-anchor="shoutout-submit"
               disabled={submitting || message.trim().length < 2}
-              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[7px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-45"
+              className="radar-transition-surface inline-flex h-10 sm:h-8 shrink-0 items-center gap-1.5 rounded-[7px] bg-[var(--btn-primary-bg)] px-3.5 sm:px-3 text-[12.5px] sm:text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-45"
             >
               {submitting ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
               <span>Gửi</span>

@@ -24,6 +24,7 @@ import type {
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { NewsDetailDrawer } from './NewsDetailDrawer';
 import { SafeMediaImage } from './SafeMediaImage';
+import { normalizeVi } from '../lib/search';
 import {
   WeeklyInfographicBanner,
   WeeklyInfographicDrawer,
@@ -335,7 +336,7 @@ export function NewsTab({
   }, [regionClusters]);
 
   const filteredClusters = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = normalizeVi(searchQuery.trim());
     const filtered = regionClusters.filter((c) => {
       if (mediaFilter !== 'all' && c.primary_media_type !== mediaFilter) return false;
       if (kindFilter !== 'all' && !c.source_links.some((s) => s.kind === kindFilter)) return false;
@@ -344,7 +345,9 @@ export function NewsTab({
         return false;
       }
       if (q) {
-        const hay = `${c.headline_vi} ${c.summary_vi} ${c.takeaway_vi} ${c.category} ${(c.tags ?? []).join(' ')}`.toLowerCase();
+        const hay = normalizeVi(
+          `${c.headline_vi} ${c.summary_vi} ${c.takeaway_vi} ${c.category} ${(c.tags ?? []).join(' ')}`,
+        );
         if (!hay.includes(q)) return false;
       }
       return true;

@@ -96,7 +96,7 @@ export function HorizontalScrollStrip({
       <Tag
         ref={scrollerRef}
         aria-label={ariaLabel}
-        className={`scrollbar-none flex flex-nowrap items-center overflow-x-auto scroll-smooth ${innerClassName}`}
+        className={`scrollbar-none flex flex-nowrap items-center overflow-x-auto scroll-smooth ${canRight ? 'pr-10' : ''} ${innerClassName}`}
       >
         {children}
       </Tag>
@@ -111,7 +111,7 @@ export function HorizontalScrollStrip({
             aria-label="Cuộn sang trái"
             title="Cuộn sang trái"
             onClick={() => scrollByStep(-1)}
-            className="pointer-events-auto radar-transition-surface inline-flex h-[26px] w-[26px] items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+            className="pointer-events-auto radar-transition-surface inline-flex h-8 w-8 sm:h-[26px] sm:w-[26px] items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
           >
             <ChevronLeft size={14} strokeWidth={1.75} />
           </button>
@@ -128,7 +128,7 @@ export function HorizontalScrollStrip({
             aria-label="Cuộn sang phải"
             title="Cuộn sang phải"
             onClick={() => scrollByStep(1)}
-            className="pointer-events-auto radar-transition-surface inline-flex h-[26px] w-[26px] items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
+            className="pointer-events-auto radar-transition-surface inline-flex h-8 w-8 sm:h-[26px] sm:w-[26px] items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm hover:border-[var(--accent-border)] hover:text-[var(--accent-text)]"
           >
             <ChevronRight size={14} strokeWidth={1.75} />
           </button>

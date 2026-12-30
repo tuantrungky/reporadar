@@ -117,7 +117,16 @@ export async function handleShoutoutPost(
     const forwarded = request.headers.get('x-forwarded-for');
     const ip = (forwarded ? forwarded.split(',')[0]?.trim() : '') || 'unknown';
     if (!checkRateLimit(ip)) {
-      return json({ ok: false, error: 'Bạn gửi quá nhanh. Vui lòng thử lại sau ít phút.' }, 429);
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Bạn gửi quá nhanh. Vui lòng thử lại sau ít phút.' }),
+        {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Retry-After': '900',
+          },
+        },
+      );
     }
   }
 

@@ -11,7 +11,7 @@ export function readStoredPageSize(): PageSizeOption {
   } catch {
     // ignore storage errors
   }
-  return 10;
+  return 20;
 }
 
 export function persistPageSize(size: PageSizeOption): void {
