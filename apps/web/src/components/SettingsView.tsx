@@ -1,28 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
-  Bell,
-  BookOpen,
-  Check,
-  Copy,
-  Cpu,
   Database,
   Download,
-  Globe,
-  KeyRound,
   Loader2,
   Newspaper,
-  PlugZap,
-  RefreshCw,
   Save,
   Search,
-  Send,
-  Server,
-  ShieldCheck,
-  Sparkles,
-  Trash2,
-  XCircle,
 } from 'lucide-react';
 import {
   discoverStrataModels,
@@ -35,7 +18,6 @@ import {
 import type {
   DirectoryEndpointConfig,
   PublicSettingsResponse,
-  SecretStatus,
   TestConnectionResult,
 } from '../types';
 import { CollapsibleSection } from './CollapsibleSection';
@@ -45,139 +27,20 @@ import {
 } from './DirectoryEndpointsManager';
 import { HelpTip } from './HelpTip';
 import { NewsSourcesSettings } from './NewsSourcesSettings';
-import { copyTextToClipboard } from '../utils/clipboard';
+import {
+  SECTION_KEYS,
+  SecretField,
+  TestButtonWithResult,
+  type SectionKey,
+  type TestTarget,
+} from './settings/SettingsPrimitives';
+import { SettingsAiBridgeSections } from './settings/SettingsAiBridgeSections';
+import { SettingsNotifySection } from './settings/SettingsNotifySection';
+import { SettingsIntegrationsSections } from './settings/SettingsIntegrationsSections';
 
 interface SettingsViewProps {
   onSettingsSaved: () => void;
   onOpenOps?: (section?: 'sync' | 'publish' | 'weekly') => void;
-}
-
-const ALL_ENGINES = ['strata', 'opencode', 'agy', 'hermes'] as const;
-
-type TestTarget =
-  | 'goodailist'
-  | 'github'
-  | 'strata'
-  | 'bridge'
-  | 'webhook'
-  | 'telegram'
-  | 'rsshub'
-  | 'obsidian';
-
-function TestButtonWithResult({
-  target,
-  label,
-  busy,
-  disabled = false,
-  result,
-  onTest,
-}: {
-  target: TestTarget;
-  label: string;
-  busy: boolean;
-  disabled?: boolean;
-  result?: TestConnectionResult;
-  onTest: (target: TestTarget) => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <button
-        type="button"
-        onClick={() => onTest(target)}
-        disabled={busy || disabled}
-        className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-      >
-        {busy ? (
-          <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-        ) : (
-          <PlugZap size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-        )}
-        <span>{label}</span>
-      </button>
-
-      {result && (
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 text-[12px] ${
-            result.ok
-              ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
-              : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
-          }`}
-        >
-          {result.ok ? (
-            <Check size={13} strokeWidth={1.5} />
-          ) : (
-            <XCircle size={13} strokeWidth={1.5} />
-          )}
-          <span>{result.message}</span>
-          <span className="num-tabular opacity-80">({result.latencyMs} ms)</span>
-          {result.detail && <span className="text-[var(--text-secondary)]">{result.detail}</span>}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function SecretField({
-  id,
-  label,
-  secret,
-  draftValue,
-  markedClear,
-  onChangeDraft,
-  onToggleClear,
-}: {
-  id: string;
-  label: string;
-  secret: SecretStatus;
-  draftValue: string;
-  markedClear: boolean;
-  onChangeDraft: (val: string) => void;
-  onToggleClear: () => void;
-}) {
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor={id} className="text-[12px] font-medium text-[var(--text-secondary)]">
-          {label}
-        </label>
-        <span className="num-tabular text-[11px] text-[var(--text-muted)]">
-          {markedClear
-            ? 'Sẽ xóa khi lưu'
-            : secret.isSet
-              ? `Đã lưu (${secret.masked ?? '••••'}, ${secret.source})`
-              : 'Chưa cấu hình'}
-        </span>
-      </div>
-      <div className="flex items-center gap-2">
-        <input
-          id={id}
-          type="password"
-          autoComplete="new-password"
-          value={draftValue}
-          disabled={markedClear}
-          onChange={(e) => onChangeDraft(e.target.value)}
-          placeholder={
-            secret.isSet ? `Nhập giá trị mới để thay (${secret.masked ?? '••••'})` : 'Nhập secret mới'
-          }
-          className="h-10 sm:h-8 flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-50"
-        />
-        {secret.isSet && (
-          <button
-            type="button"
-            onClick={onToggleClear}
-            className={`radar-transition-surface inline-flex h-8 items-center gap-1 rounded-[6px] border px-2.5 text-[12px] ${
-              markedClear
-                ? 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
-                : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-            }`}
-          >
-            <Trash2 size={13} strokeWidth={1.5} />
-            <span>{markedClear ? 'Hoàn tác' : 'Xóa'}</span>
-          </button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 export function SettingsView({ onSettingsSaved, onOpenOps }: SettingsViewProps) {
@@ -190,8 +53,6 @@ export function SettingsView({ onSettingsSaved, onOpenOps }: SettingsViewProps) 
   const [testResults, setTestResults] = useState<Partial<Record<TestTarget, TestConnectionResult>>>({});
 
   // Collapsible section states (compact by default so Settings fits cleanly on 1 screen)
-  const SECTION_KEYS = ['data', 'ai', 'bridge', 'notify', 'news', 'obsidian', 'mcp'] as const;
-  type SectionKey = (typeof SECTION_KEYS)[number];
   const [settingsSearch, setSettingsSearch] = useState('');
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>({
     data: false,
@@ -1188,1029 +1049,121 @@ export function SettingsView({ onSettingsSaved, onOpenOps }: SettingsViewProps) 
         </div>
       </CollapsibleSection>
       )}
+      <SettingsAiBridgeSections
+        settings={settings}
+        saving={saving}
+        testingTarget={testingTarget}
+        testResults={testResults}
+        matchSection={matchSection}
+        isSectionOpen={isSectionOpen}
+        toggleSection={toggleSection}
+        sectionPill={sectionPill}
+        markDirty={markDirty}
+        handleTest={handleTest}
+        handleDiscoverStrataModels={handleDiscoverStrataModels}
+        chain={chain}
+        toggleChainEngine={toggleChainEngine}
+        moveChainEngine={moveChainEngine}
+        strataUrl={strataUrl}
+        setStrataUrl={setStrataUrl}
+        strataModel={strataModel}
+        setStrataModel={setStrataModel}
+        strataConcurrency={strataConcurrency}
+        setStrataConcurrency={setStrataConcurrency}
+        strataMaxTokens={strataMaxTokens}
+        setStrataMaxTokens={setStrataMaxTokens}
+        strataConnectMs={strataConnectMs}
+        setStrataConnectMs={setStrataConnectMs}
+        strataReadMs={strataReadMs}
+        setStrataReadMs={setStrataReadMs}
+        strataVisionEnabled={strataVisionEnabled}
+        setStrataVisionEnabled={setStrataVisionEnabled}
+        enableAiFactcheck={enableAiFactcheck}
+        setEnableAiFactcheck={setEnableAiFactcheck}
+        discoveringModels={discoveringModels}
+        discoveredModels={discoveredModels}
+        modelsDiscoveryMeta={modelsDiscoveryMeta}
+        bridgeMode={bridgeMode}
+        setBridgeMode={setBridgeMode}
+        bridgeUrl={bridgeUrl}
+        setBridgeUrl={setBridgeUrl}
+        bridgeTokenDraft={bridgeTokenDraft}
+        setBridgeTokenDraft={setBridgeTokenDraft}
+        clearBridgeToken={clearBridgeToken}
+        setClearBridgeToken={setClearBridgeToken}
+      />
 
-      {/* Group 2: AI Engine & Strata */}
-      {matchSection('ai engine strata analyzer chain model concurrency max tokens timeout vision factcheck tu kiem chung') && (
-      <CollapsibleSection
-        title="AI Engine & Strata"
-        description={`Chuỗi: ${chain.join(' → ')} · Model: ${strataModel || 'chưa đặt'}`}
-        icon={<Cpu size={16} strokeWidth={1.5} />}
-        badge={sectionPill(strataModel || 'Chưa đặt', Boolean(strataModel))}
-        open={isSectionOpen('ai', 'ai engine strata analyzer chain model concurrency max tokens timeout vision factcheck tu kiem chung')}
-        onToggle={() => toggleSection('ai')}
-      >
-
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-            <span>Thứ tự ưu tiên ANALYZER_CHAIN</span>
-            <HelpTip
-              title="Chuỗi dự phòng AI Engine"
-              hint="Hệ thống thử lần lượt từ engine số 1. Nếu engine trước lỗi hoặc không phản hồi, tự chuyển sang engine kế tiếp."
-            />
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {ALL_ENGINES.map((eng) => {
-              const active = chain.includes(eng);
-              return (
-                <button
-                  key={eng}
-                  type="button"
-                  onClick={() => toggleChainEngine(eng)}
-                  className={`radar-transition-surface h-8 rounded-[6px] border px-3 text-[12px] font-medium ${
-                    active
-                      ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {active ? `Bật: ${eng}` : `Tắt: ${eng}`}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {chain.map((eng, idx) => (
-              <div
-                key={eng}
-                className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[12px]"
-              >
-                <span className="num-tabular text-[var(--text-muted)]">{idx + 1}.</span>
-                <span className="font-medium text-[var(--text-primary)]">{eng}</span>
-                <button
-                  type="button"
-                  disabled={idx === 0}
-                  onClick={() => moveChainEngine(idx, -1)}
-                  aria-label={`Đưa ${eng} lên trước`}
-                  className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                >
-                  <ArrowUp size={12} strokeWidth={1.5} />
-                </button>
-                <button
-                  type="button"
-                  disabled={idx === chain.length - 1}
-                  onClick={() => moveChainEngine(idx, 1)}
-                  aria-label={`Đưa ${eng} xuống sau`}
-                  className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                >
-                  <ArrowDown size={12} strokeWidth={1.5} />
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label htmlFor="strata-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>STRATA_BASE_URL</span>
-              <HelpTip
-                title="Địa chỉ API Strata (OpenAI-compatible)"
-                hint="Đường dẫn gốc kết thúc bằng /v1 (ví dụ http://10.170.112.115:8889/v1)."
-              />
-            </label>
-            <input
-              id="strata-url"
-              type="url"
-              value={strataUrl}
-              onChange={(e) => {
-                setStrataUrl(e.target.value);
-                markDirty();
-              }}
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor="strata-model" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>STRATA_MODEL</span>
-              <HelpTip
-                title="Tên model đang load trên Strata"
-                hint="Bấm nút Quét model để lấy đúng ID model đang chạy trên server tránh lỗi 404 model."
-              />
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                id="strata-model"
-                type="text"
-                value={strataModel}
-                onChange={(e) => {
-                  setStrataModel(e.target.value);
-                  markDirty();
-                }}
-                className="num-tabular h-10 sm:h-8 min-w-0 flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-              />
-              <button
-                type="button"
-                onClick={handleDiscoverStrataModels}
-                disabled={discoveringModels}
-                className="radar-transition-surface inline-flex h-10 sm:h-8 shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-              >
-                {discoveringModels ? (
-                  <Loader2 size={13} strokeWidth={1.5} className="animate-spin" />
-                ) : (
-                  <Search size={13} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-                )}
-                <span>{discoveringModels ? 'Đang quét…' : 'Quét model'}</span>
-              </button>
-            </div>
-
-            {discoveredModels.length > 0 && (
-              <select
-                aria-label="Chọn model Strata đã quét"
-                value={discoveredModels.includes(strataModel) ? strataModel : ''}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    setStrataModel(e.target.value);
-                    markDirty();
-                  }
-                }}
-                className="num-tabular h-9 sm:h-8 w-full rounded-[8px] border border-[var(--accent-border)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-primary)]"
-              >
-                <option value="">-- Chọn từ {discoveredModels.length} model đã quét --</option>
-                {discoveredModels.map((modelId) => (
-                  <option key={modelId} value={modelId}>
-                    {modelId}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {modelsDiscoveryMeta && (
-              <div
-                className={`inline-flex flex-wrap items-center gap-1.5 rounded-[4px] border px-2 py-0.5 text-[11px] ${
-                  modelsDiscoveryMeta.ok
-                    ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
-                    : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
-                }`}
-              >
-                {modelsDiscoveryMeta.ok ? (
-                  <span>
-                    Tìm thấy {discoveredModels.length} model ({modelsDiscoveryMeta.latencyMs} ms)
-                  </span>
-                ) : (
-                  <span>
-                    {modelsDiscoveryMeta.error || 'Quét model thất bại'} ({modelsDiscoveryMeta.latencyMs} ms)
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-1">
-            <label htmlFor="strata-conc" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>STRATA_MAX_CONCURRENCY</span>
-              <HelpTip
-                title="Số request đồng thời tới Strata"
-                hint="Đặt 1 nếu GPU chỉ có 1 slot xử lý tuần tự để tránh tranh VRAM và tăng tỷ lệ trúng KV cache."
-              />
-            </label>
-            <input
-              id="strata-conc"
-              type="number"
-              min={1}
-              max={8}
-              value={strataConcurrency}
-              onChange={(e) => {
-                setStrataConcurrency(Number(e.target.value));
-                markDirty();
-              }}
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="strata-max-tokens" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>Max tokens (Strata)</span>
-              <HelpTip
-                title="Giới hạn token đầu ra Strata"
-                hint="Nếu model có chế độ suy luận (reasoning_content), đặt quá thấp sẽ làm bài bị rỗng hoặc cắt cụt JSON."
-                steps={[
-                  'Đặt 16384 cho model bình thường, hoặc 32768 nếu hay gặp lỗi hit max_tokens.',
-                  'Nếu vẫn chậm timeout, tăng thêm Read timeout (ms) lên 240000.',
-                ]}
-              />
-            </label>
-            <input
-              id="strata-max-tokens"
-              type="number"
-              min={1024}
-              max={65536}
-              step={1024}
-              value={strataMaxTokens}
-              onChange={(e) => {
-                setStrataMaxTokens(Number(e.target.value));
-                markDirty();
-              }}
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="strata-conn" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>Connect timeout (ms)</span>
-              <HelpTip
-                title="Thời gian chờ mở kết nối"
-                hint="Nếu Strata không phản hồi TCP trong thời gian này, hệ thống coi như offline để fallback nhanh (mặc định 3000 ms)."
-              />
-            </label>
-            <input
-              id="strata-conn"
-              type="number"
-              min={500}
-              max={30000}
-              value={strataConnectMs}
-              onChange={(e) => {
-                setStrataConnectMs(Number(e.target.value));
-                markDirty();
-              }}
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="strata-read" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>Read timeout (ms)</span>
-              <HelpTip
-                title="Thời gian chờ sinh xong văn bản"
-                hint="Các bài phân tích dài hoặc model suy luận cần 120000–240000 ms (2–4 phút)."
-              />
-            </label>
-            <input
-              id="strata-read"
-              type="number"
-              min={5000}
-              max={600000}
-              value={strataReadMs}
-              onChange={(e) => {
-                setStrataReadMs(Number(e.target.value));
-                markDirty();
-              }}
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[12px]">
-          <span className="text-[var(--text-muted)]">
-            Context tối đa Strata: 110,000 token · khuyến nghị 16,384 đến 32,768 cho model suy luận.
-          </span>
-          <div className="flex items-center gap-1.5">
-            {[8192, 16384, 32768].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => {
-                  setStrataMaxTokens(preset);
-                  markDirty();
-                }}
-                className={`num-tabular radar-transition-surface h-7 rounded-[6px] border px-2 text-[11px] font-medium ${
-                  strataMaxTokens === preset
-                    ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                {preset}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
-          <input
-            type="checkbox"
-            checked={strataVisionEnabled}
-            onChange={(e) => {
-              setStrataVisionEnabled(e.target.checked);
-              markDirty();
-            }}
-            className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)]"
-          />
-          <span>Bật đọc ảnh minh họa bằng AI (STRATA_VISION_ENABLED)</span>
-          <HelpTip
-            title="Multimodal Vision"
-            hint="Gửi kèm ảnh bài viết/Reddit để AI đọc biểu đồ, số liệu và ảnh chụp màn hình. Tắt đi nếu bạn chuyển sang model chỉ đọc văn bản hoặc muốn quét nhanh hơn."
-          />
-        </label>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={enableAiFactcheck}
-              onChange={(e) => {
-                setEnableAiFactcheck(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 rounded border-[var(--border-strong)]"
-            />
-            <span>Bật lượt tự kiểm chứng AI (ENABLE_AI_FACTCHECK) cho bài Fit từ 75 trở lên</span>
-          </label>
-          <HelpTip
-            title="Lượt AI tự phản biện số liệu"
-            hint="Chạy thêm 1 vòng rà soát số liệu và claims cho các bài repo điểm cao (>=75). Giảm ảo giác nhưng tốn gần gấp đôi thời gian phân tích bài đó."
-          />
-        </div>
-
-        <TestButtonWithResult
-          target="strata"
-          label="Test Strata"
-          busy={testingTarget === 'strata'}
-          disabled={testingTarget !== null || saving}
-          result={testResults.strata}
-          onTest={handleTest}
-        />
-      </CollapsibleSection>
-      )}
-
-      {/* Group 3: Agent Bridge */}
-      {matchSection('agent bridge linux host mock http token hermes agy opencode') && (
-      <CollapsibleSection
-        title="Agent Bridge (Linux host)"
-        description={`Chế độ ${bridgeMode} · ${bridgeUrl || 'chưa đặt URL'}`}
-        icon={<Server size={16} strokeWidth={1.5} />}
-        badge={sectionPill(bridgeMode, bridgeMode === 'http')}
-        open={isSectionOpen('bridge', 'agent bridge linux host mock http token hermes agy opencode')}
-        onToggle={() => toggleSection('bridge')}
-      >
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label htmlFor="bridge-mode" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>BRIDGE_MODE</span>
-              <HelpTip
-                title="Chế độ cầu nối CLI"
-                hint="Chọn mock khi chạy local dev trên Windows. Chọn http khi triển khai trên NAS/Linux có chạy dịch vụ radar-agent-bridge."
-              />
-            </label>
-            <select
-              id="bridge-mode"
-              value={bridgeMode}
-              onChange={(e) => {
-                setBridgeMode(e.target.value === 'http' ? 'http' : 'mock');
-                markDirty();
-              }}
-              className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-            >
-              <option value="mock">mock (Windows dev)</option>
-              <option value="http">http (Linux systemd bridge)</option>
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="bridge-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>AGENT_BRIDGE_URL</span>
-              <HelpTip
-                title="URL của Agent Bridge"
-                hint="Địa chỉ nội bộ dịch vụ cầu nối chạy CLI hermes / agy / opencode (mặc định cổng 8991)."
-              />
-            </label>
-            <input
-              id="bridge-url"
-              type="url"
-              value={bridgeUrl}
-              onChange={(e) => {
-                setBridgeUrl(e.target.value);
-                markDirty();
-              }}
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px]"
-            />
-          </div>
-        </div>
-
-        {settings && (
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-              <span>Bearer token xác thực giữa API và Bridge</span>
-              <HelpTip
-                title="AGENT_BRIDGE_TOKEN"
-                hint="Phải khớp chính xác với biến môi trường của service radar-agent-bridge trên Linux host."
-              />
-            </div>
-            <SecretField
-              id="bridge-token"
-              label="AGENT_BRIDGE_TOKEN"
-              secret={settings.secrets.AGENT_BRIDGE_TOKEN}
-              draftValue={bridgeTokenDraft}
-              markedClear={clearBridgeToken}
-              onChangeDraft={(v) => {
-                setBridgeTokenDraft(v);
-                markDirty();
-              }}
-              onToggleClear={() => {
-                setClearBridgeToken((c) => !c);
-                markDirty();
-              }}
-            />
-          </div>
-        )}
-
-        <TestButtonWithResult
-          target="bridge"
-          label="Test Agent Bridge"
-          busy={testingTarget === 'bridge'}
-          disabled={testingTarget !== null || saving}
-          result={testResults.bridge}
-          onTest={handleTest}
-        />
-      </CollapsibleSection>
-      )}
-
-      {/* Group 4: Notifications & Auth */}
-      {matchSection('thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook widget thoi tiet vang bac usd ticker tin nong donate qr shoutout gop y chong flood') && (
-      <CollapsibleSection
-        title="Thông báo, Vercel, Telegram & Xác thực"
-        description={`Vercel: ${vercelAutoPublish ? 'tự động' : 'thủ công'} · Telegram: ${telegramBroadcastEnabled ? 'bật' : 'tắt'} · Auth: ${settings?.values.AUTH_MODE ?? 'none'}`}
-        icon={<Bell size={16} strokeWidth={1.5} />}
-        badge={sectionPill(
-          telegramBroadcastEnabled || vercelAutoPublish ? 'Đang bật' : 'Tắt',
-          telegramBroadcastEnabled || vercelAutoPublish,
-        )}
-        open={isSectionOpen('notify', 'thong bao vercel telegram xac thuc auth dang nhap tong ket tuan weekly infographic bien tap ai webhook widget thoi tiet vang bac usd ticker tin nong donate qr shoutout gop y chong flood')}
-        onToggle={() => toggleSection('notify')}
-      >
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={enableNotify}
-              onChange={(e) => {
-                setEnableNotify(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            <span>Bật gửi tóm tắt sáng qua Webhook / Hermes (ENABLE_HERMES_NOTIFY)</span>
-          </label>
-          <HelpTip
-            title="Thông báo qua Webhook"
-            hint="Gửi payload JSON tóm tắt sau mỗi lượt sync hoàn tất tới Discord / n8n / Hermes webhook."
-          />
-        </div>
-
-        {settings && (
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-              <span>Endpoint nhận POST JSON</span>
-              <HelpTip
-                title="WEBHOOK_URL"
-                hint="Dán URL webhook đích (lưu dạng secret, được ẩn ký tự sau khi lưu)."
-              />
-            </div>
-            <SecretField
-              id="webhook-url"
-              label="WEBHOOK_URL"
-              secret={settings.secrets.WEBHOOK_URL}
-              draftValue={webhookUrlDraft}
-              markedClear={clearWebhookUrl}
-              onChangeDraft={(v) => {
-                setWebhookUrlDraft(v);
-                markDirty();
-              }}
-              onToggleClear={() => {
-                setClearWebhookUrl((c) => !c);
-                markDirty();
-              }}
-            />
-          </div>
-        )}
-
-        <TestButtonWithResult
-          target="webhook"
-          label="Gửi thử Webhook"
-          busy={testingTarget === 'webhook'}
-          disabled={testingTarget !== null || saving}
-          result={testResults.webhook}
-          onTest={handleTest}
-        />
-
-        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
-          <div className="flex items-center gap-2">
-            <Globe size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Xuất bản Vercel (T-Radar Public)
-            </h3>
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="vercel-publish-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>VERCEL_PUBLISH_URL (endpoint POST /api/publish trên Vercel)</span>
-              <HelpTip
-                title="Kết nối xuất bản lên Vercel"
-                hint="Đường dẫn nhận snapshot Tin tức & Repo từ NAS để hiển thị công khai trên Vercel."
-                steps={[
-                  'Trên Vercel Dashboard, tạo Blob Store và thêm biến môi trường PUBLISH_TOKEN.',
-                  'Điền URL dạng https://<ten-app>.vercel.app/api/publish vào ô này.',
-                  'Dán đúng giá trị PUBLISH_TOKEN vào ô VERCEL_PUBLISH_TOKEN bên dưới rồi bấm Lưu.',
-                ]}
-              />
-            </label>
-            <input
-              id="vercel-publish-url"
-              type="url"
-              value={vercelPublishUrl}
-              onChange={(e) => {
-                setVercelPublishUrl(e.target.value);
-                markDirty();
-              }}
-              placeholder="https://bao-sang-radar.vercel.app/api/publish"
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] placeholder:text-[var(--text-muted)]"
-            />
-          </div>
-
-          {settings && (
-            <SecretField
-              id="vercel-publish-token"
-              label="VERCEL_PUBLISH_TOKEN (khớp PUBLISH_TOKEN trên Vercel)"
-              secret={settings.secrets.VERCEL_PUBLISH_TOKEN}
-              draftValue={vercelTokenDraft}
-              markedClear={clearVercelToken}
-              onChangeDraft={(v) => {
-                setVercelTokenDraft(v);
-                markDirty();
-              }}
-              onToggleClear={() => {
-                setClearVercelToken((c) => !c);
-                markDirty();
-              }}
-            />
-          )}
-
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={vercelAutoPublish}
-              onChange={(e) => {
-                setVercelAutoPublish(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            <span>Tự động xuất bản lên Vercel sau mỗi lượt cron (05:30, 12:01, 15:01)</span>
-          </label>
-        </div>
-
-        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
-          <div className="flex items-center gap-2">
-            <Send size={16} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Telegram (Broadcast &amp; Nạp link)
-            </h3>
-          </div>
-
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={telegramBroadcastEnabled}
-              onChange={(e) => {
-                setTelegramBroadcastEnabled(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            <span>Tự động gửi bản tin &quot;Sáng nay 5 phút&quot; mỗi sáng sau khi xuất bản Vercel</span>
-          </label>
-
-          <p className="text-[12px] text-[var(--text-muted)]">
-            Mỗi sáng tự gửi 1 lần khi xuất bản Vercel đầu tiên trong ngày (chống lặp giữa các lượt trưa/chiều).
-          </p>
-
-          {settings && (
-            <div className="space-y-1">
-              <SecretField
-                id="telegram-bot-token"
-                label="TELEGRAM_BOT_TOKEN (tạo qua @BotFather)"
-                secret={settings.secrets.TELEGRAM_BOT_TOKEN}
-                draftValue={telegramTokenDraft}
-                markedClear={clearTelegramToken}
-                onChangeDraft={(v) => {
-                  setTelegramTokenDraft(v);
-                  markDirty();
-                }}
-                onToggleClear={() => {
-                  setClearTelegramToken((c) => !c);
-                  markDirty();
-                }}
-              />
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Mở @BotFather trên Telegram → /newbot để lấy token và thêm bot làm quản trị viên kênh.
-              </p>
-            </div>
-          )}
-
-          <div className="space-y-1">
-            <label htmlFor="telegram-channel-id" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>TELEGRAM_CHANNEL_ID (@ten_kenh hoặc -100xxxxxxxxxx)</span>
-              <HelpTip
-                title="ID kênh Telegram nhận bản tin"
-                hint="Kênh công khai dùng @ten_kenh. Kênh riêng tư dùng ID số bắt đầu bằng -100 (lấy bằng cách forward 1 tin sang @userinfobot)."
-              />
-            </label>
-            <input
-              id="telegram-channel-id"
-              type="text"
-              value={telegramChannelId}
-              onChange={(e) => {
-                setTelegramChannelId(e.target.value);
-                markDirty();
-              }}
-              placeholder="@ten_kenh hoặc -100xxxxxxxxxx"
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-            />
-          </div>
-
-          <TestButtonWithResult
-            target="telegram"
-            label="Gửi thử Telegram"
-            busy={testingTarget === 'telegram'}
-            disabled={testingTarget !== null || saving}
-            result={testResults.telegram}
-            onTest={handleTest}
-          />
-
-          <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-              <input
-                type="checkbox"
-                checked={telegramIngestEnabled}
-                onChange={(e) => {
-                  setTelegramIngestEnabled(e.target.checked);
-                  markDirty();
-                }}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span>
-                Nhận link FB / X / Reddit / YouTube qua tin nhắn riêng (long polling, bắt buộc điền Allowed User ID)
-              </span>
-            </label>
-
-            <div className="space-y-1">
-              <label htmlFor="telegram-allowed-users" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-                <span>TELEGRAM_ALLOWED_USER_ID (whitelist ID số Telegram)</span>
-                <HelpTip
-                  title="Danh sách tài khoản được phép nạp link"
-                  hint="Chỉ những User ID Telegram liệt kê tại đây mới gửi link cho bot xử lý. Ngăn người lạ lạm dụng quota Strata."
-                />
-              </label>
-              <input
-                id="telegram-allowed-users"
-                type="text"
-                value={telegramAllowedUserId}
-                onChange={(e) => {
-                  setTelegramAllowedUserId(e.target.value);
-                  markDirty();
-                }}
-                placeholder="123456789"
-                className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-              />
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Lấy ID số qua @userinfobot, cách nhau dấu phẩy nếu có nhiều ID. Bot sẽ từ chối khởi động nếu để trống.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldCheck size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                Xác thực &amp; Đăng nhập NAS (áp dụng ngay)
-              </span>
-              <HelpTip
-                title="Bật đăng nhập bảo vệ NAS"
-                hint="Khuyên bật basic hoặc passcode khi truy cập ngoài LAN (Tailscale / Cloudflare Tunnel / Reverse Proxy). Áp dụng ngay sau khi Lưu."
-                steps={[
-                  'Chọn chế độ xác thực (basic = tài khoản + mật khẩu; passcode = chỉ 1 mã truy cập).',
-                  'Đặt mật khẩu/mã truy cập tối thiểu 6 ký tự vào ô AUTH_PASS.',
-                  'Bấm Lưu cài đặt — phiên đăng nhập dùng cookie HttpOnly an toàn & tự khóa 10 phút nếu sai quá 5 lần.',
-                ]}
-              />
-            </div>
-            <span className="num-tabular text-[11px] text-[var(--text-muted)]">
-              Hiện tại: {authMode}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label htmlFor="auth-mode" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                Chế độ xác thực (AUTH_MODE)
-              </label>
-              <select
-                id="auth-mode"
-                value={authMode}
-                onChange={(e) => {
-                  setAuthMode(e.target.value as 'none' | 'basic' | 'passcode');
-                  markDirty();
-                }}
-                className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-              >
-                <option value="none">none (không yêu cầu đăng nhập — chỉ dùng LAN/dev)</option>
-                <option value="basic">basic (tài khoản + mật khẩu)</option>
-                <option value="passcode">passcode (1 mã truy cập duy nhất)</option>
-              </select>
-            </div>
-            {authMode === 'basic' && (
-              <div className="space-y-1">
-                <label htmlFor="auth-user" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  Tài khoản (AUTH_USER)
-                </label>
-                <input
-                  id="auth-user"
-                  type="text"
-                  value={authUser}
-                  onChange={(e) => {
-                    setAuthUser(e.target.value);
-                    markDirty();
-                  }}
-                  placeholder="admin"
-                  className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                />
-              </div>
-            )}
-          </div>
-
-          {settings && (
-            <SecretField
-              id="auth-pass"
-              label="AUTH_PASS (tối thiểu 6 ký tự khi bật đăng nhập)"
-              secret={settings.secrets.AUTH_PASS}
-              draftValue={authPassDraft}
-              markedClear={clearAuthPass}
-              onChangeDraft={(v) => {
-                setAuthPassDraft(v);
-                markDirty();
-              }}
-              onToggleClear={() => {
-                setClearAuthPass((c) => !c);
-                markDirty();
-              }}
-            />
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={weeklyTelegramEnabled}
-              onChange={(e) => {
-                setWeeklyTelegramEnabled(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            <span>Bật tổng kết tuần qua Telegram (WEEKLY_TELEGRAM_ENABLED)</span>
-            <HelpTip
-              title="Tổng kết Tuần (Weekly Digest)"
-              hint="Tổng hợp top tin Quốc tế, Việt Nam, top repo tăng sao 7 ngày và các tag nổi bật. Có thể gõ /tuan trên Telegram hoặc tải file .md ngay bên cạnh."
-            />
-          </label>
-          <a
-            href="/api/digest/weekly?days=7&format=md"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)]"
-          >
-            <Download size={13} strokeWidth={1.5} />
-            <span>Tải Tổng kết 7 ngày (.md)</span>
-          </a>
-        </div>
-
-        <div className="space-y-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sparkles size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                Tự chạy Biên tập AI — Infographic Tuần
-              </span>
-              <HelpTip
-                title="Biên tập AI theo lịch"
-                hint="Tới giờ hẹn, máy chủ sẽ tổng hợp số liệu thật 7 ngày, gọi Strata local viết lại tiêu đề/đoạn dẫn/lời bình tạp chí cho 3 mục Repo, Quốc Tế và Việt Nam, lưu cache 7 ngày (và tùy chọn đẩy lên Vercel)."
-              />
-            </div>
-            {onOpenOps ? (
-              <button
-                type="button"
-                onClick={() => onOpenOps('weekly')}
-                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)]"
-              >
-                <Sparkles size={13} strokeWidth={1.5} />
-                <span>Mở trong Tác vụ</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleRunWeeklyAiNow()}
-                disabled={runningWeeklyAi || saving}
-                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-              >
-                {runningWeeklyAi ? (
-                  <Loader2 size={13} strokeWidth={1.5} className="animate-spin" />
-                ) : (
-                  <Sparkles size={13} strokeWidth={1.5} />
-                )}
-                <span>{runningWeeklyAi ? 'Đang biên tập…' : 'Chạy Biên tập AI ngay'}</span>
-              </button>
-            )}
-          </div>
-
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={weeklyAiAutoEnabled}
-              onChange={(e) => {
-                setWeeklyAiAutoEnabled(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            <span>Tự chạy Biên tập AI theo lịch (WEEKLY_AI_AUTO_ENABLED)</span>
-          </label>
-
-          <div className="space-y-1.5">
-            <label htmlFor="weekly-ai-cron" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>WEEKLY_AI_CRON (múi giờ {tz})</span>
-              <HelpTip
-                title="Lịch chạy Biên tập AI Infographic Tuần"
-                hint="Dùng cú pháp cron 5 trường. Bấm nhanh các nút gợi ý bên dưới (Chủ nhật 07:00, Thứ 2 06:30, hoặc mỗi ngày 06:00)."
-              />
-            </label>
-            <input
-              id="weekly-ai-cron"
-              type="text"
-              value={weeklyAiCron}
-              onChange={(e) => {
-                setWeeklyAiCron(e.target.value);
-                markDirty();
-              }}
-              placeholder="0 7 * * 0"
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[16px] sm:text-[13px]"
-            />
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {[
-                { label: 'Chủ nhật 07:00', value: '0 7 * * 0' },
-                { label: 'Thứ 2 06:30', value: '30 6 * * 1' },
-                { label: 'Mỗi ngày 06:00', value: '0 6 * * *' },
-              ].map((preset) => (
-                <button
-                  key={preset.value}
-                  type="button"
-                  onClick={() => {
-                    setWeeklyAiCron(preset.value);
-                    markDirty();
-                  }}
-                  className={`radar-transition-surface num-tabular rounded-[6px] border px-2 py-0.5 text-[11px] font-medium ${
-                    weeklyAiCron.trim() === preset.value
-                      ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={weeklyAiAutoPublish}
-              onChange={(e) => {
-                setWeeklyAiAutoPublish(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            <span>Tự đẩy bản Infographic lên Vercel sau khi biên tập (WEEKLY_AI_AUTO_PUBLISH)</span>
-          </label>
-
-          {weeklyAiFeedback && (
-            <div
-              role="status"
-              className={`rounded-[6px] border px-2.5 py-1.5 text-[12px] ${
-                weeklyAiFeedback.ok
-                  ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
-                  : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
-              }`}
-            >
-              {weeklyAiFeedback.text}
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                Giao diện công khai, Widgets &amp; Chống spam Shoutout
-              </span>
-              <HelpTip
-                title="Đồng bộ công tắc giao diện"
-                hint="Áp dụng ngay trên NAS và tự động đồng bộ tức thì lên Vercel (cả giao diện lẫn chặn/giới hạn Telegram Shoutout) mỗi khi bấm Lưu — không cần chỉnh biến môi trường trên Vercel."
-              />
-            </div>
-            <span className="text-[11px] text-[var(--text-muted)]">NAS &amp; Vercel đồng bộ tức thì</span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
-              <input
-                type="checkbox"
-                checked={widgetUtilityEnabled}
-                onChange={(e) => {
-                  setWidgetUtilityEnabled(e.target.checked);
-                  markDirty();
-                }}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span>Thanh Thời tiết &amp; Vàng/Bạc/USD</span>
-            </label>
-
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
-              <input
-                type="checkbox"
-                checked={widgetTickerEnabled}
-                onChange={(e) => {
-                  setWidgetTickerEnabled(e.target.checked);
-                  markDirty();
-                }}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span>Thanh Tin nóng xuyên suốt (Top)</span>
-            </label>
-
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
-              <input
-                type="checkbox"
-                checked={footerDonateEnabled}
-                onChange={(e) => {
-                  setFooterDonateEnabled(e.target.checked);
-                  markDirty();
-                }}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span>Khối Donate QR Vietcombank</span>
-            </label>
-
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
-              <input
-                type="checkbox"
-                checked={footerShoutoutEnabled}
-                onChange={(e) => {
-                  setFooterShoutoutEnabled(e.target.checked);
-                  markDirty();
-                }}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span>Ô Shoutout góp ý nhanh (200 chữ)</span>
-            </label>
-          </div>
-
-          <div className="space-y-2 border-t border-[var(--border-hairline)] pt-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
-                <input
-                  type="checkbox"
-                  checked={shoutoutTelegramEnabled}
-                  onChange={(e) => {
-                    setShoutoutTelegramEnabled(e.target.checked);
-                    markDirty();
-                  }}
-                  className="h-4 w-4 accent-[var(--accent)]"
-                />
-                <span>Chuyển tiếp Shoutout về Telegram riêng (SHOUTOUT_TELEGRAM_ENABLED)</span>
-              </label>
-              <HelpTip
-                title="Bảo vệ chống flood Telegram"
-                hint="Chỉ gửi riêng tới ID admin trong TELEGRAM_ALLOWED_USER_ID (tuyệt đối không gửi ra kênh công khai). Tự chặn trùng 30 phút, tối đa 3 góp ý/15 phút/IP, tối đa 1 link, nghỉ 20s giữa 2 tin và cắt theo trần/giờ."
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="shoutout-tg-max" className="text-[12px] text-[var(--text-secondary)]">
-                Trần thông báo Shoutout Telegram/giờ (1–30):
-              </label>
-              <input
-                id="shoutout-tg-max"
-                type="number"
-                min={1}
-                max={30}
-                value={shoutoutTelegramMaxPerHour}
-                onChange={(e) => {
-                  setShoutoutTelegramMaxPerHour(Number(e.target.value));
-                  markDirty();
-                }}
-                className="num-tabular h-8 w-20 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 text-center text-[13px] text-[var(--text-primary)]"
-              />
-            </div>
-          </div>
-        </div>
-      </CollapsibleSection>
-      )}
-
+      <SettingsNotifySection
+        settings={settings}
+        saving={saving}
+        testingTarget={testingTarget}
+        testResults={testResults}
+        matchSection={matchSection}
+        isSectionOpen={isSectionOpen}
+        toggleSection={toggleSection}
+        sectionPill={sectionPill}
+        markDirty={markDirty}
+        handleTest={handleTest}
+        handleRunWeeklyAiNow={handleRunWeeklyAiNow}
+        onOpenOps={onOpenOps}
+        tz={tz}
+        enableNotify={enableNotify}
+        setEnableNotify={setEnableNotify}
+        webhookUrlDraft={webhookUrlDraft}
+        setWebhookUrlDraft={setWebhookUrlDraft}
+        clearWebhookUrl={clearWebhookUrl}
+        setClearWebhookUrl={setClearWebhookUrl}
+        vercelPublishUrl={vercelPublishUrl}
+        setVercelPublishUrl={setVercelPublishUrl}
+        vercelAutoPublish={vercelAutoPublish}
+        setVercelAutoPublish={setVercelAutoPublish}
+        vercelTokenDraft={vercelTokenDraft}
+        setVercelTokenDraft={setVercelTokenDraft}
+        clearVercelToken={clearVercelToken}
+        setClearVercelToken={setClearVercelToken}
+        telegramBroadcastEnabled={telegramBroadcastEnabled}
+        setTelegramBroadcastEnabled={setTelegramBroadcastEnabled}
+        telegramChannelId={telegramChannelId}
+        setTelegramChannelId={setTelegramChannelId}
+        telegramIngestEnabled={telegramIngestEnabled}
+        setTelegramIngestEnabled={setTelegramIngestEnabled}
+        telegramAllowedUserId={telegramAllowedUserId}
+        setTelegramAllowedUserId={setTelegramAllowedUserId}
+        telegramTokenDraft={telegramTokenDraft}
+        setTelegramTokenDraft={setTelegramTokenDraft}
+        clearTelegramToken={clearTelegramToken}
+        setClearTelegramToken={setClearTelegramToken}
+        weeklyTelegramEnabled={weeklyTelegramEnabled}
+        setWeeklyTelegramEnabled={setWeeklyTelegramEnabled}
+        weeklyAiAutoEnabled={weeklyAiAutoEnabled}
+        setWeeklyAiAutoEnabled={setWeeklyAiAutoEnabled}
+        weeklyAiCron={weeklyAiCron}
+        setWeeklyAiCron={setWeeklyAiCron}
+        weeklyAiAutoPublish={weeklyAiAutoPublish}
+        setWeeklyAiAutoPublish={setWeeklyAiAutoPublish}
+        runningWeeklyAi={runningWeeklyAi}
+        weeklyAiFeedback={weeklyAiFeedback}
+        authMode={authMode}
+        setAuthMode={setAuthMode}
+        authUser={authUser}
+        setAuthUser={setAuthUser}
+        authPassDraft={authPassDraft}
+        setAuthPassDraft={setAuthPassDraft}
+        clearAuthPass={clearAuthPass}
+        setClearAuthPass={setClearAuthPass}
+        widgetUtilityEnabled={widgetUtilityEnabled}
+        setWidgetUtilityEnabled={setWidgetUtilityEnabled}
+        widgetTickerEnabled={widgetTickerEnabled}
+        setWidgetTickerEnabled={setWidgetTickerEnabled}
+        footerDonateEnabled={footerDonateEnabled}
+        setFooterDonateEnabled={setFooterDonateEnabled}
+        footerShoutoutEnabled={footerShoutoutEnabled}
+        setFooterShoutoutEnabled={setFooterShoutoutEnabled}
+        shoutoutTelegramEnabled={shoutoutTelegramEnabled}
+        setShoutoutTelegramEnabled={setShoutoutTelegramEnabled}
+        shoutoutTelegramMaxPerHour={shoutoutTelegramMaxPerHour}
+        setShoutoutTelegramMaxPerHour={setShoutoutTelegramMaxPerHour}
+      />
       {/* Group 5: AI News Pipeline & Sources */}
       {matchSection('tin tuc ai nguon rss youtube reddit nguong ttl kho tho horizon markdown profile') && (
       <CollapsibleSection
@@ -2325,344 +1278,49 @@ export function SettingsView({ onSettingsSaved, onOpenOps }: SettingsViewProps) 
       </CollapsibleSection>
       )}
 
-      {/* Group 6: Obsidian (AISSUbuntu · Local REST API) */}
-      {matchSection('obsidian vault rest api aissubuntu graph note') && (
-      <CollapsibleSection
-        title="Obsidian (AISSUbuntu · Local REST API)"
-        description={obsidianApiUrl || 'Chưa cấu hình URL Local REST API'}
-        icon={<BookOpen size={16} strokeWidth={1.5} />}
-        badge={sectionPill(obsidianEnabled ? 'Đang bật' : 'Tắt', obsidianEnabled)}
-        open={isSectionOpen('obsidian', 'obsidian vault rest api aissubuntu graph note')}
-        onToggle={() => toggleSection('obsidian')}
-        actions={
-          <button
-            type="button"
-            onClick={handleSyncAllToObsidian}
-            disabled={!obsidianEnabled || saving || syncingObsidian}
-            className="radar-transition-surface inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {syncingObsidian ? (
-              <Loader2 size={12} strokeWidth={1.5} className="animate-spin" />
-            ) : (
-              <RefreshCw size={12} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-            )}
-            <span>{syncingObsidian ? 'Đang đồng bộ…' : 'Đồng bộ ngay'}</span>
-          </button>
-        }
-      >
-
-        <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-          <input
-            type="checkbox"
-            checked={obsidianEnabled}
-            onChange={(e) => {
-              setObsidianEnabled(e.target.checked);
-              markDirty();
-            }}
-            className="h-4 w-4 accent-[var(--accent)]"
-          />
-          <span>Bật xuất ghi chú sang Obsidian Vault (OBSIDIAN_ENABLED)</span>
-        </label>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label htmlFor="obsidian-api-url" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>OBSIDIAN_API_URL</span>
-              <HelpTip
-                title="Kết nối Obsidian Local REST API"
-                hint="Lưu các bài đã duyệt thành ghi chú Markdown có [[wikilinks]] để tạo đồ thị tri thức trên AISSUbuntu."
-                steps={[
-                  'Cài plugin "Local REST API" trong Obsidian trên máy AISSUbuntu (10.170.112.115).',
-                  'Bật HTTP server cổng 27123 (hoặc HTTPS 27124) và sao chép API Key.',
-                  'Điền URL + API Key vào đây, bấm Lưu rồi bấm "Test Obsidian".',
-                ]}
-              />
-            </label>
-            <input
-              id="obsidian-api-url"
-              type="url"
-              value={obsidianApiUrl}
-              onChange={(e) => {
-                setObsidianApiUrl(e.target.value);
-                markDirty();
-              }}
-              placeholder="http://10.170.112.115:27123"
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label htmlFor="obsidian-vault-folder" className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-secondary)]">
-              <span>OBSIDIAN_VAULT_FOLDER</span>
-              <HelpTip
-                title="Thư mục gốc trong Obsidian Vault"
-                hint="Mọi ghi chú tin tức và repo xuất sang Obsidian sẽ nằm gọn trong thư mục con này (mặc định RepoRadar)."
-              />
-            </label>
-            <input
-              id="obsidian-vault-folder"
-              type="text"
-              value={obsidianVaultFolder}
-              onChange={(e) => {
-                setObsidianVaultFolder(e.target.value);
-                markDirty();
-              }}
-              placeholder="RepoRadar"
-              className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-            />
-          </div>
-        </div>
-
-        {settings && (
-          <SecretField
-            id="obsidian-api-key"
-            label="OBSIDIAN_API_KEY (Bearer token từ plugin Local REST API)"
-            secret={settings.secrets.OBSIDIAN_API_KEY}
-            draftValue={obsidianApiKeyDraft}
-            markedClear={clearObsidianApiKey}
-            onChangeDraft={(v) => {
-              setObsidianApiKeyDraft(v);
-              markDirty();
-            }}
-            onToggleClear={() => {
-              setClearObsidianApiKey((c) => !c);
-              markDirty();
-            }}
-          />
-        )}
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={obsidianAutoSync}
-              onChange={(e) => {
-                setObsidianAutoSync(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            <span>Tự động đồng bộ tin &amp; repo mới sang Obsidian sau mỗi lượt quét (OBSIDIAN_AUTO_SYNC)</span>
-          </label>
-          <HelpTip
-            title="Đồng bộ tự động Obsidian"
-            hint="Khi bật, mỗi lần hoàn tất quét tin hoặc repo mới hệ thống sẽ tự đẩy note Markdown sang máy chủ Obsidian."
-          />
-        </div>
-
-        <TestButtonWithResult
-          target="obsidian"
-          label="Test Obsidian"
-          busy={testingTarget === 'obsidian'}
-          disabled={testingTarget !== null || saving}
-          result={testResults.obsidian}
-          onTest={handleTest}
-        />
-
-        {obsidianSyncResult && (
-          <div
-            role="status"
-            className={`rounded-[8px] border px-3 py-2 text-[12px] ${
-              obsidianSyncResult.ok && obsidianSyncResult.failed === 0
-                ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
-                : obsidianSyncResult.ok
-                  ? 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
-                  : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
-            }`}
-          >
-            {obsidianSyncResult.ok
-              ? `Đã xuất ${obsidianSyncResult.exportedNews} tin và ${obsidianSyncResult.exportedRepos} repo sang Obsidian${
-                  obsidianSyncResult.failed > 0 ? ` (${obsidianSyncResult.failed} lỗi${obsidianSyncResult.error ? `: ${obsidianSyncResult.error}` : ''})` : '.'
-                }`
-              : obsidianSyncResult.error || 'Đồng bộ Obsidian thất bại.'}
-          </div>
-        )}
-      </CollapsibleSection>
-      )}
-
-      {/* Group 7: MCP Server API */}
-      {matchSection('mcp server api agent token claude antigravity') && (
-      <CollapsibleSection
-        title="MCP Server API (AI Agents)"
-        description="Cho phép Antigravity / Claude Code tra cứu thẳng tin tức, repo, tổng kết tuần & kịch bản video"
-        icon={<KeyRound size={16} strokeWidth={1.5} />}
-        badge={sectionPill(mcpEnabled ? 'Đang bật' : 'Đã tắt', mcpEnabled)}
-        open={isSectionOpen('mcp', 'mcp server api agent token claude antigravity')}
-        onToggle={() => toggleSection('mcp')}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={mcpEnabled}
-              onChange={(e) => {
-                setMcpEnabled(e.target.checked);
-                markDirty();
-              }}
-              className="h-4 w-4 accent-[var(--accent)]"
-            />
-            <span>Bật endpoint MCP Server (MCP_ENABLED)</span>
-          </label>
-          <HelpTip
-            title="Cách kết nối AI Agent vào T-Radar MCP"
-            hint="Chuẩn JSON-RPC 2.0 Streamable HTTP gồm 6 tools chỉ đọc & sinh kịch bản."
-            steps={[
-              'Bật MCP_ENABLED và bấm "Tạo token" (hoặc tự nhập MCP_API_TOKEN) rồi bấm Lưu cài đặt.',
-              'Bấm "Copy JSON cho Agent" để lấy cấu hình sẵn sàng.',
-              'Dán vào mcp_config.json của Antigravity / Claude Code và thay <MCP_API_TOKEN> bằng token vừa lưu.',
-            ]}
-          />
-        </div>
-
-        <div className="space-y-1">
-          <label className="text-[12px] font-medium text-[var(--text-secondary)]">
-            MCP Endpoint URL
-          </label>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              readOnly
-              value={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/mcp`}
-              className="num-tabular h-9 min-w-[220px] flex-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 font-mono text-[12px] text-[var(--text-primary)]"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const url = `${window.location.origin}/api/mcp`;
-                const snippet = JSON.stringify(
-                  {
-                    mcpServers: {
-                      reporadar: {
-                        url,
-                        headers: {
-                          Authorization: `Bearer ${mcpApiTokenDraft.trim() || '<MCP_API_TOKEN>'}`,
-                        },
-                      },
-                    },
-                  },
-                  null,
-                  2,
-                );
-                void copyTextToClipboard(snippet).then((ok) => {
-                  if (ok) {
-                    setMcpCopyFailed(false);
-                    setMcpCopied(true);
-                    window.setTimeout(() => setMcpCopied(false), 2000);
-                  } else {
-                    setMcpCopied(false);
-                    setMcpCopyFailed(true);
-                    setMcpShowSnippet(true);
-                  }
-                });
-              }}
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--accent-border)]"
-            >
-              {mcpCopied ? <Check size={13} strokeWidth={1.75} className="text-[var(--sem-positive)]" /> : <Copy size={13} strokeWidth={1.5} />}
-              <span>{mcpCopied ? 'Đã copy JSON!' : 'Copy JSON cho Agent'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMcpShowSnippet((prev) => !prev)}
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-            >
-              <span>{mcpShowSnippet ? 'Ẩn JSON' : 'Xem JSON'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={mcpTesting}
-              onClick={() => {
-                setMcpTesting(true);
-                setMcpTestResult(null);
-                void fetch('/api/mcp', { credentials: 'same-origin' })
-                  .then(async (res) => {
-                    const data = (await res.json().catch(() => ({}))) as { tools?: Array<{ name: string }> };
-                    setMcpTestResult(
-                      res.ok
-                        ? { ok: true, message: `Sẵn sàng (${data.tools?.length ?? 0} tools)` }
-                        : { ok: false, message: `HTTP ${res.status}` },
-                    );
-                  })
-                  .catch(() => setMcpTestResult({ ok: false, message: 'Lỗi kết nối /api/mcp' }))
-                  .finally(() => setMcpTesting(false));
-              }}
-              className="radar-transition-surface inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
-            >
-              <PlugZap size={13} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-              <span>{mcpTesting ? 'Đang test…' : 'Test MCP'}</span>
-            </button>
-          </div>
-          {mcpCopyFailed && (
-            <p className="text-[12px] text-[var(--sem-warning)]">
-              Trình duyệt trên HTTP LAN không cho phép tự copy — hãy bôi đen và copy thủ công khung JSON bên dưới.
-            </p>
-          )}
-          {mcpShowSnippet && (
-            <pre className="mt-2 select-all overflow-x-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--text-primary)]">
-              {JSON.stringify(
-                {
-                  mcpServers: {
-                    reporadar: {
-                      url: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/mcp`,
-                      headers: {
-                        Authorization: `Bearer ${mcpApiTokenDraft.trim() || '<MCP_API_TOKEN>'}`,
-                      },
-                    },
-                  },
-                },
-                null,
-                2,
-              )}
-            </pre>
-          )}
-          {mcpTestResult && (
-            <p className={`text-[12px] ${mcpTestResult.ok ? 'text-[var(--sem-positive)]' : 'text-[var(--sem-danger)]'}`}>
-              {mcpTestResult.message}
-            </p>
-          )}
-        </div>
-
-        {settings && (
-          <div className="space-y-2">
-            <SecretField
-              id="mcp-api-token"
-              label="MCP_API_TOKEN (Bearer token riêng cho AI Agent)"
-              secret={settings.secrets.MCP_API_TOKEN ?? { isSet: false, masked: null, source: 'none' }}
-              draftValue={mcpApiTokenDraft}
-              markedClear={clearMcpApiToken}
-              onChangeDraft={(v) => {
-                setMcpApiTokenDraft(v);
-                markDirty();
-              }}
-              onToggleClear={() => {
-                setClearMcpApiToken((c) => !c);
-                markDirty();
-              }}
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const bytes = new Uint8Array(18);
-                  crypto.getRandomValues(bytes);
-                  const tok = `rr_mcp_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
-                  setMcpApiTokenDraft(tok);
-                  setClearMcpApiToken(false);
-                  markDirty();
-                }}
-                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)]"
-              >
-                <span>Tạo token ngẫu nhiên</span>
-              </button>
-              <HelpTip
-                title="Bảo mật MCP_API_TOKEN"
-                hint="Bắt buộc đặt token riêng khi mở T-Radar ngoài LAN. Trình client gửi qua header Authorization: Bearer <token>."
-              />
-            </div>
-          </div>
-        )}
-      </CollapsibleSection>
-      )}
-
+      <SettingsIntegrationsSections
+        settings={settings}
+        saving={saving}
+        testingTarget={testingTarget}
+        testResults={testResults}
+        matchSection={matchSection}
+        isSectionOpen={isSectionOpen}
+        toggleSection={toggleSection}
+        sectionPill={sectionPill}
+        markDirty={markDirty}
+        handleTest={handleTest}
+        handleSyncAllToObsidian={handleSyncAllToObsidian}
+        obsidianEnabled={obsidianEnabled}
+        setObsidianEnabled={setObsidianEnabled}
+        obsidianApiUrl={obsidianApiUrl}
+        setObsidianApiUrl={setObsidianApiUrl}
+        obsidianVaultFolder={obsidianVaultFolder}
+        setObsidianVaultFolder={setObsidianVaultFolder}
+        obsidianAutoSync={obsidianAutoSync}
+        setObsidianAutoSync={setObsidianAutoSync}
+        obsidianApiKeyDraft={obsidianApiKeyDraft}
+        setObsidianApiKeyDraft={setObsidianApiKeyDraft}
+        clearObsidianApiKey={clearObsidianApiKey}
+        setClearObsidianApiKey={setClearObsidianApiKey}
+        syncingObsidian={syncingObsidian}
+        obsidianSyncResult={obsidianSyncResult}
+        mcpEnabled={mcpEnabled}
+        setMcpEnabled={setMcpEnabled}
+        mcpApiTokenDraft={mcpApiTokenDraft}
+        setMcpApiTokenDraft={setMcpApiTokenDraft}
+        clearMcpApiToken={clearMcpApiToken}
+        setClearMcpApiToken={setClearMcpApiToken}
+        mcpTestResult={mcpTestResult}
+        setMcpTestResult={setMcpTestResult}
+        mcpTesting={mcpTesting}
+        setMcpTesting={setMcpTesting}
+        mcpCopied={mcpCopied}
+        setMcpCopied={setMcpCopied}
+        mcpCopyFailed={mcpCopyFailed}
+        setMcpCopyFailed={setMcpCopyFailed}
+        mcpShowSnippet={mcpShowSnippet}
+        setMcpShowSnippet={setMcpShowSnippet}
+      />
       {qNorm &&
         !matchSection('nguon du lieu lich quet goodailist goodaistack endpoint cron tz max analyses backfill github token') &&
         !matchSection('ai engine strata analyzer chain model concurrency max tokens timeout vision factcheck tu kiem chung') &&

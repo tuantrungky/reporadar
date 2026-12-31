@@ -4,11 +4,8 @@ import {
   Bookmark,
   BookOpen,
   Check,
-  ChevronUp,
   Clock,
   Compass,
-  Copy,
-  Download,
   ExternalLink,
   EyeOff,
   Film,
@@ -16,7 +13,6 @@ import {
   Pencil,
   Play,
   RefreshCw,
-  Save,
   Sparkles,
   Square,
   Trash2,
@@ -39,7 +35,6 @@ import type {
   NewsClusterStatus,
   NewsComment,
   NewsCommentsDiscussion,
-  NewsDeepAnalysis,
   NewsRegion,
   NewsTrustLevel,
 } from '../types';
@@ -53,6 +48,13 @@ import { BackToTopButton } from './BackToTopButton';
 import { NasDeepChatPanel } from './NasDeepChatPanel';
 import { NewsCommentsPanel } from './NewsCommentsPanel';
 
+import {
+  formatUpdatedAtVi,
+  isSafeHttpsUrl,
+  NewsDeepAnalysisSection,
+} from './NewsDeepAnalysisSection';
+import { NewsClusterEditForm } from './NewsClusterEditForm';
+import { NewsVideoBriefPanel } from './NewsVideoBriefPanel';
 interface NewsDetailDrawerProps {
   cluster: NewsClusterItem | null;
   busy?: boolean;
@@ -79,27 +81,6 @@ interface NewsDetailDrawerProps {
   onDelete?: (id: string) => void;
   onSelectCluster?: (id: string) => void;
   onFilterByTag?: (tag: string) => void;
-}
-
-function formatUpdatedAtVi(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso;
-  try {
-    return new Intl.DateTimeFormat('vi-VN', {
-      timeZone: 'Asia/Ho_Chi_Minh',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(ms));
-  } catch {
-    return iso.slice(0, 16).replace('T', ' ');
-  }
-}
-
-function isSafeHttpsUrl(url: string | null): url is string {
-  return typeof url === 'string' && url.startsWith('https://');
 }
 
 function splitMarkdownChunks(markdown: string): string[] {
@@ -134,237 +115,6 @@ function isSafeYoutubeNocookieEmbed(url: string | null): url is string {
   return (
     typeof url === 'string' &&
     /^https:\/\/www\.youtube-nocookie\.com\/embed\/[A-Za-z0-9_-]{6,20}/.test(url)
-  );
-}
-
-function actionPriorityBadge(priority: NewsDeepAnalysis['hanh_dong_de_xuat'][number]['muc_uu_tien']): {
-  label: string;
-  cls: string;
-} {
-  if (priority === 'thu_ngay') {
-    return {
-      label: 'Thử ngay',
-      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]',
-    };
-  }
-  if (priority === 'theo_doi') {
-    return {
-      label: 'Theo dõi',
-      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]',
-    };
-  }
-  return {
-    label: 'Bỏ qua',
-    cls: 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-muted)]',
-  };
-}
-
-function NewsDeepAnalysisSection({ da }: { da: NewsDeepAnalysis }) {
-  const deepParagraphs = da.tom_tat_sau
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  const swotCards: Array<{
-    title: string;
-    items: string[];
-    cls: string;
-    titleCls: string;
-  }> = [
-    {
-      title: 'Điểm mạnh (S)',
-      items: da.swot.strengths,
-      cls: 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)]',
-      titleCls: 'text-[var(--sem-positive)]',
-    },
-    {
-      title: 'Điểm yếu / Rào cản (W)',
-      items: da.swot.weaknesses,
-      cls: 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)]',
-      titleCls: 'text-[var(--sem-warning)]',
-    },
-    {
-      title: 'Cơ hội (O)',
-      items: da.swot.opportunities,
-      cls: 'border-[var(--accent-border)] bg-[var(--accent-subtle)]',
-      titleCls: 'text-[var(--accent-text)]',
-    },
-    {
-      title: 'Rủi ro / Thách thức (T)',
-      items: da.swot.threats,
-      cls: 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)]',
-      titleCls: 'text-[var(--sem-danger)]',
-    },
-  ];
-
-  return (
-    <section
-      aria-label="Phân tích chuyên sâu và SWOT"
-      className="space-y-5 border-b border-[var(--border-hairline)] pb-5"
-    >
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="type-title font-semibold text-[var(--text-primary)]">
-            Phân tích chuyên sâu &amp; SWOT
-          </h3>
-          <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-            <span
-              className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${
-                da.engine === 'strata'
-                  ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
-                  : 'border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] text-[var(--sem-warning)]'
-              }`}
-            >
-              {da.engine === 'strata' ? 'Strata' : 'Dự phòng'}
-            </span>
-            <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
-              Liên quan {da.muc_do_lien_quan}/100
-            </span>
-            <span className="num-tabular text-[11px] text-[var(--text-muted)]">
-              {formatUpdatedAtVi(da.analyzed_at)}
-            </span>
-          </div>
-        </div>
-        <p className="type-small text-[var(--text-secondary)]">
-          {da.ly_do_lien_quan}
-        </p>
-      </div>
-
-      <div className="type-body min-w-0 max-w-[70ch] space-y-3 text-[var(--text-primary)]">
-        <h4 className="type-small font-semibold text-[var(--text-primary)]">
-          Phân tích chuyên sâu
-        </h4>
-        {deepParagraphs.map((paragraph, idx) => (
-          <p key={idx} className="break-words text-[var(--text-primary)]">
-            {paragraph}
-          </p>
-        ))}
-      </div>
-
-      <div className="space-y-1.5">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          Bối cảnh &amp; tác động
-        </h4>
-        <p className="text-[14px] leading-[1.6] text-[var(--text-secondary)]">
-          {da.boi_canh_va_tac_dong}
-        </p>
-      </div>
-
-      <div className="space-y-1.5">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          Điểm then chốt
-        </h4>
-        <ul className="list-disc space-y-1.5 pl-5 text-[13px] leading-[1.55] text-[var(--text-primary)]">
-          {da.diem_then_chot.map((point, idx) => (
-            <li key={idx} className="break-words">
-              {point}
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="space-y-2.5">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          Phân tích SWOT theo stack của bạn
-        </h4>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {swotCards.map((card) => (
-            <div
-              key={card.title}
-              className={`space-y-2 rounded-[8px] border p-3.5 ${card.cls}`}
-            >
-              <div className={`text-[13px] font-semibold ${card.titleCls}`}>
-                {card.title}
-              </div>
-              <ul className="list-disc space-y-1.5 pl-4 text-[13px] leading-[1.5] text-[var(--text-primary)]">
-                {card.items.map((item, idx) => (
-                  <li key={idx} className="break-words">
-                    {item}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          Hành động đề xuất
-        </h4>
-        <ul className="space-y-2 text-[13px]">
-          {da.hanh_dong_de_xuat.map((action, idx) => {
-            const pBadge = actionPriorityBadge(action.muc_uu_tien);
-            return (
-              <li key={idx} className="space-y-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`inline-flex items-center rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium ${pBadge.cls}`}
-                  >
-                    {pBadge.label}
-                  </span>
-                  <span className="font-medium text-[var(--text-primary)]">{action.buoc}</span>
-                </div>
-                <p className="text-[12px] leading-[1.5] text-[var(--text-secondary)]">
-                  {action.ly_do}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-
-      <div className="space-y-1.5">
-        <h4 className="text-[14px] font-semibold text-[var(--text-primary)]">
-          Câu hỏi cần kiểm chứng thêm
-        </h4>
-        <ul className="list-disc space-y-1 pl-5 text-[13px] leading-[1.55] text-[var(--text-secondary)]">
-          {da.cau_hoi_mo.map((question, idx) => (
-            <li key={idx} className="break-words">
-              {question}
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="space-y-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-3 text-[12px]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold text-[var(--text-primary)]">
-            Độ tin cậy &amp; nguồn đã đọc
-          </span>
-          <span className="num-tabular text-[var(--text-muted)]">
-            Đã đọc {da.fetched_sources.length} trang nguồn
-          </span>
-        </div>
-        <p className="leading-[1.55] text-[var(--text-secondary)]">{da.do_tin_cay_nguon}</p>
-        {da.fetched_sources.length > 0 && (
-          <ul className="space-y-1 pt-1">
-            {da.fetched_sources.map((src) => (
-              <li key={src.url} className="flex flex-wrap items-center justify-between gap-2">
-                {isSafeHttpsUrl(src.url) ? (
-                  <a
-                    href={src.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-w-0 items-center gap-1 text-[var(--accent-text)] hover:underline"
-                  >
-                    <ExternalLink size={12} strokeWidth={1.5} className="shrink-0" />
-                    <span className="truncate">{src.title || src.url}</span>
-                  </a>
-                ) : (
-                  <span className="truncate text-[var(--text-secondary)]">
-                    {src.title || src.url}
-                  </span>
-                )}
-                <span className="num-tabular shrink-0 text-[11px] text-[var(--text-muted)]">
-                  {src.chars} ký tự
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </section>
   );
 }
 
@@ -1057,251 +807,40 @@ export function NewsDetailDrawer({
           )}
 
           {isEditing && (
-            <form
-              onSubmit={(e) => void handleSaveEdit(e)}
-              aria-label="Chỉnh sửa bài viết"
-              className="space-y-4 rounded-[10px] border border-[var(--accent-border)] bg-[var(--bg-card)] p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
-                <div className="flex items-center gap-2">
-                  <Pencil size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-                  <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                    Chỉnh sửa bài viết
-                  </h2>
-                  {isEditDirty && (
-                    <span className="rounded-[4px] border border-[var(--sem-warning-border)] bg-[var(--sem-warning-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--sem-warning)]">
-                      Có thay đổi chưa lưu
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={editSaving}
-                    onClick={handleCancelEdit}
-                    className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!canSaveEdit}
-                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {editSaving ? (
-                      <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-                    ) : (
-                      <Save size={14} strokeWidth={1.5} />
-                    )}
-                    <span>{editSaving ? 'Đang lưu…' : 'Lưu thay đổi'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {editError && (
-                <div
-                  role="alert"
-                  className="rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 py-2 text-[12px] text-[var(--sem-danger)]"
-                >
-                  {editError}
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <label htmlFor="edit-cluster-headline" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  Tiêu đề (headline_vi)
-                </label>
-                <input
-                  id="edit-cluster-headline"
-                  type="text"
-                  maxLength={300}
-                  value={editHeadline}
-                  onChange={(e) => setEditHeadline(e.target.value)}
-                  className="h-10 sm:h-9 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="edit-cluster-summary" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  Tóm tắt (summary_vi)
-                </label>
-                <textarea
-                  id="edit-cluster-summary"
-                  rows={3}
-                  maxLength={1200}
-                  value={editSummary}
-                  onChange={(e) => setEditSummary(e.target.value)}
-                  className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.55] text-[var(--text-primary)]"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="edit-cluster-takeaway" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  Điểm cần biết (takeaway_vi)
-                </label>
-                <input
-                  id="edit-cluster-takeaway"
-                  type="text"
-                  maxLength={600}
-                  value={editTakeaway}
-                  onChange={(e) => setEditTakeaway(e.target.value)}
-                  className="h-10 sm:h-9 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="edit-cluster-detail" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  Nội dung chi tiết (detail_vi)
-                </label>
-                <textarea
-                  id="edit-cluster-detail"
-                  rows={7}
-                  maxLength={15000}
-                  value={editDetail}
-                  onChange={(e) => setEditDetail(e.target.value)}
-                  className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.6] text-[var(--text-primary)]"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label htmlFor="edit-cluster-keypoints" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Điểm chính (mỗi dòng 1 ý, tối đa 10)
-                  </label>
-                  <textarea
-                    id="edit-cluster-keypoints"
-                    rows={4}
-                    value={editKeyPoints}
-                    onChange={(e) => setEditKeyPoints(e.target.value)}
-                    placeholder="Mỗi dòng một điểm chính…"
-                    className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.5] text-[var(--text-primary)]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="edit-cluster-opportunities" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Cơ hội ứng dụng (mỗi dòng 1 ý, tối đa 10)
-                  </label>
-                  <textarea
-                    id="edit-cluster-opportunities"
-                    rows={4}
-                    value={editOpportunities}
-                    onChange={(e) => setEditOpportunities(e.target.value)}
-                    placeholder="Mỗi dòng một cơ hội ứng dụng…"
-                    className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[16px] sm:text-[13px] leading-[1.5] text-[var(--text-primary)]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                <div className="space-y-1">
-                  <label htmlFor="edit-cluster-category" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Danh mục
-                  </label>
-                  <input
-                    id="edit-cluster-category"
-                    type="text"
-                    maxLength={80}
-                    value={editCategory}
-                    onChange={(e) => setEditCategory(e.target.value)}
-                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="edit-cluster-region" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Vùng
-                  </label>
-                  <select
-                    id="edit-cluster-region"
-                    value={editRegion}
-                    onChange={(e) => setEditRegion(e.target.value === 'vn' ? 'vn' : 'intl')}
-                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                  >
-                    <option value="intl">Quốc tế (intl)</option>
-                    <option value="vn">Việt Nam (vn)</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="edit-cluster-trust" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Độ tin cậy
-                  </label>
-                  <select
-                    id="edit-cluster-trust"
-                    value={editTrustLevel}
-                    onChange={(e) => setEditTrustLevel(e.target.value as NewsTrustLevel)}
-                    className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                  >
-                    <option value="official">Chính thức (official)</option>
-                    <option value="multi_source">Nhiều nguồn (multi_source)</option>
-                    <option value="rumor">Tin đồn (rumor)</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="edit-cluster-score" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Điểm (0–100)
-                  </label>
-                  <input
-                    id="edit-cluster-score"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={editImportance}
-                    onChange={(e) => setEditImportance(Number(e.target.value))}
-                    className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label htmlFor="edit-cluster-hero" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Ảnh minh họa URL (hero_image_url)
-                  </label>
-                  <input
-                    id="edit-cluster-hero"
-                    type="url"
-                    maxLength={1000}
-                    value={editHeroImageUrl}
-                    onChange={(e) => setEditHeroImageUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="edit-cluster-video" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Video embed URL (video_embed_url)
-                  </label>
-                  <input
-                    id="edit-cluster-video"
-                    type="url"
-                    maxLength={1000}
-                    value={editVideoEmbedUrl}
-                    onChange={(e) => setEditVideoEmbedUrl(e.target.value)}
-                    placeholder="https://www.youtube-nocookie.com/embed/..."
-                    className="num-tabular h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="edit-cluster-tags" className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  Tags chủ đề (cách nhau bởi dấu phẩy)
-                </label>
-                <input
-                  id="edit-cluster-tags"
-                  type="text"
-                  maxLength={240}
-                  value={editTags}
-                  onChange={(e) => setEditTags(e.target.value)}
-                  placeholder="llm, agent, mcp, open-source"
-                  className="h-10 sm:h-8 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[16px] sm:text-[13px] text-[var(--text-primary)]"
-                />
-              </div>
-            </form>
+            <NewsClusterEditForm
+              isEditDirty={isEditDirty}
+              editSaving={editSaving}
+              canSaveEdit={canSaveEdit}
+              editError={editError}
+              editHeadline={editHeadline}
+              editSummary={editSummary}
+              editTakeaway={editTakeaway}
+              editDetail={editDetail}
+              editKeyPoints={editKeyPoints}
+              editOpportunities={editOpportunities}
+              editCategory={editCategory}
+              editRegion={editRegion}
+              editTrustLevel={editTrustLevel}
+              editImportance={editImportance}
+              editHeroImageUrl={editHeroImageUrl}
+              editVideoEmbedUrl={editVideoEmbedUrl}
+              editTags={editTags}
+              setEditHeadline={setEditHeadline}
+              setEditSummary={setEditSummary}
+              setEditTakeaway={setEditTakeaway}
+              setEditDetail={setEditDetail}
+              setEditKeyPoints={setEditKeyPoints}
+              setEditOpportunities={setEditOpportunities}
+              setEditCategory={setEditCategory}
+              setEditRegion={setEditRegion}
+              setEditTrustLevel={setEditTrustLevel}
+              setEditImportance={setEditImportance}
+              setEditHeroImageUrl={setEditHeroImageUrl}
+              setEditVideoEmbedUrl={setEditVideoEmbedUrl}
+              setEditTags={setEditTags}
+              handleCancelEdit={handleCancelEdit}
+              handleSaveEdit={handleSaveEdit}
+            />
           )}
 
           {obsidianResult && (
@@ -1347,104 +886,13 @@ export function NewsDetailDrawer({
           )}
 
           {videoBrief && videoBriefOpen && (
-            <section
-              aria-label="Kịch bản Video Cinetic (VI)"
-              className="space-y-3 rounded-[10px] border border-[var(--accent-border)] bg-[var(--bg-card)] p-4"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Film size={15} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-                    <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                      {videoBrief.titleVi}
-                    </h3>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-                    <span className="num-tabular rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-medium text-[var(--text-primary)]">
-                      {videoBrief.totalDurationSec}s
-                    </span>
-                    <span className="rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[var(--accent-text)]">
-                      {videoBrief.engine}
-                    </span>
-                    <span>TTS: {videoBrief.recommendedTts}</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleDownloadSrt}
-                    className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--btn-primary-bg)] px-2.5 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]"
-                  >
-                    <Download size={13} strokeWidth={1.5} />
-                    <span>Tải file .srt</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVideoBriefOpen(false)}
-                    aria-label="Thu gọn bảng Video Cinetic"
-                    className="radar-transition-surface inline-flex h-8 items-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <ChevronUp size={14} strokeWidth={1.5} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                  Timeline phân cảnh ({videoBrief.scenes.length})
-                </div>
-                <ol className="space-y-2">
-                  {videoBrief.scenes.map((scene) => (
-                    <li
-                      key={scene.id}
-                      className="space-y-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 text-[12px]"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="num-tabular rounded-[4px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
-                          [{scene.startSec}s–{scene.endSec}s]
-                        </span>
-                        <span className="font-semibold text-[var(--text-primary)]">{scene.label}</span>
-                        {scene.onScreenTextVi && (
-                          <span className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                            Text: {scene.onScreenTextVi}
-                          </span>
-                        )}
-                      </div>
-                      <p className="leading-[1.5] text-[var(--text-primary)]">{scene.narrationVi}</p>
-                      {scene.visualHint && (
-                        <p className="text-[11px] text-[var(--text-muted)]">
-                          Visual: {scene.visualHint}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    Prompt Cinetic (VI)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCopyCineticPrompt}
-                    className="radar-transition-surface inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                  >
-                    {copiedPrompt ? (
-                      <Check size={12} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
-                    ) : (
-                      <Copy size={12} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
-                    )}
-                    <span>{copiedPrompt ? 'Đã copy' : 'Copy prompt'}</span>
-                  </button>
-                </div>
-                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 text-[12px] leading-[1.5] text-[var(--text-primary)]">
-                  <code>{videoBrief.cineticPromptVi}</code>
-                </pre>
-              </div>
-            </section>
+            <NewsVideoBriefPanel
+              videoBrief={videoBrief}
+              copiedPrompt={copiedPrompt}
+              handleDownloadSrt={handleDownloadSrt}
+              handleCopyCineticPrompt={handleCopyCineticPrompt}
+              setVideoBriefOpen={setVideoBriefOpen}
+            />
           )}
           <section className="space-y-3 border-b border-[var(--border-hairline)] pb-5">
             <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
