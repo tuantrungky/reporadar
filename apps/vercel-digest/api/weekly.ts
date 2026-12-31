@@ -1,11 +1,9 @@
-import { list } from '@vercel/blob';
+import { readStorageJson } from './_lib/storage.js';
 
 export async function GET(): Promise<Response> {
   try {
-    const pathname = 'weekly/latest.json';
-    const listing = await list({ prefix: pathname, limit: 5 });
-    const blob = listing.blobs.find((b) => b.pathname === pathname);
-    if (!blob) {
+    const snapshot = await readStorageJson('weekly/latest.json');
+    if (!snapshot) {
       return new Response(JSON.stringify({ empty: true, snapshot: null }), {
         status: 200,
         headers: {
@@ -14,9 +12,6 @@ export async function GET(): Promise<Response> {
         },
       });
     }
-    const res = await fetch(blob.url, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`Blob HTTP ${res.status}`);
-    const snapshot = await res.json();
     return new Response(JSON.stringify({ empty: false, snapshot }), {
       status: 200,
       headers: {

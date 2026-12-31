@@ -1,6 +1,10 @@
-import { list, put } from '@vercel/blob';
 import { safeCompareBearerToken } from './_lib/auth.js';
 import { resolveSafeOrigin } from './_lib/origin.js';
+import {
+  readStorageJson,
+  writeStorageText,
+  type StorageDeps,
+} from './_lib/storage.js';
 import {
   computeNewsClusterFingerprint,
   PublicNewsEditionIndexSchema,
@@ -20,11 +24,8 @@ import {
 
 const MAX_PUBLISH_BYTES = 4 * 1024 * 1024; // 4 MB (under Vercel 4.5MB serverless limit)
 
-export interface PublishHandlerDeps {
+export interface PublishHandlerDeps extends StorageDeps {
   publishToken?: string;
-  putBlob?: typeof put;
-  listBlobs?: typeof list;
-  fetchImpl?: typeof fetch;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -42,7 +43,7 @@ export async function handlePublishRequest(
     return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
   }
 
-  const expectedToken = deps.publishToken ?? process.env.PUBLISH_TOKEN;
+  const expectedToken = deps.publishToken ?? deps.env?.PUBLISH_TOKEN ?? process.env.PUBLISH_TOKEN;
   if (!expectedToken?.trim()) {
     return jsonResponse({ ok: false, error: 'PUBLISH_TOKEN is not configured' }, 503);
   }
@@ -71,22 +72,17 @@ export async function handlePublishRequest(
     return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
   }
 
-  const putFn = deps.putBlob ?? put;
-  const listFn = deps.listBlobs ?? list;
-  const fetchFn = deps.fetchImpl ?? fetch;
+  const storageDeps: StorageDeps = {
+    listBlobs: deps.listBlobs,
+    putBlob: deps.putBlob,
+    fetchImpl: deps.fetchImpl,
+    env: deps.env,
+  };
 
   const baseUrl = resolveSafeOrigin(request);
 
-  const putOpts = {
-    access: 'public' as const,
-    allowOverwrite: true,
-    addRandomSuffix: false,
-    contentType: 'application/json; charset=utf-8',
-  };
-  const feedPutOpts = {
-    ...putOpts,
-    contentType: 'application/rss+xml; charset=utf-8',
-  };
+  const jsonContentType = 'application/json; charset=utf-8';
+  const rssContentType = 'application/rss+xml; charset=utf-8';
 
   if (
     parsedJson &&
@@ -105,8 +101,13 @@ export async function handlePublishRequest(
     }
     const updatedAt = validatedPolicy.data.updated_at || new Date().toISOString();
     const policyPayload = { ...validatedPolicy.data, updated_at: updatedAt };
-    await putFn('config/ui-policy.json', JSON.stringify(policyPayload), putOpts);
-    return jsonResponse({ ok: true, kind: 'ui_policy', updated_at: updatedAt });
+    const wRes = await writeStorageText(
+      'config/ui-policy.json',
+      JSON.stringify(policyPayload),
+      { contentType: jsonContentType },
+      storageDeps,
+    );
+    return jsonResponse({ ok: true, kind: 'ui_policy', updated_at: updatedAt, storage: wRes.backend });
   }
 
   if (
@@ -125,9 +126,11 @@ export async function handlePublishRequest(
     const weeklyDate = typeof snap.period?.to === 'string' && /^\d{4}-\d{2}-\d{2}/.test(snap.period.to)
       ? snap.period.to.slice(0, 10)
       : new Date().toISOString().slice(0, 10);
-    await putFn('weekly/latest.json', serialized, putOpts);
-    await putFn(`weekly/archive/${weeklyDate}.json`, serialized, putOpts);
-    return jsonResponse({ ok: true, kind: 'weekly', edition_date: weeklyDate });
+    const [latestRes] = await Promise.all([
+      writeStorageText('weekly/latest.json', serialized, { contentType: jsonContentType }, storageDeps),
+      writeStorageText(`weekly/archive/${weeklyDate}.json`, serialized, { contentType: jsonContentType }, storageDeps),
+    ]);
+    return jsonResponse({ ok: true, kind: 'weekly', edition_date: weeklyDate, storage: latestRes.backend });
   }
 
   if (
@@ -156,15 +159,11 @@ export async function handlePublishRequest(
     // re-analyzed/deep-dived clusters cleanly replace their previous version.
     let existingLatest: PublicNewsSnapshot | null = null;
     try {
-      const latestListing = await listFn({ prefix: newsLatestPath, limit: 5 });
-      const latestBlob = latestListing.blobs.find((b) => b.pathname === newsLatestPath);
-      if (latestBlob) {
-        const latestRes = await fetchFn(latestBlob.url, { cache: 'no-store' });
-        if (latestRes.ok) {
-          const parsedLatest = PublicNewsSnapshotSchema.safeParse(await latestRes.json());
-          if (parsedLatest.success) {
-            existingLatest = parsedLatest.data;
-          }
+      const rawLatest = await readStorageJson(newsLatestPath, storageDeps);
+      if (rawLatest) {
+        const parsedLatest = PublicNewsSnapshotSchema.safeParse(rawLatest);
+        if (parsedLatest.success) {
+          existingLatest = parsedLatest.data;
         }
       }
     } catch {
@@ -248,24 +247,26 @@ export async function handlePublishRequest(
 
     const serializedNews = JSON.stringify(newsSnapshot);
     const newsRssXml = renderNewsRssFeedXml(newsSnapshot, baseUrl);
+    const newsArchiveFallbackUrl = `${baseUrl}/api/news?date=${encodeURIComponent(newsSnapshot.edition_date)}`;
 
-    const [newsArchiveBlob] = await Promise.all([
-      putFn(newsArchivePath, serializedNews, putOpts),
-      putFn(newsLatestPath, serializedNews, putOpts),
-      putFn(newsFeedPath, newsRssXml, feedPutOpts),
+    const [newsArchiveWrite] = await Promise.all([
+      writeStorageText(
+        newsArchivePath,
+        serializedNews,
+        { contentType: jsonContentType, fallbackUrl: newsArchiveFallbackUrl },
+        storageDeps,
+      ),
+      writeStorageText(newsLatestPath, serializedNews, { contentType: jsonContentType }, storageDeps),
+      writeStorageText(newsFeedPath, newsRssXml, { contentType: rssContentType }, storageDeps),
     ]);
 
     let existingNewsEditions: PublicNewsEditionSummary[] = [];
     try {
-      const listing = await listFn({ prefix: newsIndexPath, limit: 5 });
-      const indexBlob = listing.blobs.find((b) => b.pathname === newsIndexPath);
-      if (indexBlob) {
-        const idxRes = await fetchFn(indexBlob.url, { cache: 'no-store' });
-        if (idxRes.ok) {
-          const parsedIdx = PublicNewsEditionIndexSchema.safeParse(await idxRes.json());
-          if (parsedIdx.success) {
-            existingNewsEditions = parsedIdx.data.editions;
-          }
+      const rawIdx = await readStorageJson(newsIndexPath, storageDeps);
+      if (rawIdx) {
+        const parsedIdx = PublicNewsEditionIndexSchema.safeParse(rawIdx);
+        if (parsedIdx.success) {
+          existingNewsEditions = parsedIdx.data.editions;
         }
       }
     } catch {
@@ -275,7 +276,7 @@ export async function handlePublishRequest(
     const newsSummary: PublicNewsEditionSummary = {
       date: newsSnapshot.edition_date,
       published_at: newsSnapshot.published_at,
-      archive_url: newsArchiveBlob.url,
+      archive_url: newsArchiveWrite.url,
       total: newsSnapshot.stats.total,
       headline: newsSnapshot.clusters[0]?.headline_vi || `Tin tức AI ${newsSnapshot.edition_date}`,
     };
@@ -295,20 +296,26 @@ export async function handlePublishRequest(
       editions: nextNewsEditions,
     });
 
-    await putFn(newsIndexPath, JSON.stringify(nextNewsIndex), putOpts);
+    await writeStorageText(
+      newsIndexPath,
+      JSON.stringify(nextNewsIndex),
+      { contentType: jsonContentType },
+      storageDeps,
+    );
 
     return jsonResponse({
       ok: true,
       kind: 'news',
       edition_date: newsSnapshot.edition_date,
       published_at: newsSnapshot.published_at,
-      archive_url: newsArchiveBlob.url,
+      archive_url: newsArchiveWrite.url,
       count: newsSnapshot.stats.total,
       added,
       updated,
       unchanged,
       removed,
       skipped: false,
+      storage: newsArchiveWrite.backend,
     });
   }
 
@@ -328,34 +335,39 @@ export async function handlePublishRequest(
 
   const serializedSnapshot = JSON.stringify(snapshot);
   const rssXml = renderRssFeedXml(snapshot, baseUrl);
+  const digestArchiveFallbackUrl = `${baseUrl}/api/edition?date=${encodeURIComponent(snapshot.edition_date)}`;
 
   const digestWrites: Promise<unknown>[] = [
-    putFn(archivePath, serializedSnapshot, putOpts),
-    putFn(latestPath, serializedSnapshot, putOpts),
-    putFn(feedPath, rssXml, feedPutOpts),
+    writeStorageText(
+      archivePath,
+      serializedSnapshot,
+      { contentType: jsonContentType, fallbackUrl: digestArchiveFallbackUrl },
+      storageDeps,
+    ),
+    writeStorageText(latestPath, serializedSnapshot, { contentType: jsonContentType }, storageDeps),
+    writeStorageText(feedPath, rssXml, { contentType: rssContentType }, storageDeps),
   ];
   if (snapshot.ui_flags) {
     digestWrites.push(
-      putFn(
+      writeStorageText(
         'config/ui-policy.json',
         JSON.stringify({ ...snapshot.ui_flags, updated_at: snapshot.published_at }),
-        putOpts,
+        { contentType: jsonContentType },
+        storageDeps,
       ),
     );
   }
-  const [archiveBlob] = (await Promise.all(digestWrites)) as [Awaited<ReturnType<typeof put>>];
+  const [archiveWrite] = (await Promise.all(digestWrites)) as [
+    Awaited<ReturnType<typeof writeStorageText>>,
+  ];
 
   let existingEditions: PublicDigestEditionSummary[] = [];
   try {
-    const listing = await listFn({ prefix: indexPath, limit: 5 });
-    const indexBlob = listing.blobs.find((b) => b.pathname === indexPath);
-    if (indexBlob) {
-      const idxRes = await fetchFn(indexBlob.url, { cache: 'no-store' });
-      if (idxRes.ok) {
-        const parsedIdx = PublicDigestEditionIndexSchema.safeParse(await idxRes.json());
-        if (parsedIdx.success) {
-          existingEditions = parsedIdx.data.editions;
-        }
+    const rawIdx = await readStorageJson(indexPath, storageDeps);
+    if (rawIdx) {
+      const parsedIdx = PublicDigestEditionIndexSchema.safeParse(rawIdx);
+      if (parsedIdx.success) {
+        existingEditions = parsedIdx.data.editions;
       }
     }
   } catch {
@@ -370,7 +382,7 @@ export async function handlePublishRequest(
   const summary: PublicDigestEditionSummary = {
     date: snapshot.edition_date,
     published_at: snapshot.published_at,
-    archive_url: archiveBlob.url,
+    archive_url: archiveWrite.url,
     top10_analyzed_count: snapshot.stats.top10_analyzed_count,
     fit_high_count: snapshot.stats.fit_high_count,
     new_count: snapshot.stats.new_count,
@@ -392,13 +404,19 @@ export async function handlePublishRequest(
     editions: nextEditions,
   });
 
-  await putFn(indexPath, JSON.stringify(nextIndex), putOpts);
+  await writeStorageText(
+    indexPath,
+    JSON.stringify(nextIndex),
+    { contentType: jsonContentType },
+    storageDeps,
+  );
 
   return jsonResponse({
     ok: true,
     edition_date: snapshot.edition_date,
     published_at: snapshot.published_at,
-    archive_url: archiveBlob.url,
+    archive_url: archiveWrite.url,
+    storage: archiveWrite.backend,
   });
 }
 

@@ -1,4 +1,3 @@
-import { list } from '@vercel/blob';
 import {
   escapeNewsXml,
   PublicNewsEditionIndexSchema,
@@ -7,11 +6,9 @@ import {
   renderNewsRssFeedXml,
 } from './_lib/news-schema.js';
 import { resolveSafeOrigin } from './_lib/origin.js';
+import { readStorageText, type StorageDeps } from './_lib/storage.js';
 
-export interface NewsHandlerDeps {
-  listBlobs?: typeof list;
-  fetchImpl?: typeof fetch;
-}
+export interface NewsHandlerDeps extends StorageDeps {}
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const RSS_CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=600';
@@ -23,24 +20,15 @@ function getOrigin(request: Request): string {
 
 async function readBlobText(
   pathname: string,
-  listFn: typeof list,
-  fetchFn: typeof fetch,
+  deps: NewsHandlerDeps,
 ): Promise<string | null> {
-  const listing = await listFn({ prefix: pathname, limit: 5 });
-  const blob = listing.blobs.find((b) => b.pathname === pathname);
-  if (!blob) return null;
-  const res = await fetchFn(blob.url, { cache: 'no-store' });
-  if (!res.ok) return null;
-  return res.text();
+  return readStorageText(pathname, deps);
 }
 
 export async function handleNewsGetRequest(
   request: Request,
   deps: NewsHandlerDeps = {},
 ): Promise<Response> {
-  const listFn = deps.listBlobs ?? list;
-  const fetchFn = deps.fetchImpl ?? fetch;
-
   try {
     const url = new URL(request.url);
     const format = (url.searchParams.get('format') || '').trim().toLowerCase();
@@ -51,7 +39,7 @@ export async function handleNewsGetRequest(
         'Content-Type': 'application/feed+json; charset=utf-8',
         'Cache-Control': RSS_CACHE_CONTROL,
       };
-      const latestText = await readBlobText('news/latest.json', listFn, fetchFn);
+      const latestText = await readBlobText('news/latest.json', deps);
       if (latestText) {
         const parsed = PublicNewsSnapshotSchema.safeParse(JSON.parse(latestText));
         if (parsed.success) {
@@ -87,11 +75,11 @@ export async function handleNewsGetRequest(
         'Content-Type': 'application/rss+xml; charset=utf-8',
         'Cache-Control': RSS_CACHE_CONTROL,
       };
-      const feedXml = await readBlobText('news/feed.xml', listFn, fetchFn);
+      const feedXml = await readBlobText('news/feed.xml', deps);
       if (feedXml && feedXml.includes('<rss')) {
         return new Response(feedXml, { status: 200, headers: rssHeaders });
       }
-      const latestText = await readBlobText('news/latest.json', listFn, fetchFn);
+      const latestText = await readBlobText('news/latest.json', deps);
       if (latestText) {
         const parsed = PublicNewsSnapshotSchema.safeParse(JSON.parse(latestText));
         if (parsed.success) {
@@ -118,7 +106,7 @@ export async function handleNewsGetRequest(
     }
 
     if (url.searchParams.get('index') === 'true') {
-      const indexText = await readBlobText('news/index.json', listFn, fetchFn);
+      const indexText = await readBlobText('news/index.json', deps);
       if (indexText) {
         const parsed = PublicNewsEditionIndexSchema.safeParse(JSON.parse(indexText));
         if (parsed.success) {
@@ -152,7 +140,7 @@ export async function handleNewsGetRequest(
     }
 
     const pathname = rawDate === 'latest' ? 'news/latest.json' : `news/archive/${rawDate}.json`;
-    const text = await readBlobText(pathname, listFn, fetchFn);
+    const text = await readBlobText(pathname, deps);
     if (!text) {
       return new Response(JSON.stringify({ empty: true, news: null }), {
         status: rawDate === 'latest' ? 200 : 404,

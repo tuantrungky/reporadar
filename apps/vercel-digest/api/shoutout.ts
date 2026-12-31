@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { list, put } from '@vercel/blob';
 import { z } from 'zod';
 import { safeCompareBearerToken } from './_lib/auth.js';
 import {
@@ -11,6 +10,12 @@ import {
   type EngagementDeps,
 } from './_lib/engagement.js';
 import { PublicUiPolicySchema, type PublicUiPolicy } from './_lib/schema.js';
+import {
+  hasAnyStorageConfigured,
+  readStorageJson,
+  writeStorageText,
+  type StorageDeps,
+} from './_lib/storage.js';
 
 const ShoutoutSchema = z.object({
   message: z.string().trim().min(2, 'Nội dung tối thiểu 2 ký tự').max(200, 'Tối đa 200 ký tự'),
@@ -28,11 +33,7 @@ interface StoredShoutout {
   created_at: string;
 }
 
-export interface ShoutoutPostDeps {
-  listBlobs?: typeof list;
-  putBlob?: typeof put;
-  fetchImpl?: typeof fetch;
-  env?: Record<string, string | undefined>;
+export interface ShoutoutPostDeps extends StorageDeps {
   skipRateLimit?: boolean;
 }
 
@@ -69,34 +70,20 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-async function readStoredShoutouts(
-  listFn: typeof list = list,
-  fetchFn: typeof fetch = fetch,
-): Promise<StoredShoutout[]> {
+async function readStoredShoutouts(deps: StorageDeps = {}): Promise<StoredShoutout[]> {
   try {
-    const listing = await listFn({ prefix: 'shoutouts/latest.json', limit: 3 });
-    const blob = listing.blobs.find((b) => b.pathname === 'shoutouts/latest.json');
-    if (!blob) return [];
-    const res = await fetchFn(blob.url, { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = (await res.json()) as unknown;
+    const data = await readStorageJson('shoutouts/latest.json', deps);
     return Array.isArray(data) ? (data as StoredShoutout[]) : [];
   } catch {
     return [];
   }
 }
 
-async function readUiPolicy(
-  listFn: typeof list = list,
-  fetchFn: typeof fetch = fetch,
-): Promise<PublicUiPolicy | null> {
+async function readUiPolicy(deps: StorageDeps = {}): Promise<PublicUiPolicy | null> {
   try {
-    const listing = await listFn({ prefix: 'config/ui-policy.json', limit: 3 });
-    const blob = listing.blobs.find((b) => b.pathname === 'config/ui-policy.json');
-    if (!blob) return null;
-    const res = await fetchFn(blob.url, { cache: 'no-store' });
-    if (!res.ok) return null;
-    const parsed = PublicUiPolicySchema.safeParse(await res.json());
+    const raw = await readStorageJson('config/ui-policy.json', deps);
+    if (!raw) return null;
+    const parsed = PublicUiPolicySchema.safeParse(raw);
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -116,9 +103,7 @@ export async function handleShoutoutGet(
   if (!safeCompareBearerToken(request.headers.get('authorization'), env.PUBLISH_TOKEN)) {
     return json({ ok: false, error: 'Unauthorized' }, 401);
   }
-  const listFn = deps.listBlobs ?? list;
-  const fetchFn = deps.fetchImpl ?? fetch;
-  const items = await readStoredShoutouts(listFn, fetchFn);
+  const items = await readStoredShoutouts(deps);
   return json({ ok: true, items, total: items.length });
 }
 
@@ -131,8 +116,6 @@ export async function handleShoutoutPost(
   deps: ShoutoutPostDeps = {},
 ): Promise<Response> {
   const env = deps.env ?? process.env;
-  const listFn = deps.listBlobs ?? list;
-  const putFn = deps.putBlob ?? put;
   const fetchFn = deps.fetchImpl ?? fetch;
 
   if (!deps.skipRateLimit) {
@@ -178,9 +161,9 @@ export async function handleShoutoutPost(
   }
 
   const nowMs = Date.now();
-  const hasBlob = Boolean(deps.listBlobs || env.BLOB_READ_WRITE_TOKEN);
-  const [existing, policy] = hasBlob
-    ? await Promise.all([readStoredShoutouts(listFn, fetchFn), readUiPolicy(listFn, fetchFn)])
+  const hasStorage = hasAnyStorageConfigured(deps);
+  const [existing, policy] = hasStorage
+    ? await Promise.all([readStoredShoutouts(deps), readUiPolicy(deps)])
     : [[], null];
 
   if (policy?.footer_shoutout === false) {
@@ -206,17 +189,16 @@ export async function handleShoutoutPost(
   };
 
   let savedBlob = false;
-  if (Boolean(deps.putBlob || env.BLOB_READ_WRITE_TOKEN)) {
+  if (hasStorage) {
     try {
       const next = [entry, ...existing].slice(0, 200);
-      const putOpts = {
-        access: 'public' as const,
-        allowOverwrite: true,
-        addRandomSuffix: false,
-        contentType: 'application/json; charset=utf-8',
-      };
-      await putFn('shoutouts/latest.json', JSON.stringify(next), putOpts);
-      savedBlob = true;
+      const wRes = await writeStorageText(
+        'shoutouts/latest.json',
+        JSON.stringify(next),
+        { contentType: 'application/json; charset=utf-8' },
+        deps,
+      );
+      savedBlob = wRes.ok;
     } catch {
       savedBlob = false;
     }

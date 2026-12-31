@@ -1,12 +1,9 @@
-import { list } from '@vercel/blob';
 import { PublicNewsSnapshotSchema } from './_lib/news-schema.js';
 import { resolveSafeOrigin } from './_lib/origin.js';
+import { readStorageJson, type StorageDeps } from './_lib/storage.js';
 import { buildSharePreviewHtml } from './share.js';
 
-export interface NewsShareDeps {
-  listBlobs?: typeof list;
-  fetchImpl?: typeof fetch;
-}
+export interface NewsShareDeps extends StorageDeps {}
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{3,80}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -44,59 +41,53 @@ export async function handleNewsShareRequest(
   const canonicalUrl = `${origin}/tin/${encodeURIComponent(id)}${validDate ? `?date=${encodeURIComponent(validDate)}` : ''}`;
   const redirectUrl = `/?view=news&tin=${encodeURIComponent(id)}${validDate ? `&date=${encodeURIComponent(validDate)}` : ''}`;
 
-  const listFn = deps.listBlobs ?? list;
-  const fetchFn = deps.fetchImpl ?? fetch;
   const pathname = validDate ? `news/archive/${validDate}.json` : 'news/latest.json';
 
   try {
-    const listing = await listFn({ prefix: pathname, limit: 5 });
-    const blob = listing.blobs.find((b) => b.pathname === pathname);
-    if (blob) {
-      const res = await fetchFn(blob.url, { cache: 'no-store' });
-      if (res.ok) {
-        const snapshot = PublicNewsSnapshotSchema.parse(await res.json());
-        const cluster = snapshot.clusters.find((c) => c.id === id);
-        if (cluster) {
-          const imageUrl =
-            cluster.hero_image_url && /^https:\/\//i.test(cluster.hero_image_url)
-              ? cluster.hero_image_url
-              : fallbackImage;
-          const html = buildSharePreviewHtml({
-            title: cluster.headline_vi,
+    const rawSnapshot = await readStorageJson(pathname, deps);
+    if (rawSnapshot) {
+      const snapshot = PublicNewsSnapshotSchema.parse(rawSnapshot);
+      const cluster = snapshot.clusters.find((c) => c.id === id);
+      if (cluster) {
+        const imageUrl =
+          cluster.hero_image_url && /^https:\/\//i.test(cluster.hero_image_url)
+            ? cluster.hero_image_url
+            : fallbackImage;
+        const html = buildSharePreviewHtml({
+          title: cluster.headline_vi,
+          description: cluster.summary_vi,
+          imageUrl,
+          canonicalUrl,
+          redirectUrl,
+          siteName: 'Radar Công Nghệ · T-Radar',
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'NewsArticle',
+            headline: cluster.headline_vi,
             description: cluster.summary_vi,
-            imageUrl,
-            canonicalUrl,
-            redirectUrl,
-            siteName: 'Radar Công Nghệ · T-Radar',
-            jsonLd: {
-              '@context': 'https://schema.org',
-              '@type': 'NewsArticle',
-              headline: cluster.headline_vi,
-              description: cluster.summary_vi,
-              image: [imageUrl],
-              datePublished: cluster.updated_at,
-              dateModified: cluster.updated_at,
-              inLanguage: 'vi',
-              mainEntityOfPage: canonicalUrl,
-              publisher: {
-                '@type': 'Organization',
-                name: 'Radar Công Nghệ',
-                alternateName: 'T-Radar',
-                logo: {
-                  '@type': 'ImageObject',
-                  url: `${origin}/icon-512.png`,
-                },
+            image: [imageUrl],
+            datePublished: cluster.updated_at,
+            dateModified: cluster.updated_at,
+            inLanguage: 'vi',
+            mainEntityOfPage: canonicalUrl,
+            publisher: {
+              '@type': 'Organization',
+              name: 'Radar Công Nghệ',
+              alternateName: 'T-Radar',
+              logo: {
+                '@type': 'ImageObject',
+                url: `${origin}/icon-512.png`,
               },
             },
-          });
-          return new Response(html, {
-            status: 200,
-            headers: {
-              'Content-Type': 'text/html; charset=utf-8',
-              'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
-            },
-          });
-        }
+          },
+        });
+        return new Response(html, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+          },
+        });
       }
     }
   } catch {

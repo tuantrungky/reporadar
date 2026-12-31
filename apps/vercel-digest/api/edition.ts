@@ -1,5 +1,5 @@
-import { list } from '@vercel/blob';
 import { PublicDigestSnapshotSchema, PublicUiPolicySchema } from './_lib/schema.js';
+import { readStorageJson } from './_lib/storage.js';
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -19,12 +19,11 @@ export async function GET(request: Request): Promise<Response> {
     rawDate === 'latest' ? 'digest/latest.json' : `digest/archive/${rawDate}.json`;
 
   try {
-    const [listing, policyListing] = await Promise.all([
-      list({ prefix: pathname, limit: 5 }),
-      list({ prefix: 'config/ui-policy.json', limit: 3 }).catch(() => ({ blobs: [] })),
+    const [rawEdition, rawPolicy] = await Promise.all([
+      readStorageJson(pathname),
+      readStorageJson('config/ui-policy.json').catch(() => null),
     ]);
-    const blob = listing.blobs.find((b) => b.pathname === pathname);
-    if (!blob) {
+    if (!rawEdition) {
       return new Response(JSON.stringify({ empty: true, edition: null }), {
         status: rawDate === 'latest' ? 200 : 404,
         headers: {
@@ -34,24 +33,12 @@ export async function GET(request: Request): Promise<Response> {
       });
     }
 
-    const res = await fetch(blob.url, { cache: 'no-store' });
-    if (!res.ok) {
-      throw new Error(`Blob HTTP ${res.status}`);
-    }
-    const parsed = PublicDigestSnapshotSchema.parse(await res.json());
+    const parsed = PublicDigestSnapshotSchema.parse(rawEdition);
 
-    const policyBlob = policyListing.blobs.find((b) => b.pathname === 'config/ui-policy.json');
-    if (policyBlob) {
-      try {
-        const policyRes = await fetch(policyBlob.url, { cache: 'no-store' });
-        if (policyRes.ok) {
-          const parsedPolicy = PublicUiPolicySchema.safeParse(await policyRes.json());
-          if (parsedPolicy.success) {
-            parsed.ui_flags = parsedPolicy.data;
-          }
-        }
-      } catch {
-        // Fall back silently to ui_flags embedded in the snapshot
+    if (rawPolicy) {
+      const parsedPolicy = PublicUiPolicySchema.safeParse(rawPolicy);
+      if (parsedPolicy.success) {
+        parsed.ui_flags = parsedPolicy.data;
       }
     }
 

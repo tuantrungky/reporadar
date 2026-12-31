@@ -1,11 +1,10 @@
-import { list } from '@vercel/blob';
 import { PublicDigestEditionIndexSchema } from './_lib/schema.js';
+import { readStorageJson } from './_lib/storage.js';
 
 export async function GET(): Promise<Response> {
   try {
-    const listing = await list({ prefix: 'digest/index.json', limit: 5 });
-    const indexBlob = listing.blobs.find((b) => b.pathname === 'digest/index.json');
-    if (!indexBlob) {
+    const rawIndex = await readStorageJson('digest/index.json');
+    if (!rawIndex) {
       return new Response(
         JSON.stringify({ updated_at: null, editions: [], empty: true }),
         {
@@ -18,11 +17,7 @@ export async function GET(): Promise<Response> {
       );
     }
 
-    const res = await fetch(indexBlob.url, { cache: 'no-store' });
-    if (!res.ok) {
-      throw new Error(`Blob HTTP ${res.status}`);
-    }
-    const parsed = PublicDigestEditionIndexSchema.parse(await res.json());
+    const parsed = PublicDigestEditionIndexSchema.parse(rawIndex);
     return new Response(JSON.stringify({ ...parsed, empty: parsed.editions.length === 0 }), {
       status: 200,
       headers: {

@@ -1,8 +1,19 @@
 import crypto from 'node:crypto';
-import { list, put } from '@vercel/blob';
+import { list } from '@vercel/blob';
 import { z } from 'zod';
 import { safeCompareBearerToken } from './auth.js';
 import { PublicUiPolicySchema, type PublicUiPolicy } from './schema.js';
+import {
+  docRedisKey,
+  hasAnyStorageConfigured,
+  readStorageJson,
+  shouldUseUpstash,
+  upstashCommand,
+  upstashPipeline,
+  writeStorageText,
+  type StorageDeps,
+  type UpstashConfig,
+} from './storage.js';
 
 export type EngagementItemType = 'news' | 'repo';
 export type EngagementAction = 'view' | 'like' | 'unlike' | 'share' | 'save';
@@ -63,11 +74,7 @@ export interface StoredReaderComment {
   updated_at: string;
 }
 
-export interface EngagementDeps {
-  listBlobs?: typeof list;
-  putBlob?: typeof put;
-  fetchImpl?: typeof fetch;
-  env?: Record<string, string | undefined>;
+export interface EngagementDeps extends StorageDeps {
   skipRateLimit?: boolean;
   nowMs?: number;
 }
@@ -81,6 +88,7 @@ const TELEGRAM_COOLDOWN_MS = 20_000;
 const COMMENTS_BLOB_PATH = 'comments/latest.json';
 const MAX_STORED_COMMENTS = 500;
 const PERIOD_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/;
+const ENG_PERIODS_KEY = 'tradar:eng_periods';
 
 const engageRateHits = new Map<string, number[]>();
 const commentRateHits = new Map<string, number[]>();
@@ -125,6 +133,68 @@ function itemKey(itemType: EngagementItemType, itemId: string): string {
   return `${itemType}:${itemId}`;
 }
 
+function engHashKey(period: string, itemType: EngagementItemType, itemId: string): string {
+  return `tradar:eng:${period}:${itemType}:${itemId}`;
+}
+
+function engItemsSetKey(period: string): string {
+  return `tradar:eng_items:${period}`;
+}
+
+function parseHashResult(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (Array.isArray(raw)) {
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      out[String(raw[i])] = String(raw[i + 1] ?? '');
+    }
+    return out;
+  }
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      out[k] = String(v ?? '');
+    }
+  }
+  return out;
+}
+
+function toNonNegInt(raw: string | undefined): number {
+  const n = Number.parseInt(raw ?? '0', 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function hashToItemStats(
+  hash: Record<string, string>,
+  fallbackId: string,
+  fallbackType: EngagementItemType,
+  fallbackUpdatedAt: string,
+): ItemEngagementStats {
+  return {
+    item_id: hash.item_id || fallbackId,
+    item_type: hash.item_type === 'repo' ? 'repo' : fallbackType,
+    title: hash.title || '',
+    category: hash.category || '',
+    views: toNonNegInt(hash.views),
+    likes: toNonNegInt(hash.likes),
+    shares: toNonNegInt(hash.shares),
+    saves: toNonNegInt(hash.saves),
+    comments_count: toNonNegInt(hash.comments_count),
+    updated_at: hash.updated_at || fallbackUpdatedAt,
+  };
+}
+
+function parseCommentsRaw(raw: unknown): StoredReaderComment[] {
+  if (Array.isArray(raw)) return raw as StoredReaderComment[];
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as StoredReaderComment[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 export function currentPeriodVn(nowMs: number = Date.now()): string {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -163,30 +233,14 @@ function emptyCounts() {
   return { views: 0, likes: 0, shares: 0, saves: 0, comments_count: 0 };
 }
 
-function putJsonOptions() {
-  return {
-    access: 'public' as const,
-    allowOverwrite: true,
-    addRandomSuffix: false,
-    contentType: 'application/json; charset=utf-8',
-  };
-}
-
 export async function readMonthlyEngagement(
   period: string,
-  listFn: typeof list = list,
-  fetchFn: typeof fetch = fetch,
+  deps: StorageDeps = {},
   nowIso: string = new Date().toISOString(),
 ): Promise<MonthlyEngagementFile> {
   if (!PERIOD_REGEX.test(period)) return emptyMonthly(currentPeriodVn(), nowIso);
-  const path = engagementBlobPath(period);
   try {
-    const listing = await listFn({ prefix: path, limit: 3 });
-    const blob = listing.blobs.find((b) => b.pathname === path);
-    if (!blob) return emptyMonthly(period, nowIso);
-    const res = await fetchFn(blob.url, { cache: 'no-store' });
-    if (!res.ok) return emptyMonthly(period, nowIso);
-    const raw = (await res.json()) as Partial<MonthlyEngagementFile>;
+    const raw = (await readStorageJson(engagementBlobPath(period), deps)) as Partial<MonthlyEngagementFile> | null;
     if (!raw || typeof raw !== 'object' || !raw.items || typeof raw.items !== 'object') {
       return emptyMonthly(period, nowIso);
     }
@@ -203,22 +257,30 @@ export async function readMonthlyEngagement(
 export async function writeMonthlyEngagement(
   period: string,
   data: MonthlyEngagementFile,
-  putFn: typeof put = put,
+  deps: StorageDeps = {},
 ): Promise<boolean> {
   try {
-    await putFn(engagementBlobPath(period), JSON.stringify(data), putJsonOptions());
-    return true;
+    const res = await writeStorageText(
+      engagementBlobPath(period),
+      JSON.stringify(data),
+      { contentType: 'application/json; charset=utf-8' },
+      deps,
+    );
+    return res.ok;
   } catch {
     return false;
   }
 }
 
 export async function listAvailableEngagementPeriods(
-  listFn: typeof list = list,
+  deps: StorageDeps = {},
   nowMs: number = Date.now(),
 ): Promise<string[]> {
   const cur = currentPeriodVn(nowMs);
   const set = new Set<string>([cur]);
+  const env = deps.env ?? process.env;
+  const listFn = deps.listBlobs ?? (env.BLOB_READ_WRITE_TOKEN ? list : null);
+  if (!listFn) return Array.from(set);
   try {
     const listing = await listFn({ prefix: 'stats/engagement-', limit: 100 });
     for (const b of listing.blobs) {
@@ -231,17 +293,9 @@ export async function listAvailableEngagementPeriods(
   return Array.from(set).sort((a, b) => b.localeCompare(a));
 }
 
-export async function readStoredComments(
-  listFn: typeof list = list,
-  fetchFn: typeof fetch = fetch,
-): Promise<StoredReaderComment[]> {
+export async function readStoredComments(deps: StorageDeps = {}): Promise<StoredReaderComment[]> {
   try {
-    const listing = await listFn({ prefix: COMMENTS_BLOB_PATH, limit: 3 });
-    const blob = listing.blobs.find((b) => b.pathname === COMMENTS_BLOB_PATH);
-    if (!blob) return [];
-    const res = await fetchFn(blob.url, { cache: 'no-store' });
-    if (!res.ok) return [];
-    const data = (await res.json()) as unknown;
+    const data = await readStorageJson(COMMENTS_BLOB_PATH, deps);
     return Array.isArray(data) ? (data as StoredReaderComment[]) : [];
   } catch {
     return [];
@@ -250,31 +304,26 @@ export async function readStoredComments(
 
 async function writeStoredComments(
   comments: StoredReaderComment[],
-  putFn: typeof put = put,
+  deps: StorageDeps = {},
 ): Promise<boolean> {
   try {
-    await putFn(
+    const res = await writeStorageText(
       COMMENTS_BLOB_PATH,
       JSON.stringify(comments.slice(0, MAX_STORED_COMMENTS)),
-      putJsonOptions(),
+      { contentType: 'application/json; charset=utf-8' },
+      deps,
     );
-    return true;
+    return res.ok;
   } catch {
     return false;
   }
 }
 
-async function readUiPolicySafe(
-  listFn: typeof list = list,
-  fetchFn: typeof fetch = fetch,
-): Promise<PublicUiPolicy | null> {
+async function readUiPolicySafe(deps: StorageDeps = {}): Promise<PublicUiPolicy | null> {
   try {
-    const listing = await listFn({ prefix: 'config/ui-policy.json', limit: 3 });
-    const blob = listing.blobs.find((b) => b.pathname === 'config/ui-policy.json');
-    if (!blob) return null;
-    const res = await fetchFn(blob.url, { cache: 'no-store' });
-    if (!res.ok) return null;
-    const parsed = PublicUiPolicySchema.safeParse(await res.json());
+    const raw = await readStorageJson('config/ui-policy.json', deps);
+    if (!raw) return null;
+    const parsed = PublicUiPolicySchema.safeParse(raw);
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -313,12 +362,53 @@ function ensureItemStats(
   return created;
 }
 
+async function handleEngageGetUpstash(
+  cfg: UpstashConfig,
+  itemId: string,
+  itemType: EngagementItemType,
+  period: string,
+  prevPeriod: string,
+  fetchFn: typeof fetch,
+): Promise<Response> {
+  const results = await upstashPipeline(
+    cfg,
+    [
+      ['HGETALL', engHashKey(period, itemType, itemId)],
+      ['HGETALL', engHashKey(prevPeriod, itemType, itemId)],
+      ['GET', docRedisKey(COMMENTS_BLOB_PATH)],
+    ],
+    fetchFn,
+  );
+  const curHash = parseHashResult(results[0]?.result);
+  const prevHash = parseHashResult(results[1]?.result);
+  const allComments = parseCommentsRaw(results[2]?.result);
+  const approvedComments = allComments.filter(
+    (c) => c.item_id === itemId && c.item_type === itemType && c.status === 'approved',
+  );
+
+  return jsonResponse(
+    {
+      ok: true,
+      item_id: itemId,
+      item_type: itemType,
+      counts: {
+        views: toNonNegInt(curHash.views) + toNonNegInt(prevHash.views),
+        likes: toNonNegInt(curHash.likes) + toNonNegInt(prevHash.likes),
+        shares: toNonNegInt(curHash.shares) + toNonNegInt(prevHash.shares),
+        saves: toNonNegInt(curHash.saves) + toNonNegInt(prevHash.saves),
+        comments_count: approvedComments.length,
+      },
+      comments: approvedComments.slice(0, 100),
+    },
+    200,
+    { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' },
+  );
+}
+
 export async function handleEngageGet(
   request: Request,
   deps: EngagementDeps = {},
 ): Promise<Response> {
-  const env = deps.env ?? process.env;
-  const listFn = deps.listBlobs ?? list;
   const fetchFn = deps.fetchImpl ?? fetch;
   const nowMs = deps.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -333,8 +423,14 @@ export async function handleEngageGet(
     return jsonResponse({ ok: false, error: 'Tham số id hoặc item_type không hợp lệ.' }, 400);
   }
 
-  const hasBlob = Boolean(deps.listBlobs || env.BLOB_READ_WRITE_TOKEN);
-  if (!hasBlob) {
+  const period = currentPeriodVn(nowMs);
+  const prevPeriod = previousPeriod(period);
+  const upstash = shouldUseUpstash(deps);
+  if (upstash) {
+    return handleEngageGetUpstash(upstash, itemId, itemType, period, prevPeriod, fetchFn);
+  }
+
+  if (!hasAnyStorageConfigured(deps)) {
     return jsonResponse(
       { ok: true, item_id: itemId, item_type: itemType, counts: emptyCounts(), comments: [] },
       200,
@@ -342,14 +438,11 @@ export async function handleEngageGet(
     );
   }
 
-  const period = currentPeriodVn(nowMs);
-  const prevPeriod = previousPeriod(period);
   const key = itemKey(itemType, itemId);
-
   const [curMonthly, prevMonthly, allComments] = await Promise.all([
-    readMonthlyEngagement(period, listFn, fetchFn, nowIso),
-    readMonthlyEngagement(prevPeriod, listFn, fetchFn, nowIso),
-    readStoredComments(listFn, fetchFn),
+    readMonthlyEngagement(period, deps, nowIso),
+    readMonthlyEngagement(prevPeriod, deps, nowIso),
+    readStoredComments(deps),
   ]);
 
   const curItem = curMonthly.items[key];
@@ -358,20 +451,18 @@ export async function handleEngageGet(
     (c) => c.item_id === itemId && c.item_type === itemType && c.status === 'approved',
   );
 
-  const counts = {
-    views: (curItem?.views ?? 0) + (prevItem?.views ?? 0),
-    likes: (curItem?.likes ?? 0) + (prevItem?.likes ?? 0),
-    shares: (curItem?.shares ?? 0) + (prevItem?.shares ?? 0),
-    saves: (curItem?.saves ?? 0) + (prevItem?.saves ?? 0),
-    comments_count: approvedComments.length,
-  };
-
   return jsonResponse(
     {
       ok: true,
       item_id: itemId,
       item_type: itemType,
-      counts,
+      counts: {
+        views: (curItem?.views ?? 0) + (prevItem?.views ?? 0),
+        likes: (curItem?.likes ?? 0) + (prevItem?.likes ?? 0),
+        shares: (curItem?.shares ?? 0) + (prevItem?.shares ?? 0),
+        saves: (curItem?.saves ?? 0) + (prevItem?.saves ?? 0),
+        comments_count: approvedComments.length,
+      },
       comments: approvedComments.slice(0, 100),
     },
     200,
@@ -383,9 +474,6 @@ export async function handleEngagePost(
   request: Request,
   deps: EngagementDeps = {},
 ): Promise<Response> {
-  const env = deps.env ?? process.env;
-  const listFn = deps.listBlobs ?? list;
-  const putFn = deps.putBlob ?? put;
   const fetchFn = deps.fetchImpl ?? fetch;
   const nowMs = deps.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -418,18 +506,69 @@ export async function handleEngagePost(
 
   const { item_id, item_type, action, title, category } = parsed.data;
   const period = currentPeriodVn(nowMs);
-  const hasBlob = Boolean(deps.listBlobs || env.BLOB_READ_WRITE_TOKEN);
+  const upstash = shouldUseUpstash(deps);
 
-  if (!hasBlob) {
+  if (upstash) {
+    const hKey = engHashKey(period, item_type, item_id);
+    const metaFields: Array<string | number> = [
+      'HSET',
+      hKey,
+      'item_id',
+      item_id,
+      'item_type',
+      item_type,
+      'updated_at',
+      nowIso,
+    ];
+    if (title) metaFields.push('title', title);
+    if (category) metaFields.push('category', category);
+
+    const commands: Array<Array<string | number>> = [metaFields];
+    if (action === 'view') commands.push(['HINCRBY', hKey, 'views', 1]);
+    else if (action === 'like') commands.push(['HINCRBY', hKey, 'likes', 1]);
+    else if (action === 'unlike') commands.push(['HINCRBY', hKey, 'likes', -1]);
+    else if (action === 'share') commands.push(['HINCRBY', hKey, 'shares', 1]);
+    else if (action === 'save') commands.push(['HINCRBY', hKey, 'saves', 1]);
+
+    commands.push(
+      ['SADD', engItemsSetKey(period), itemKey(item_type, item_id)],
+      ['SADD', ENG_PERIODS_KEY, period],
+      ['HGETALL', hKey],
+    );
+
+    const results = await upstashPipeline(upstash, commands, fetchFn);
+    const latestHash = parseHashResult(results[results.length - 1]?.result);
+    const rawLikes = Number.parseInt(latestHash.likes ?? '0', 10);
+    if (action === 'unlike' && Number.isFinite(rawLikes) && rawLikes < 0) {
+      await upstashCommand(upstash, ['HSET', hKey, 'likes', 0], fetchFn).catch(() => {});
+      latestHash.likes = '0';
+    }
+
+    return jsonResponse({
+      ok: true,
+      period,
+      counts: {
+        views: toNonNegInt(latestHash.views),
+        likes: toNonNegInt(latestHash.likes),
+        shares: toNonNegInt(latestHash.shares),
+        saves: toNonNegInt(latestHash.saves),
+        comments_count: toNonNegInt(latestHash.comments_count),
+      },
+      saved_blob: true,
+      storage: 'upstash',
+    });
+  }
+
+  if (!hasAnyStorageConfigured(deps)) {
     const counts = emptyCounts();
     if (action === 'view') counts.views = 1;
     else if (action === 'like') counts.likes = 1;
     else if (action === 'share') counts.shares = 1;
     else if (action === 'save') counts.saves = 1;
-    return jsonResponse({ ok: true, period, counts, saved_blob: false }, 200);
+    return jsonResponse({ ok: true, period, counts, saved_blob: false, storage: 'none' }, 200);
   }
 
-  const monthly = await readMonthlyEngagement(period, listFn, fetchFn, nowIso);
+  const monthly = await readMonthlyEngagement(period, deps, nowIso);
   const stats = ensureItemStats(monthly, item_id, item_type, nowIso, title, category);
 
   if (action === 'view') stats.views += 1;
@@ -439,9 +578,7 @@ export async function handleEngagePost(
   else if (action === 'save') stats.saves += 1;
 
   monthly.updated_at = nowIso;
-  const savedBlob = Boolean(deps.putBlob || env.BLOB_READ_WRITE_TOKEN)
-    ? await writeMonthlyEngagement(period, monthly, putFn)
-    : false;
+  const savedBlob = await writeMonthlyEngagement(period, monthly, deps);
 
   return jsonResponse({
     ok: true,
@@ -454,6 +591,7 @@ export async function handleEngagePost(
       comments_count: stats.comments_count,
     },
     saved_blob: savedBlob,
+    storage: 'blob',
   });
 }
 
@@ -462,8 +600,6 @@ export async function handleCommentPost(
   deps: EngagementDeps = {},
 ): Promise<Response> {
   const env = deps.env ?? process.env;
-  const listFn = deps.listBlobs ?? list;
-  const putFn = deps.putBlob ?? put;
   const fetchFn = deps.fetchImpl ?? fetch;
   const nowMs = deps.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -506,9 +642,9 @@ export async function handleCommentPost(
     return jsonResponse({ ok: false, error: 'Bình luận không được chứa quá 1 liên kết.' }, 400);
   }
 
-  const hasBlob = Boolean(deps.listBlobs || env.BLOB_READ_WRITE_TOKEN);
-  const [existingComments, policy] = hasBlob
-    ? await Promise.all([readStoredComments(listFn, fetchFn), readUiPolicySafe(listFn, fetchFn)])
+  const hasStorage = hasAnyStorageConfigured(deps);
+  const [existingComments, policy] = hasStorage
+    ? await Promise.all([readStoredComments(deps), readUiPolicySafe(deps)])
     : [[], null];
 
   // Layer 4: 30-min duplicate check on same item
@@ -543,23 +679,48 @@ export async function handleCommentPost(
   };
 
   let savedBlob = false;
-  if (Boolean(deps.putBlob || env.BLOB_READ_WRITE_TOKEN)) {
+  const upstash = shouldUseUpstash(deps);
+  if (hasStorage) {
     const nextComments = [entry, ...existingComments].slice(0, MAX_STORED_COMMENTS);
-    savedBlob = await writeStoredComments(nextComments, putFn);
+    savedBlob = await writeStoredComments(nextComments, deps);
 
-    // Update monthly comments_count best-effort
     const period = currentPeriodVn(nowMs);
-    const monthly = await readMonthlyEngagement(period, listFn, fetchFn, nowIso);
-    const stats = ensureItemStats(
-      monthly,
-      entry.item_id,
-      entry.item_type,
-      nowIso,
-      entry.item_title || undefined,
-    );
-    stats.comments_count += 1;
-    monthly.updated_at = nowIso;
-    await writeMonthlyEngagement(period, monthly, putFn);
+    if (upstash) {
+      const hKey = engHashKey(period, entry.item_type, entry.item_id);
+      const hsetCmd: Array<string | number> = [
+        'HSET',
+        hKey,
+        'item_id',
+        entry.item_id,
+        'item_type',
+        entry.item_type,
+        'updated_at',
+        nowIso,
+      ];
+      if (entry.item_title) hsetCmd.push('title', entry.item_title);
+      await upstashPipeline(
+        upstash,
+        [
+          hsetCmd,
+          ['HINCRBY', hKey, 'comments_count', 1],
+          ['SADD', engItemsSetKey(period), itemKey(entry.item_type, entry.item_id)],
+          ['SADD', ENG_PERIODS_KEY, period],
+        ],
+        fetchFn,
+      ).catch(() => {});
+    } else {
+      const monthly = await readMonthlyEngagement(period, deps, nowIso);
+      const stats = ensureItemStats(
+        monthly,
+        entry.item_id,
+        entry.item_type,
+        nowIso,
+        entry.item_title || undefined,
+      );
+      stats.comments_count += 1;
+      monthly.updated_at = nowIso;
+      await writeMonthlyEngagement(period, monthly, deps);
+    }
   }
 
   let telegramSent = false;
@@ -634,7 +795,6 @@ export async function handleAdminSyncGet(
     return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
   }
 
-  const listFn = deps.listBlobs ?? list;
   const fetchFn = deps.fetchImpl ?? fetch;
   const nowMs = deps.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -645,8 +805,70 @@ export async function handleAdminSyncGet(
     return jsonResponse({ ok: false, error: 'period phải có dạng YYYY-MM' }, 400);
   }
 
-  const hasBlob = Boolean(deps.listBlobs || env.BLOB_READ_WRITE_TOKEN);
-  if (!hasBlob) {
+  const upstash = shouldUseUpstash(deps);
+  if (upstash) {
+    const meta = await upstashPipeline(
+      upstash,
+      [
+        ['SMEMBERS', ENG_PERIODS_KEY],
+        ['SMEMBERS', engItemsSetKey(requestedPeriod)],
+        ['GET', docRedisKey(COMMENTS_BLOB_PATH)],
+      ],
+      fetchFn,
+    );
+
+    const periodSet = new Set<string>([currentPeriodVn(nowMs), requestedPeriod]);
+    const rawPeriods = meta[0]?.result;
+    if (Array.isArray(rawPeriods)) {
+      for (const p of rawPeriods) {
+        if (typeof p === 'string' && PERIOD_REGEX.test(p)) periodSet.add(p);
+      }
+    }
+    const periods = Array.from(periodSet).sort((a, b) => b.localeCompare(a));
+
+    const itemKeysRaw = Array.isArray(meta[1]?.result) ? (meta[1]!.result as string[]) : [];
+    const parsedPairs: Array<{ key: string; itemType: EngagementItemType; itemId: string }> = [];
+    for (const k of itemKeysRaw) {
+      if (typeof k !== 'string') continue;
+      const sep = k.indexOf(':');
+      if (sep <= 0) continue;
+      const itemType = k.slice(0, sep);
+      const itemId = k.slice(sep + 1);
+      if ((itemType === 'news' || itemType === 'repo') && itemId) {
+        parsedPairs.push({ key: k, itemType, itemId });
+      }
+    }
+
+    const items: Record<string, ItemEngagementStats> = {};
+    if (parsedPairs.length > 0) {
+      const hashResults = await upstashPipeline(
+        upstash,
+        parsedPairs.map((pair) => ['HGETALL', engHashKey(requestedPeriod, pair.itemType, pair.itemId)]),
+        fetchFn,
+      );
+      parsedPairs.forEach((pair, idx) => {
+        const hash = parseHashResult(hashResults[idx]?.result);
+        if (Object.keys(hash).length > 0) {
+          items[pair.key] = hashToItemStats(hash, pair.itemId, pair.itemType, nowIso);
+        }
+      });
+    }
+
+    const comments = parseCommentsRaw(meta[2]?.result);
+    return jsonResponse({
+      ok: true,
+      period: requestedPeriod,
+      periods,
+      engagement: {
+        period: requestedPeriod,
+        updated_at: nowIso,
+        items,
+      },
+      comments,
+    });
+  }
+
+  if (!hasAnyStorageConfigured(deps)) {
     return jsonResponse({
       ok: true,
       period: requestedPeriod,
@@ -657,9 +879,9 @@ export async function handleAdminSyncGet(
   }
 
   const [periods, engagement, comments] = await Promise.all([
-    listAvailableEngagementPeriods(listFn, nowMs),
-    readMonthlyEngagement(requestedPeriod, listFn, fetchFn, nowIso),
-    readStoredComments(listFn, fetchFn),
+    listAvailableEngagementPeriods(deps, nowMs),
+    readMonthlyEngagement(requestedPeriod, deps, nowIso),
+    readStoredComments(deps),
   ]);
 
   return jsonResponse({
@@ -695,17 +917,12 @@ export async function handleModeratePost(
     );
   }
 
-  const listFn = deps.listBlobs ?? list;
-  const putFn = deps.putBlob ?? put;
-  const fetchFn = deps.fetchImpl ?? fetch;
   const nowIso = new Date(deps.nowMs ?? Date.now()).toISOString();
-
-  const hasBlob = Boolean(deps.listBlobs || env.BLOB_READ_WRITE_TOKEN);
-  if (!hasBlob) {
-    return jsonResponse({ ok: false, error: 'Blob storage chưa được cấu hình.' }, 503);
+  if (!hasAnyStorageConfigured(deps)) {
+    return jsonResponse({ ok: false, error: 'Storage chưa được cấu hình.' }, 503);
   }
 
-  const comments = await readStoredComments(listFn, fetchFn);
+  const comments = await readStoredComments(deps);
   const target = comments.find((c) => c.id === parsed.data.comment_id);
   if (!target) {
     return jsonResponse({ ok: false, error: 'Không tìm thấy bình luận.' }, 404);
@@ -714,9 +931,9 @@ export async function handleModeratePost(
   target.status = parsed.data.status;
   target.updated_at = nowIso;
 
-  const savedBlob = await writeStoredComments(comments, putFn);
+  const savedOk = await writeStoredComments(comments, deps);
   return jsonResponse({
-    ok: savedBlob,
+    ok: savedOk,
     comment_id: target.id,
     status: target.status,
   });

@@ -1,6 +1,6 @@
-import { list } from '@vercel/blob';
 import { resolveSafeOrigin } from './_lib/origin.js';
 import { PublicDigestSnapshotSchema } from './_lib/schema.js';
+import { readStorageJson, type StorageDeps } from './_lib/storage.js';
 
 export interface SharePreviewInput {
   title: string;
@@ -80,10 +80,7 @@ export function buildSharePreviewHtml(input: SharePreviewInput): string {
     .join('\n');
 }
 
-export interface ShareHandlerDeps {
-  listBlobs?: typeof list;
-  fetchImpl?: typeof fetch;
-}
+export interface ShareHandlerDeps extends StorageDeps {}
 
 function getRequestOrigin(request: Request): string {
   return resolveSafeOrigin(request);
@@ -123,70 +120,64 @@ export async function handleShareRequest(
   const [ownerSeg, repoSeg] = repoParam.split('/');
   const canonicalUrl = `${origin}/r/${encodeURIComponent(ownerSeg!)}/${encodeURIComponent(repoSeg!)}${validDate ? `?date=${encodeURIComponent(validDate)}` : ''}`;
 
-  const listFn = deps.listBlobs ?? list;
-  const fetchFn = deps.fetchImpl ?? fetch;
   const pathname = validDate ? `digest/archive/${validDate}.json` : 'digest/latest.json';
 
   try {
-    const listing = await listFn({ prefix: pathname, limit: 5 });
-    const blob = listing.blobs.find((b) => b.pathname === pathname);
-    if (blob) {
-      const res = await fetchFn(blob.url, { cache: 'no-store' });
-      if (res.ok) {
-        const snapshot = PublicDigestSnapshotSchema.parse(await res.json());
-        const pool = [
-          ...snapshot.watchlist_items,
-          ...snapshot.top10_goodailist,
-          ...snapshot.featured_analyzed,
-        ];
-        const targetLower = repoParam.toLowerCase();
-        const card =
-          pool.find((c) => c.full_name.toLowerCase() === targetLower && Boolean(c.article)) ??
-          pool.find((c) => c.full_name.toLowerCase() === targetLower);
+    const rawSnapshot = await readStorageJson(pathname, deps);
+    if (rawSnapshot) {
+      const snapshot = PublicDigestSnapshotSchema.parse(rawSnapshot);
+      const pool = [
+        ...snapshot.watchlist_items,
+        ...snapshot.top10_goodailist,
+        ...snapshot.featured_analyzed,
+      ];
+      const targetLower = repoParam.toLowerCase();
+      const card =
+        pool.find((c) => c.full_name.toLowerCase() === targetLower && Boolean(c.article)) ??
+        pool.find((c) => c.full_name.toLowerCase() === targetLower);
 
-        if (card) {
-          const title = card.article?.editorial_v2?.tieu_de
-            ? `${card.article.editorial_v2.tieu_de} · ${card.full_name}`
-            : `${card.full_name} · Radar Công Nghệ (T-Radar)`;
-          const description =
-            card.article?.editorial_v2?.tom_tat ||
-            card.tldr ||
-            card.description ||
-            'Phân tích kỹ thuật tiếng Việt trên Radar Công Nghệ (T-Radar).';
-          const imageUrl = safeHttpsUrl(card.preview_image_url, fallbackImage);
+      if (card) {
+        const title = card.article?.editorial_v2?.tieu_de
+          ? `${card.article.editorial_v2.tieu_de} · ${card.full_name}`
+          : `${card.full_name} · Radar Công Nghệ (T-Radar)`;
+        const description =
+          card.article?.editorial_v2?.tom_tat ||
+          card.tldr ||
+          card.description ||
+          'Phân tích kỹ thuật tiếng Việt trên Radar Công Nghệ (T-Radar).';
+        const imageUrl = safeHttpsUrl(card.preview_image_url, fallbackImage);
 
-          const html = buildSharePreviewHtml({
-            title,
+        const html = buildSharePreviewHtml({
+          title,
+          description,
+          imageUrl,
+          canonicalUrl,
+          redirectUrl,
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'SoftwareSourceCode',
+            name: card.full_name,
+            headline: title,
             description,
-            imageUrl,
-            canonicalUrl,
-            redirectUrl,
-            jsonLd: {
-              '@context': 'https://schema.org',
-              '@type': 'SoftwareSourceCode',
-              name: card.full_name,
-              headline: title,
-              description,
-              codeRepository: card.github_url,
-              url: canonicalUrl,
-              image: imageUrl,
-              inLanguage: 'vi',
-              dateModified: card.analyzed_date || snapshot.published_at,
-              publisher: {
-                '@type': 'Organization',
-                name: 'Radar Công Nghệ',
-                alternateName: 'T-Radar',
-              },
+            codeRepository: card.github_url,
+            url: canonicalUrl,
+            image: imageUrl,
+            inLanguage: 'vi',
+            dateModified: card.analyzed_date || snapshot.published_at,
+            publisher: {
+              '@type': 'Organization',
+              name: 'Radar Công Nghệ',
+              alternateName: 'T-Radar',
             },
-          });
-          return new Response(html, {
-            status: 200,
-            headers: {
-              'Content-Type': 'text/html; charset=utf-8',
-              'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
-            },
-          });
-        }
+          },
+        });
+        return new Response(html, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+          },
+        });
       }
     }
   } catch {

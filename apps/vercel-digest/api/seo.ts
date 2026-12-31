@@ -1,29 +1,22 @@
-import { list } from '@vercel/blob';
 import { PublicNewsSnapshotSchema, type PublicNewsSnapshot } from './_lib/news-schema.js';
 import { resolveSafeOrigin } from './_lib/origin.js';
 import { escapeXml } from './_lib/rss.js';
 import { PublicDigestSnapshotSchema, type PublicDigestSnapshot } from './_lib/schema.js';
+import { readStorageJson, type StorageDeps } from './_lib/storage.js';
 
-export interface SeoHandlerDeps {
-  listBlobs?: typeof list;
-  fetchImpl?: typeof fetch;
-}
+export interface SeoHandlerDeps extends StorageDeps {}
 
 const CACHE_CONTROL = 'public, s-maxage=300, stale-while-revalidate=600';
 
 async function readLatestJson<T>(
   pathname: string,
   parse: (data: unknown) => T | null,
-  listFn: typeof list,
-  fetchFn: typeof fetch,
+  deps: SeoHandlerDeps,
 ): Promise<T | null> {
   try {
-    const listing = await listFn({ prefix: pathname, limit: 3 });
-    const blob = listing.blobs.find((b) => b.pathname === pathname);
-    if (!blob) return null;
-    const res = await fetchFn(blob.url, { cache: 'no-store' });
-    if (!res.ok) return null;
-    return parse(await res.json());
+    const raw = await readStorageJson(pathname, deps);
+    if (!raw) return null;
+    return parse(raw);
   } catch {
     return null;
   }
@@ -247,9 +240,6 @@ export async function handleSeoRequest(
     });
   }
 
-  const listFn = deps.listBlobs ?? list;
-  const fetchFn = deps.fetchImpl ?? fetch;
-
   const [digest, news] = await Promise.all([
     readLatestJson(
       'digest/latest.json',
@@ -257,8 +247,7 @@ export async function handleSeoRequest(
         const p = PublicDigestSnapshotSchema.safeParse(data);
         return p.success ? p.data : null;
       },
-      listFn,
-      fetchFn,
+      deps,
     ),
     readLatestJson(
       'news/latest.json',
@@ -266,8 +255,7 @@ export async function handleSeoRequest(
         const p = PublicNewsSnapshotSchema.safeParse(data);
         return p.success ? p.data : null;
       },
-      listFn,
-      fetchFn,
+      deps,
     ),
   ]);
 

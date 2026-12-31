@@ -1,6 +1,6 @@
-import { list } from '@vercel/blob';
 import { escapeXml, renderJsonFeed, renderRssFeedXml } from './_lib/rss.js';
 import { PublicDigestSnapshotSchema } from './_lib/schema.js';
+import { readStorageJson, readStorageText } from './_lib/storage.js';
 
 function getOrigin(request: Request): string {
   try {
@@ -25,17 +25,13 @@ export async function GET(request: Request): Promise<Response> {
       'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
     };
     try {
-      const latestListing = await list({ prefix: 'digest/latest.json', limit: 5 });
-      const latestBlob = latestListing.blobs.find((b) => b.pathname === 'digest/latest.json');
-      if (latestBlob) {
-        const snapRes = await fetch(latestBlob.url, { cache: 'no-store' });
-        if (snapRes.ok) {
-          const parsed = PublicDigestSnapshotSchema.parse(await snapRes.json());
-          return new Response(JSON.stringify(renderJsonFeed(parsed, baseUrl), null, 2), {
-            status: 200,
-            headers: jsonHeaders,
-          });
-        }
+      const rawLatest = await readStorageJson('digest/latest.json');
+      if (rawLatest) {
+        const parsed = PublicDigestSnapshotSchema.parse(rawLatest);
+        return new Response(JSON.stringify(renderJsonFeed(parsed, baseUrl), null, 2), {
+          status: 200,
+          headers: jsonHeaders,
+        });
       }
       return new Response(
         JSON.stringify(
@@ -72,24 +68,15 @@ export async function GET(request: Request): Promise<Response> {
   };
 
   try {
-    const feedListing = await list({ prefix: 'digest/feed.xml', limit: 5 });
-    const feedBlob = feedListing.blobs.find((b) => b.pathname === 'digest/feed.xml');
-    if (feedBlob) {
-      const feedRes = await fetch(feedBlob.url, { cache: 'no-store' });
-      if (feedRes.ok) {
-        const xml = await feedRes.text();
-        return new Response(xml, { status: 200, headers });
-      }
+    const xml = await readStorageText('digest/feed.xml');
+    if (xml) {
+      return new Response(xml, { status: 200, headers });
     }
 
-    const latestListing = await list({ prefix: 'digest/latest.json', limit: 5 });
-    const latestBlob = latestListing.blobs.find((b) => b.pathname === 'digest/latest.json');
-    if (latestBlob) {
-      const snapRes = await fetch(latestBlob.url, { cache: 'no-store' });
-      if (snapRes.ok) {
-        const parsed = PublicDigestSnapshotSchema.parse(await snapRes.json());
-        return new Response(renderRssFeedXml(parsed, baseUrl), { status: 200, headers });
-      }
+    const rawLatest = await readStorageJson('digest/latest.json');
+    if (rawLatest) {
+      const parsed = PublicDigestSnapshotSchema.parse(rawLatest);
+      return new Response(renderRssFeedXml(parsed, baseUrl), { status: 200, headers });
     }
 
     const emptyXml = [
