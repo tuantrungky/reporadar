@@ -31,6 +31,10 @@ import {
   publishUiPolicyToVercel,
   renderDigestAsMarkdown,
 } from '../../../worker/publish/exporter.js';
+import {
+  buildPublicNewsSnapshot,
+  publishNewsSnapshotToVercel,
+} from '../../../worker/publish/news.js';
 import { getCachedMarketSnapshot } from '../../../worker/widgets/market.js';
 import { fetchWeatherSnapshot } from '../../../worker/widgets/weather.js';
 import { derivePublicBaseUrl, sendTelegramBroadcast } from '../../../worker/telegram-broadcast.js';
@@ -88,6 +92,7 @@ import {
   getActiveQueueSnapshot,
 } from './queue.js';
 import {
+  executeNewsSyncRun,
   executeSyncRun,
   executeWeeklyInfographicRun,
   requestRepoSyncStop,
@@ -908,20 +913,299 @@ export function createApiRouter(
   });
 
   api.post('/digest/weekly/generate', async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { days?: unknown; publish?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      days?: unknown;
+      publish?: unknown;
+      tabs?: unknown;
+    };
     const rawDays = Number.parseInt(String(body?.days ?? 7), 10);
     const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(30, rawDays)) : 7;
     const wantPublish = body?.publish !== false;
+    const validTabs = ['repo', 'intl', 'vn', 'interests'] as const;
+    const tabs = Array.isArray(body?.tabs)
+      ? body.tabs.filter((t): t is (typeof validTabs)[number] =>
+          (validTabs as readonly string[]).includes(String(t)),
+        )
+      : undefined;
 
     const res = await executeWeeklyInfographicRun(db, config, {
       days,
       publish: wantPublish,
       trigger: 'manual',
+      tabs: tabs && tabs.length > 0 ? tabs : undefined,
     });
     if (!res.ok && res.skipped) {
       return c.json(res, 409);
     }
     return c.json(res, res.ok ? 200 : 500);
+  });
+
+  // --- Unified Operations Center (Sync & Publish with multi-target selection + all) ---
+  const UnifiedSyncSchema = z.object({
+    targets: z
+      .union([z.literal('all'), z.array(z.enum(['repo', 'intl', 'vn'])).min(1)])
+      .optional()
+      .default('all'),
+  });
+
+  api.post('/sync/unified', async (c) => {
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = UnifiedSyncSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Tham số targets không hợp lệ.' }, 400);
+    }
+    const selectedTargets: Array<'repo' | 'intl' | 'vn'> =
+      parsed.data.targets === 'all'
+        ? ['repo', 'intl', 'vn']
+        : Array.from(new Set(parsed.data.targets));
+
+    const wantRepo = selectedTargets.includes('repo');
+    const newsRegions = selectedTargets.filter((t): t is 'intl' | 'vn' => t === 'intl' || t === 'vn');
+
+    const results: {
+      repo?: { ok: boolean; error?: string; sync_run_id?: string };
+      news?: {
+        ok: boolean;
+        error?: string;
+        regions?: Array<'intl' | 'vn'>;
+        clustersCreated?: number;
+        itemsIngested?: number;
+        publishedCount?: number;
+      };
+    } = {};
+
+    const tasks: Array<Promise<void>> = [];
+    if (wantRepo) {
+      tasks.push(
+        executeSyncRun(db, config, 'manual')
+          .then((syncRun) => {
+            const id = (syncRun as { id?: string } | null)?.id;
+            results.repo = { ok: true, ...(id ? { sync_run_id: id } : {}) };
+          })
+          .catch((err) => {
+            results.repo = {
+              ok: false,
+              error: err instanceof Error ? err.message : 'Đồng bộ Repo thất bại.',
+            };
+          }),
+      );
+    }
+    if (newsRegions.length > 0) {
+      tasks.push(
+        executeNewsSyncRun(
+          db,
+          config,
+          {
+            regions: newsRegions,
+            ...(deps.news?.fetchImpl || deps.news?.dnsLookup
+              ? {
+                  fetchOptions: {
+                    ...(deps.news?.fetchImpl ? { fetchImpl: deps.news.fetchImpl } : {}),
+                    ...(deps.news?.dnsLookup ? { dnsLookup: deps.news.dnsLookup } : {}),
+                  },
+                }
+              : {}),
+          },
+        )
+          .then((res) => {
+            results.news = {
+              ok: true,
+              regions: newsRegions,
+              clustersCreated: res.clustersCreated,
+              itemsIngested: res.itemsIngested,
+              publishedCount: res.publishedCount,
+            };
+          })
+          .catch((err) => {
+            results.news = {
+              ok: false,
+              regions: newsRegions,
+              error: err instanceof Error ? err.message : 'Quét tin tức thất bại.',
+            };
+          }),
+      );
+    }
+
+    await Promise.allSettled(tasks);
+    const statuses = [results.repo?.ok, results.news?.ok].filter((v): v is boolean => v !== undefined);
+    const ok = statuses.length > 0 && statuses.every(Boolean);
+    const partial = statuses.some(Boolean) && !ok;
+    return c.json({ ok, partial, targets: selectedTargets, results }, ok ? 200 : partial ? 207 : 500);
+  });
+
+  const UnifiedPublishSchema = z.object({
+    targets: z
+      .union([z.literal('all'), z.array(z.enum(['repo', 'news', 'weekly', 'ui_policy'])).min(1)])
+      .optional()
+      .default('all'),
+    broadcast: z.boolean().optional().default(false),
+  });
+
+  api.post('/publish/unified', async (c) => {
+    ensureDirectoryCachePopulated(db);
+    const effective = getEffectiveConfig(db, config);
+    if (!effective.vercelPublishUrl || !effective.vercelPublishToken) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Chưa cấu hình VERCEL_PUBLISH_URL và VERCEL_PUBLISH_TOKEN trong Cài đặt.',
+        },
+        400,
+      );
+    }
+
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = UnifiedPublishSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Tham số targets không hợp lệ.' }, 400);
+    }
+
+    const selectedTargets: Array<'repo' | 'news' | 'weekly' | 'ui_policy'> =
+      parsed.data.targets === 'all'
+        ? ['repo', 'news', 'weekly', 'ui_policy']
+        : Array.from(new Set(parsed.data.targets));
+
+    const extraSecrets = [
+      effective.githubToken,
+      effective.agentBridgeToken,
+      effective.webhookUrl,
+      effective.authPass,
+      effective.vercelPublishToken,
+      effective.telegramBotToken ?? '',
+    ];
+
+    const results: {
+      repo?: { ok: boolean; edition_date?: string; error?: string; telegram_sent?: boolean };
+      news?: {
+        ok: boolean;
+        edition_date?: string;
+        count?: number;
+        added?: number;
+        updated?: number;
+        skipped?: boolean;
+        error?: string;
+      };
+      weekly?: { ok: boolean; error?: string };
+      ui_policy?: { ok: boolean; error?: string };
+    } = {};
+
+    if (selectedTargets.includes('repo')) {
+      try {
+        const snapshot = buildPublicDigestSnapshot(db, {
+          tz: effective.tz,
+          scheduleTimes: formatCronScheduleTimes(effective.syncCron),
+          uiFlags: buildUiPolicyFromConfig(effective),
+          extraSecrets,
+        });
+        const res = await publishSnapshotToVercel(
+          snapshot,
+          effective.vercelPublishUrl,
+          effective.vercelPublishToken,
+          deps.news?.fetchImpl,
+        );
+        let telegramSent: boolean | undefined;
+        if (res.ok && parsed.data.broadcast) {
+          const tg = await maybeSendTelegramBroadcast(db, effective, snapshot, { force: true });
+          telegramSent = Boolean(tg.attempted && tg.ok);
+        }
+        results.repo = {
+          ok: res.ok,
+          edition_date: res.edition_date,
+          ...(res.error ? { error: res.error } : {}),
+          ...(telegramSent !== undefined ? { telegram_sent: telegramSent } : {}),
+        };
+      } catch (err) {
+        results.repo = {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Lỗi xuất bản Repo sáng.',
+        };
+      }
+    }
+
+    if (selectedTargets.includes('news')) {
+      try {
+        const newsSnapshot = buildPublicNewsSnapshot(db, {
+          tz: effective.tz,
+          scheduleTimes: formatCronScheduleTimes(effective.newsCron ?? '30 5 * * *; 1 15 * * *'),
+          extraSecrets,
+        });
+        const pubRes = await publishNewsSnapshotToVercel(
+          newsSnapshot,
+          effective.vercelPublishUrl,
+          effective.vercelPublishToken,
+          deps.news?.fetchImpl,
+        );
+        results.news = {
+          ok: pubRes.ok,
+          edition_date: pubRes.edition_date,
+          count: pubRes.count,
+          added: pubRes.added,
+          updated: pubRes.updated,
+          skipped: pubRes.skipped,
+          ...(pubRes.error ? { error: pubRes.error } : {}),
+        };
+      } catch (err) {
+        results.news = {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Lỗi xuất bản Tin tức.',
+        };
+      }
+    }
+
+    if (selectedTargets.includes('weekly')) {
+      try {
+        let weeklySnapshot = null;
+        try {
+          const cached = db
+            .prepare(`SELECT value FROM app_settings WHERE key = 'WEEKLY_INFOGRAPHIC_SNAPSHOT_JSON' LIMIT 1`)
+            .get() as { value: string } | undefined;
+          if (cached?.value) {
+            const p = WeeklyInfographicSnapshotSchema.safeParse(JSON.parse(cached.value));
+            if (p.success) weeklySnapshot = p.data;
+          }
+        } catch {
+          weeklySnapshot = null;
+        }
+        if (!weeklySnapshot) {
+          const weeklyDigest = buildWeeklyDigest(db, { days: 7, tz: effective.tz });
+          weeklySnapshot = buildDeterministicWeeklyInfographic(weeklyDigest);
+        }
+        const pubWeekly = await publishWeeklySnapshotToVercel(
+          weeklySnapshot as never,
+          effective.vercelPublishUrl,
+          effective.vercelPublishToken,
+          deps.news?.fetchImpl,
+        );
+        results.weekly = pubWeekly;
+      } catch (err) {
+        results.weekly = {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Lỗi xuất bản Infographic tuần.',
+        };
+      }
+    }
+
+    if (selectedTargets.includes('ui_policy')) {
+      try {
+        const pubPolicy = await publishUiPolicyToVercel(
+          buildUiPolicyFromConfig(effective),
+          effective.vercelPublishUrl,
+          effective.vercelPublishToken,
+          deps.news?.fetchImpl,
+        );
+        results.ui_policy = { ok: pubPolicy.ok, ...(pubPolicy.error ? { error: pubPolicy.error } : {}) };
+      } catch (err) {
+        results.ui_policy = {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Lỗi đồng bộ cấu hình UI.',
+        };
+      }
+    }
+
+    const statuses = Object.values(results).map((r) => r.ok);
+    const ok = statuses.length > 0 && statuses.every(Boolean);
+    const partial = statuses.some(Boolean) && !ok;
+    return c.json({ ok, partial, targets: selectedTargets, results }, ok ? 200 : partial ? 207 : 502);
   });
 
   api.post('/digest/refresh-images', async (c) => {

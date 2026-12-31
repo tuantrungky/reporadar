@@ -41,8 +41,13 @@ import type {
   TestConnectionResult,
   TestNewsSourceResult,
   UserStatus,
+  UnifiedPublishResponse,
+  UnifiedPublishTarget,
+  UnifiedSyncResponse,
+  UnifiedSyncTarget,
   VercelAnalyticsSyncResult,
   WeatherSnapshot,
+  WeeklyTabTarget,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -385,7 +390,11 @@ export function fetchWeeklyInfographic(days = 7): Promise<{
   return requestJson(`/api/digest/weekly/infographic?days=${days}`);
 }
 
-export function generateWeeklyInfographic(days = 7, publish = true): Promise<{
+export function generateWeeklyInfographic(
+  days = 7,
+  publish = true,
+  tabs?: WeeklyTabTarget[],
+): Promise<{
   ok: boolean;
   snapshot: import('./components/weekly/types').WeeklyInfographicSnapshot;
   published?: { ok: boolean; error?: string };
@@ -393,7 +402,7 @@ export function generateWeeklyInfographic(days = 7, publish = true): Promise<{
 }> {
   return requestJson('/api/digest/weekly/generate', {
     method: 'POST',
-    body: JSON.stringify({ days, publish }),
+    body: JSON.stringify({ days, publish, ...(tabs && tabs.length > 0 ? { tabs } : {}) }),
   });
 }
 
@@ -502,10 +511,10 @@ export function testNewsSource(id: string): Promise<TestNewsSourceResult> {
   );
 }
 
-export function triggerNewsSync(): Promise<NewsSyncSummary> {
+export function triggerNewsSync(regions?: Array<'intl' | 'vn'>): Promise<NewsSyncSummary> {
   return requestJson<NewsSyncSummary>('/api/news/sync', {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify(regions && regions.length > 0 ? { regions } : {}),
   });
 }
 
@@ -981,5 +990,22 @@ export function moderateReaderComment(
   return requestJson(`/api/comments/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify({ status }),
+  });
+}
+
+export function triggerUnifiedSync(targets: UnifiedSyncTarget[] | 'all'): Promise<UnifiedSyncResponse> {
+  return requestJson<UnifiedSyncResponse>('/api/sync/unified', {
+    method: 'POST',
+    body: JSON.stringify({ targets }),
+  });
+}
+
+export function triggerUnifiedPublish(payload: {
+  targets: UnifiedPublishTarget[] | 'all';
+  broadcast?: boolean;
+}): Promise<UnifiedPublishResponse> {
+  return requestJson<UnifiedPublishResponse>('/api/publish/unified', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }

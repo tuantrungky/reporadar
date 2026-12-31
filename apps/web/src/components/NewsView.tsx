@@ -191,11 +191,13 @@ export function NewsView({
   interestOnly = false,
   openClusterId = null,
   onClearOpenClusterId,
+  onOpenOps,
 }: {
   region?: NewsRegion;
   interestOnly?: boolean;
   openClusterId?: string | null;
   onClearOpenClusterId?: () => void;
+  onOpenOps?: (section?: 'sync' | 'publish' | 'weekly') => void;
 }) {
   const [statusTab, setStatusTab] = useState<StatusTabKey>(interestOnly ? 'all' : 'published');
   const [includeArchivedSearch, setIncludeArchivedSearch] = useState(true);
@@ -1291,30 +1293,7 @@ export function NewsView({
               <Square size={11} strokeWidth={2} />
               <span>{stoppingSync ? 'Đang dừng…' : 'Dừng quét'}</span>
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handleSync()}
-              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
-            >
-              <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-              <span>Quét tin ngay</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void handlePublish()}
-            disabled={publishing}
-            className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
-          >
-            {publishing ? (
-              <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-            ) : (
-              <Send size={14} strokeWidth={1.5} />
-            )}
-            <span>{publishing ? 'Đang xuất bản…' : 'Xuất bản Vercel'}</span>
-          </button>
+          ) : null}
         </div>
       </header>
 
@@ -1775,8 +1754,17 @@ export function NewsView({
           ) : (
             <>
               <p>
-                Chưa có cụm tin phù hợp bộ lọc. Bấm Quét tin ngay để thu thập từ các nguồn đã cấu hình.
+                Chưa có cụm tin phù hợp bộ lọc. Dùng nút <strong>Tác vụ</strong> trên thanh đầu trang để quét dữ liệu mới.
               </p>
+              {onOpenOps && (
+                <button
+                  type="button"
+                  onClick={() => onOpenOps('sync')}
+                  className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-3 text-[12px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
+                >
+                  Mở Trung tâm Tác vụ
+                </button>
+              )}
               {onlyNeedsRefresh && (
                 <button
                   type="button"

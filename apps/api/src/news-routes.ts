@@ -1560,15 +1560,28 @@ export function createNewsRouter(
 
   router.post('/sync', async (c) => {
     try {
-      let options: NewsSyncPipelineOptions | undefined;
+      const body = await c.req.json().catch(() => ({}));
+      const rawRegions = Array.isArray((body as { regions?: unknown })?.regions)
+        ? ((body as { regions: unknown[] }).regions.filter(
+            (r): r is 'intl' | 'vn' => r === 'intl' || r === 'vn',
+          ))
+        : [];
+      const options: NewsSyncPipelineOptions = {};
+      if (rawRegions.length > 0) {
+        options.regions = Array.from(new Set(rawRegions));
+      }
       if (deps.fetchImpl || deps.dnsLookup) {
         const fetchOptions: DispatchFetchOptions = {};
         if (deps.fetchImpl) fetchOptions.fetchImpl = deps.fetchImpl;
         if (deps.dnsLookup) fetchOptions.dnsLookup = deps.dnsLookup;
-        options = { fetchOptions };
+        options.fetchOptions = fetchOptions;
       }
 
-      const result: NewsSyncPipelineResult = await executeNewsSyncRun(db, config, options);
+      const result: NewsSyncPipelineResult = await executeNewsSyncRun(
+        db,
+        config,
+        Object.keys(options).length > 0 ? options : undefined,
+      );
       return c.json({ ok: true, ...result });
     } catch (err) {
       const message = errorMessage(err);

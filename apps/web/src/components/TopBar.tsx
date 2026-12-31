@@ -8,6 +8,7 @@ import {
   Newspaper,
   Rss,
   Settings,
+  Zap,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import type { ActiveQueueSnapshot } from '../types';
@@ -24,6 +25,8 @@ interface TopBarProps {
   bridgeMode: 'mock' | 'http';
   activeQueue?: ActiveQueueSnapshot | null;
   onOpenKnowledge?: () => void;
+  onOpenOps?: () => void;
+  opsBusy?: boolean;
   showLogout?: boolean;
   onLogout?: () => void;
 }
@@ -34,6 +37,8 @@ export function TopBar({
   bridgeMode,
   activeQueue,
   onOpenKnowledge,
+  onOpenOps,
+  opsBusy = false,
   showLogout = false,
   onLogout,
 }: TopBarProps) {
@@ -75,6 +80,23 @@ export function TopBar({
                 Đang phân tích 1/{activeQueue.active_count} · {currentJob.repo_full_name}
               </span>
             </div>
+          )}
+
+          {onOpenOps && (
+            <button
+              type="button"
+              onClick={onOpenOps}
+              title="Trung tâm Tác vụ: Quét dữ liệu, Xuất bản Vercel, Infographic tuần"
+              aria-label="Mở Trung tâm Tác vụ"
+              className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-2.5 text-[12px] font-semibold text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
+            >
+              {opsBusy ? (
+                <Loader2 size={14} strokeWidth={1.75} className="animate-spin" />
+              ) : (
+                <Zap size={14} strokeWidth={1.75} />
+              )}
+              <span>Tác vụ</span>
+            </button>
           )}
 
           {onOpenKnowledge && (

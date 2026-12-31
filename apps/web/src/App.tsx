@@ -27,6 +27,7 @@ import { SettingsView } from './components/SettingsView';
 import { SiteFooter } from './components/SiteFooter';
 import { SystemLogs } from './components/SystemLogs';
 import { TopBar, type ViewMode } from './components/TopBar';
+import { UnifiedOperationsModal, type OpsSectionKey } from './components/UnifiedOperationsModal';
 import { UtilityWidgetsBar } from './components/UtilityWidgetsBar';
 import { useBackExitGuard } from './hooks/useBackExitGuard';
 import type {
@@ -113,6 +114,13 @@ export function App() {
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [showKnowledgeModal, setShowKnowledgeModal] = useState(false);
+  const [opsModal, setOpsModal] = useState<{ open: boolean; section: OpsSectionKey }>({
+    open: false,
+    section: 'publish',
+  });
+  const openOps = useCallback((section: OpsSectionKey = 'publish') => {
+    setOpsModal({ open: true, section });
+  }, []);
   const [pendingNewsClusterId, setPendingNewsClusterId] = useState<string | null>(null);
   const [hotItems, setHotItems] = useState<HotNewsItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -500,6 +508,8 @@ export function App() {
         bridgeMode={health?.bridge_mode ?? 'mock'}
         activeQueue={activeQueue}
         onOpenKnowledge={() => setShowKnowledgeModal(true)}
+        onOpenOps={() => openOps('publish')}
+        opsBusy={syncing}
         showLogout={authState.authMode !== 'none' && authState.authenticated}
         onLogout={() => {
           void fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).finally(
@@ -634,8 +644,8 @@ export function App() {
               void refreshActiveQueue();
             }}
             syncing={syncing}
-            onTriggerSync={handleTriggerSync}
             onStopSync={handleStopSync}
+            onOpenOps={openOps}
           />
         </main>
       )}
@@ -647,6 +657,7 @@ export function App() {
             region="intl"
             openClusterId={pendingNewsClusterId}
             onClearOpenClusterId={() => setPendingNewsClusterId(null)}
+            onOpenOps={openOps}
           />
         </main>
       )}
@@ -658,6 +669,7 @@ export function App() {
             region="vn"
             openClusterId={pendingNewsClusterId}
             onClearOpenClusterId={() => setPendingNewsClusterId(null)}
+            onOpenOps={openOps}
           />
         </main>
       )}
@@ -669,6 +681,7 @@ export function App() {
             interestOnly
             openClusterId={pendingNewsClusterId}
             onClearOpenClusterId={() => setPendingNewsClusterId(null)}
+            onOpenOps={openOps}
           />
         </main>
       )}
@@ -714,6 +727,7 @@ export function App() {
             onSettingsSaved={() => {
               void loadSystemData();
             }}
+            onOpenOps={openOps}
           />
         </main>
       )}
@@ -726,6 +740,21 @@ export function App() {
           maxWidthClass="max-w-[1440px]"
         />
       )}
+      <UnifiedOperationsModal
+        open={opsModal.open}
+        initialSection={opsModal.section}
+        syncingRepo={syncing}
+        onClose={() => setOpsModal((prev) => ({ ...prev, open: false }))}
+        onStopRepoSync={handleStopSync}
+        onCompleted={(kind) => {
+          if (kind === 'sync') {
+            void Promise.all([loadRepos(), loadSystemData()]);
+            setQueueRefreshTick((t) => t + 1);
+          } else {
+            void loadSystemData();
+          }
+        }}
+      />
       <KnowledgeArchiveModal
         open={showKnowledgeModal}
         onClose={() => setShowKnowledgeModal(false)}

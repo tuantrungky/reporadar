@@ -552,36 +552,83 @@ export function buildDeterministicWeeklyInfographic(digest: WeeklyDigest): Weekl
 export async function enrichWeeklyInfographicWithStrata(
   digest: WeeklyDigest,
   config: Pick<AppConfig, 'strataBaseUrl' | 'strataModel' | 'strataReadTimeoutMs'>,
+  options: {
+    tabs?: WeeklyInfographicTabKey[];
+    previousSnapshot?: WeeklyInfographicSnapshot | null;
+  } = {},
 ): Promise<WeeklyInfographicSnapshot> {
   const base = buildDeterministicWeeklyInfographic(digest);
+  const allTabs: WeeklyInfographicTabKey[] = ['repo', 'intl', 'vn', 'interests'];
+  const selectedTabs: WeeklyInfographicTabKey[] =
+    options.tabs && options.tabs.length > 0
+      ? Array.from(new Set(options.tabs.filter((t) => allTabs.includes(t))))
+      : allTabs;
+
+  // Preserve previous AI-edited prose for tabs that were not selected in this run
+  if (options.previousSnapshot?.editions) {
+    for (const tab of allTabs) {
+      if (selectedTabs.includes(tab)) continue;
+      const prevTab = options.previousSnapshot.editions[tab];
+      if (!prevTab) continue;
+      if (typeof prevTab.headline === 'string' && prevTab.headline.trim()) {
+        base.editions[tab].headline = prevTab.headline;
+      }
+      if (typeof prevTab.lead === 'string' && prevTab.lead.trim()) {
+        base.editions[tab].lead = prevTab.lead;
+      }
+      if (typeof prevTab.editor_note === 'string' && prevTab.editor_note.trim()) {
+        base.editions[tab].editor_note = prevTab.editor_note;
+      }
+    }
+  }
+
   const baseUrl = (config.strataBaseUrl || '').trim().replace(/\/+$/, '');
   const model = (config.strataModel || '').trim();
   if (!baseUrl || !model) return base;
 
-  const compactContext = {
+  const compactContext: Record<string, unknown> = {
     period: base.period.label,
-    repo_top: base.editions.repo.items.slice(0, 8).map((r) => ({
+  };
+  const schemaShape: Record<string, { headline: string; lead: string; editor_note: string }> = {};
+  const tabProseSpec = { headline: '<=60 chars', lead: '2 câu', editor_note: '1-2 câu' };
+
+  if (selectedTabs.includes('repo')) {
+    compactContext.repo_top = base.editions.repo.items.slice(0, 8).map((r) => ({
       name: r.name,
       stars_7d: r.metrics.stars_7d,
       fit: r.metrics.fit_score,
       rel: r.release_tag,
       summary: r.summary.slice(0, 140),
-    })),
-    intl_top: base.editions.intl.articles.slice(0, 7).map((n) => ({
+    }));
+    schemaShape.repo = tabProseSpec;
+  }
+  if (selectedTabs.includes('intl')) {
+    compactContext.intl_top = base.editions.intl.articles.slice(0, 7).map((n) => ({
       headline: n.headline,
       cat: n.category,
       score: n.importance_score,
       summary: n.summary.slice(0, 180),
       takeaway: n.takeaway.slice(0, 120),
-    })),
-    vn_top: base.editions.vn.articles.slice(0, 7).map((n) => ({
+    }));
+    schemaShape.intl = tabProseSpec;
+  }
+  if (selectedTabs.includes('vn')) {
+    compactContext.vn_top = base.editions.vn.articles.slice(0, 7).map((n) => ({
       headline: n.headline,
       cat: n.category,
       score: n.importance_score,
       summary: n.summary.slice(0, 180),
       takeaway: n.takeaway.slice(0, 120),
-    })),
-  };
+    }));
+    schemaShape.vn = tabProseSpec;
+  }
+  if (selectedTabs.includes('interests')) {
+    compactContext.interests_top = {
+      watchlist: base.editions.interests.watchlist_repos.slice(0, 5).map((r) => r.name),
+      saved_news: base.editions.interests.saved_news.slice(0, 6).map((n) => n.headline),
+    };
+    schemaShape.interests = tabProseSpec;
+  }
 
   const controller = new AbortController();
   const timeoutMs = Math.min(90_000, Math.max(15_000, config.strataReadTimeoutMs || 60_000));
@@ -605,7 +652,7 @@ export async function enrichWeeklyInfographicWithStrata(
           },
           {
             role: 'user',
-            content: `Dựa CHỈ vào dữ liệu thật dưới đây, viết lời dẫn tạp chí ngắn gọn cho RepoRadar Weekly (${base.period.label}):\n${JSON.stringify(compactContext)}\n\nTrả về JSON:\n{"repo":{"headline":"<=60 chars","lead":"2 câu","editor_note":"1-2 câu"},"intl":{"headline":"<=60 chars","lead":"2 câu","editor_note":"1-2 câu"},"vn":{"headline":"<=60 chars","lead":"2 câu","editor_note":"1-2 câu"}}`,
+            content: `Dựa CHỈ vào dữ liệu thật dưới đây, viết lời dẫn tạp chí ngắn gọn cho RepoRadar Weekly (${base.period.label}) cho các mục: ${selectedTabs.join(', ')}:\n${JSON.stringify(compactContext)}\n\nTrả về JSON:\n${JSON.stringify(schemaShape)}`,
           },
         ],
       }),
@@ -623,9 +670,9 @@ export async function enrichWeeklyInfographicWithStrata(
       if (typeof patch.editor_note === 'string' && patch.editor_note.trim().length > 10) target.editor_note = patch.editor_note.trim();
     };
 
-    applyProse(base.editions.repo, parsed.repo);
-    applyProse(base.editions.intl, parsed.intl);
-    applyProse(base.editions.vn, parsed.vn);
+    for (const tab of selectedTabs) {
+      applyProse(base.editions[tab], parsed[tab]);
+    }
     base.generated_by = 'strata';
     base.model = model;
     base.generated_at = new Date().toISOString();
@@ -641,6 +688,7 @@ export async function publishWeeklySnapshotToVercel(
   snapshot: WeeklyInfographicSnapshot,
   publishUrl: string,
   publishToken: string,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; error?: string }> {
   const target = publishUrl.trim();
   const token = publishToken.trim();
@@ -649,7 +697,7 @@ export async function publishWeeklySnapshotToVercel(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const res = await fetch(target, {
+    const res = await fetchImpl(target, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

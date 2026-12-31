@@ -490,19 +490,9 @@ export function NewsSourcesSettings({
                   <span>Dừng quét</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={handleNewsSync}
-                disabled={syncing}
-                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-              >
-                {syncing ? (
-                  <Loader2 size={14} strokeWidth={1.5} className="animate-spin" />
-                ) : (
-                  <RefreshCw size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-                )}
-                <span>{syncing ? 'Đang quét tin…' : 'Quét tin ngay'}</span>
-              </button>
+              <span className="text-[11.5px] text-[var(--text-muted)]">
+                Quét tin theo khu vực tại nút <strong className="text-[var(--text-primary)]">Tác vụ</strong> trên thanh đầu trang.
+              </span>
             </div>
           </>
         ) : (
@@ -511,7 +501,7 @@ export function NewsSourcesSettings({
               {timeEstimate.activeCount}/{sources.length} nguồn đang bật · quota {timeEstimate.totalQuota} tin/lượt
             </span>
             <span className="text-[11px] text-[var(--text-muted)]">
-              Chạy hoặc dừng quét tin tại tab Quốc tế / Việt Nam hoặc Hệ thống &amp; Logs.
+              Quét tin theo khu vực tại nút <strong>Tác vụ</strong> trên thanh đầu trang.
             </span>
           </div>
         )}

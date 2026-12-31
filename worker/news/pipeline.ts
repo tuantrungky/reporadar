@@ -72,6 +72,7 @@ export interface NewsSyncPipelineOptions {
   maxClusters?: number;
   maxVideos?: number;
   maxItemAgeHours?: number;
+  regions?: NewsRegion[];
   similarityThreshold?: number;
   vnWindowHours?: number;
   ttlDays?: number;
@@ -585,9 +586,18 @@ export async function runNewsSyncPipeline(
        ORDER BY COALESCE(sort_order, 100) ASC, weight DESC, id ASC`,
     )
     .all() as NewsSourceRecord[];
-  const sources = rawSources.filter(
-    (s) => s.kind !== 'manual' && (s.max_items_per_run === undefined || s.max_items_per_run > 0),
-  );
+  const sources = rawSources.filter((s) => {
+    if (s.kind === 'manual') return false;
+    if (s.max_items_per_run !== undefined && s.max_items_per_run <= 0) return false;
+    if (options.regions && options.regions.length > 0 && !options.regions.includes(s.region)) {
+      return false;
+    }
+    return true;
+  });
+  if (options.regions && options.regions.length > 0) {
+    const labels = options.regions.map((r) => (r === 'vn' ? 'Việt Nam' : 'Quốc tế')).join(', ');
+    pushLog(`Lọc khu vực quét: ${labels} (${sources.length} nguồn)`);
+  }
   progress.sourceTotal = sources.length;
   emitProgress();
 
@@ -790,6 +800,8 @@ export async function runNewsSyncPipeline(
     now.getTime() - Math.max(maxItemAgeHours, 720) * 3_600_000,
   ).toISOString();
   const vnCutoffIso = new Date(now.getTime() - vnWindowHours * 3_600_000).toISOString();
+  const includeIntl = !options.regions?.length || options.regions.includes('intl');
+  const includeVn = !options.regions?.length || options.regions.includes('vn');
   const dbRows = db
     .prepare(`
       SELECT
@@ -803,7 +815,8 @@ export async function runNewsSyncPipeline(
       WHERE (i.is_manual = 1 OR COALESCE(s.enabled, 0) = 1)
         AND (
           (
-            i.region != 'vn'
+            ? = 1
+            AND i.region != 'vn'
             AND i.cluster_id IS NULL
             AND (
               i.published_at IS NULL
@@ -812,12 +825,20 @@ export async function runNewsSyncPipeline(
             )
           )
           OR (
-            i.region = 'vn'
+            ? = 1
+            AND i.region = 'vn'
             AND (i.published_at IS NULL OR i.published_at >= ? OR i.fetched_at >= ?)
           )
         )
     `)
-    .all(intlCutoffIso, redditCutoffIso, vnCutoffIso, vnCutoffIso) as DbNewsItemWithSource[];
+    .all(
+      includeIntl ? 1 : 0,
+      intlCutoffIso,
+      redditCutoffIso,
+      includeVn ? 1 : 0,
+      vnCutoffIso,
+      vnCutoffIso,
+    ) as DbNewsItemWithSource[];
 
   let slopFilteredCount = 0;
   const clusterable: Array<ClusterableNewsItem & { cluster_id_present?: boolean }> = dbRows.map((row) => {

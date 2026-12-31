@@ -56,8 +56,8 @@ interface DigestFeedProps {
   refreshTick?: number;
   onQueueActivity?: () => void;
   syncing?: boolean;
-  onTriggerSync?: () => Promise<void> | void;
   onStopSync?: () => Promise<void> | void;
+  onOpenOps?: (section?: 'sync' | 'publish' | 'weekly') => void;
 }
 
 type SourceFilter = 'all' | 'watchlist' | 'top10' | 'fit80' | 'analyzed' | 'unanalyzed';
@@ -214,8 +214,8 @@ export function DigestFeed({
   refreshTick = 0,
   onQueueActivity,
   syncing = false,
-  onTriggerSync,
   onStopSync,
+  onOpenOps,
 }: DigestFeedProps) {
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -519,13 +519,12 @@ export function DigestFeed({
                 },
                 {
                   key: 'vercel',
-                  label: publishing ? 'Đang xuất bản Vercel…' : 'Xuất bản lên Vercel',
-                  description: 'Đẩy bản tin sáng mới nhất lên public',
+                  label: 'Trung tâm Tác vụ',
+                  description: 'Quét dữ liệu, Xuất bản Vercel & Infographic tuần',
                   icon: <Globe size={13} strokeWidth={1.5} />,
                   separatorBefore: true,
-                  busy: publishing,
-                  disabled: publishing,
-                  onSelect: () => void handlePublishVercel(),
+                  disabled: !onOpenOps,
+                  onSelect: () => onOpenOps?.('publish'),
                 },
               ]}
             />
@@ -538,17 +537,6 @@ export function DigestFeed({
               >
                 <Square size={12} strokeWidth={1.75} />
                 <span>Dừng sync</span>
-              </button>
-            ) : onTriggerSync ? (
-              <button
-                type="button"
-                onClick={() => void onTriggerSync()}
-                disabled={syncing}
-                title="Quét mới dữ liệu Repo xu hướng từ GitHub"
-                className="radar-transition-surface inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-60"
-              >
-                <RefreshCw size={14} strokeWidth={1.5} className={syncing ? 'animate-spin' : ''} />
-                <span>{syncing ? 'Đang sync…' : 'Sync ngay'}</span>
               </button>
             ) : null}
           </div>

@@ -1028,7 +1028,12 @@ export function startNewsScheduler(
 export async function executeWeeklyInfographicRun(
   db: Database.Database,
   baseConfig: AppConfig,
-  options: { days?: number; publish?: boolean; trigger?: 'cron' | 'manual' } = {},
+  options: {
+    days?: number;
+    publish?: boolean;
+    trigger?: 'cron' | 'manual';
+    tabs?: Array<'repo' | 'intl' | 'vn' | 'interests'>;
+  } = {},
 ): Promise<{
   ok: boolean;
   skipped?: boolean;
@@ -1051,8 +1056,25 @@ export async function executeWeeklyInfographicRun(
       ? Math.max(1, Math.min(30, Number(options.days)))
       : 7;
 
+    let previousSnapshot: WeeklyInfographicSnapshot | null = null;
+    if (options.tabs && options.tabs.length > 0 && options.tabs.length < 4) {
+      try {
+        const cachedRow = db
+          .prepare(`SELECT value FROM app_settings WHERE key = 'WEEKLY_INFOGRAPHIC_SNAPSHOT_JSON' LIMIT 1`)
+          .get() as { value: string } | undefined;
+        if (cachedRow?.value) {
+          previousSnapshot = JSON.parse(cachedRow.value) as WeeklyInfographicSnapshot;
+        }
+      } catch {
+        previousSnapshot = null;
+      }
+    }
+
     const digest = buildWeeklyDigest(db, { days, tz: effective.tz });
-    const snapshot = await enrichWeeklyInfographicWithStrata(digest, effective);
+    const snapshot = await enrichWeeklyInfographicWithStrata(digest, effective, {
+      tabs: options.tabs,
+      previousSnapshot,
+    });
 
     const nowIso = new Date().toISOString();
     db.prepare(

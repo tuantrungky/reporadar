@@ -1033,3 +1033,46 @@ export interface VercelAnalyticsSyncResult {
   warnings?: string[];
   error?: string;
 }
+
+export type UnifiedSyncTarget = 'repo' | 'intl' | 'vn';
+export type UnifiedPublishTarget = 'repo' | 'news' | 'weekly' | 'ui_policy';
+export type WeeklyTabTarget = 'repo' | 'intl' | 'vn' | 'interests';
+
+export interface UnifiedSyncResponse {
+  ok: boolean;
+  partial?: boolean;
+  targets: UnifiedSyncTarget[];
+  results: {
+    repo?: { ok: boolean; error?: string; sync_run_id?: string };
+    news?: {
+      ok: boolean;
+      error?: string;
+      regions?: Array<'intl' | 'vn'>;
+      clustersCreated?: number;
+      itemsIngested?: number;
+      publishedCount?: number;
+    };
+  };
+  error?: string;
+}
+
+export interface UnifiedPublishResponse {
+  ok: boolean;
+  partial?: boolean;
+  targets: UnifiedPublishTarget[];
+  results: {
+    repo?: { ok: boolean; edition_date?: string; error?: string; telegram_sent?: boolean };
+    news?: {
+      ok: boolean;
+      edition_date?: string;
+      count?: number;
+      added?: number;
+      updated?: number;
+      skipped?: boolean;
+      error?: string;
+    };
+    weekly?: { ok: boolean; error?: string };
+    ui_policy?: { ok: boolean; error?: string };
+  };
+  error?: string;
+}

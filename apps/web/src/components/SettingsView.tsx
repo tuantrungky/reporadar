@@ -49,6 +49,7 @@ import { copyTextToClipboard } from '../utils/clipboard';
 
 interface SettingsViewProps {
   onSettingsSaved: () => void;
+  onOpenOps?: (section?: 'sync' | 'publish' | 'weekly') => void;
 }
 
 const ALL_ENGINES = ['strata', 'opencode', 'agy', 'hermes'] as const;
@@ -179,7 +180,7 @@ function SecretField({
   );
 }
 
-export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
+export function SettingsView({ onSettingsSaved, onOpenOps }: SettingsViewProps) {
   const [settings, setSettings] = useState<PublicSettingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1990,19 +1991,30 @@ export function SettingsView({ onSettingsSaved }: SettingsViewProps) {
                 hint="Tới giờ hẹn, máy chủ sẽ tổng hợp số liệu thật 7 ngày, gọi Strata local viết lại tiêu đề/đoạn dẫn/lời bình tạp chí cho 3 mục Repo, Quốc Tế và Việt Nam, lưu cache 7 ngày (và tùy chọn đẩy lên Vercel)."
               />
             </div>
-            <button
-              type="button"
-              onClick={() => void handleRunWeeklyAiNow()}
-              disabled={runningWeeklyAi || saving}
-              className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
-            >
-              {runningWeeklyAi ? (
-                <Loader2 size={13} strokeWidth={1.5} className="animate-spin" />
-              ) : (
+            {onOpenOps ? (
+              <button
+                type="button"
+                onClick={() => onOpenOps('weekly')}
+                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)]"
+              >
                 <Sparkles size={13} strokeWidth={1.5} />
-              )}
-              <span>{runningWeeklyAi ? 'Đang biên tập…' : 'Chạy Biên tập AI ngay'}</span>
-            </button>
+                <span>Mở trong Tác vụ</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleRunWeeklyAiNow()}
+                disabled={runningWeeklyAi || saving}
+                className="radar-transition-surface inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
+              >
+                {runningWeeklyAi ? (
+                  <Loader2 size={13} strokeWidth={1.5} className="animate-spin" />
+                ) : (
+                  <Sparkles size={13} strokeWidth={1.5} />
+                )}
+                <span>{runningWeeklyAi ? 'Đang biên tập…' : 'Chạy Biên tập AI ngay'}</span>
+              </button>
+            )}
           </div>
 
           <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text-primary)]">
