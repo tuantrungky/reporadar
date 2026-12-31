@@ -11,11 +11,11 @@ import {
 import { trackSafe } from '../analytics';
 import {
   estimateReadingMinutes,
-  parseDetailBlocks,
   resolveTrustBadgeMeta,
   trustBadgeToneClass,
 } from '../editorial';
 import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
+import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { NewsDeepAnalysis, PublicNewsCluster } from '../types';
 import { BackToTopButton } from './BackToTopButton';
 import { SafeMediaImage } from './SafeMediaImage';
@@ -308,6 +308,34 @@ function buildNewsReportIssueUrl(cluster: PublicNewsCluster, editionDate?: strin
   return `https://github.com/tuantrungky/reporadar/issues/new?${qs.toString()}`;
 }
 
+function splitMarkdownChunks(markdown: string): string[] {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const chunks: string[] = [];
+  let buf: string[] = [];
+  let inFence = false;
+
+  const flush = () => {
+    const joined = buf.join('\n').trim();
+    if (joined) chunks.push(joined);
+    buf = [];
+  };
+
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      buf.push(line);
+      continue;
+    }
+    if (!inFence && line.trim() === '') {
+      flush();
+      continue;
+    }
+    buf.push(line);
+  }
+  flush();
+  return chunks;
+}
+
 function ShareNewsLinkButton({
   id,
   editionDate,
@@ -339,7 +367,7 @@ function ShareNewsLinkButton({
       onClick={() => void handleShare()}
       aria-label="Sao chép liên kết chia sẻ"
       title={copied ? 'Đã sao chép liên kết' : 'Chia sẻ bài viết'}
-      className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+      className="radar-transition-surface inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:h-9 sm:w-auto sm:px-2.5"
     >
       {copied ? (
         <Check size={14} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
@@ -438,7 +466,7 @@ export function NewsDetailDrawer({
     cluster.primary_media_type === 'video' &&
     isSafeYoutubeNocookieEmbed(cluster.video_embed_url);
   const detailText = (cluster.detail_vi ?? '').trim();
-  const detailBlocks = parseDetailBlocks(detailText);
+  const detailChunks = splitMarkdownChunks(detailText);
   const keyPoints = (cluster.key_points ?? []).map((item) => item.trim()).filter(Boolean);
   const opportunities = (cluster.opportunities ?? []).map((item) => item.trim()).filter(Boolean);
   const readingMinutes = estimateReadingMinutes(
@@ -468,18 +496,18 @@ export function NewsDetailDrawer({
         className="flex h-[100dvh] w-full min-w-0 max-w-3xl flex-col overflow-x-hidden border-l border-[var(--border-strong)] bg-[var(--bg-surface)] will-change-transform"
       >
         {/* Single Top Fixed Header with ONE close button */}
-        <header className="safe-top flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 pb-2.5 pt-2.5 sm:px-5">
+        <header className="safe-top flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1.5 sm:px-5 sm:py-2.5">
           <button
             type="button"
             onClick={requestClose}
             aria-label="Quay lại danh sách tin"
-            className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 sm:px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="radar-transition-surface inline-flex min-h-[44px] items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:min-h-[36px] sm:px-2.5"
           >
             <ArrowLeft size={16} strokeWidth={1.5} />
             <span>Quay lại</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {onToggleSave && (
               <button
                 type="button"
@@ -487,14 +515,14 @@ export function NewsDetailDrawer({
                 aria-pressed={isSaved}
                 aria-label={isSaved ? 'Bỏ khỏi mục Quan tâm' : 'Lưu vào mục Quan tâm'}
                 title={isSaved ? 'Đã lưu vào Quan tâm' : 'Lưu vào Quan tâm'}
-                className={`radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border px-2.5 text-[12px] font-medium ${
+                className={`radar-transition-surface inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-[6px] border text-[12px] font-medium sm:h-9 sm:w-auto sm:px-2.5 ${
                   isSaved
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 <Bookmark
-                  size={14}
+                  size={15}
                   strokeWidth={1.5}
                   className={isSaved ? 'fill-current text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'}
                 />
@@ -511,9 +539,9 @@ export function NewsDetailDrawer({
               target="_blank"
               rel="noopener noreferrer"
               aria-label="Báo sai thông tin"
-              className="radar-transition-surface inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              className="radar-transition-surface inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:h-9 sm:w-auto sm:px-2.5"
             >
-              <Flag size={14} strokeWidth={1.5} />
+              <Flag size={15} strokeWidth={1.5} />
               <span className="hidden sm:inline">Báo sai</span>
             </a>
           </div>
@@ -661,11 +689,13 @@ export function NewsDetailDrawer({
               className="space-y-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-3.5"
             >
               <h3 className="type-small font-semibold text-[var(--text-primary)]">Điểm chính</h3>
-              <ul className="type-small list-disc space-y-1.5 pl-5 text-[var(--text-secondary)]">
+              <ul className="radar-inline-prose type-small list-disc space-y-1.5 pl-5 text-[var(--text-secondary)]">
                 {keyPoints.map((point, idx) => (
-                  <li key={idx} className="break-words">
-                    {point}
-                  </li>
+                  <li
+                    key={idx}
+                    className="break-words"
+                    dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(point) }}
+                  />
                 ))}
               </ul>
             </section>
@@ -677,11 +707,13 @@ export function NewsDetailDrawer({
               className="space-y-2 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-4 py-3.5"
             >
               <h3 className="type-small font-semibold text-[var(--accent-text)]">Cơ hội ứng dụng</h3>
-              <ul className="type-small list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
+              <ul className="radar-inline-prose type-small list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
                 {opportunities.map((item, idx) => (
-                  <li key={idx} className="break-words">
-                    {item}
-                  </li>
+                  <li
+                    key={idx}
+                    className="break-words"
+                    dangerouslySetInnerHTML={{ __html: renderSafeInlineMarkdown(item) }}
+                  />
                 ))}
               </ul>
             </section>
@@ -691,17 +723,17 @@ export function NewsDetailDrawer({
             const gallery = (cluster.media_images ?? [])
               .filter((u) => isSafeHttpsUrl(u) && u !== cluster.hero_image_url)
               .slice(0, 8);
-            if (detailBlocks.length === 0 && !isVn && gallery.length === 0) return null;
+            if (detailChunks.length === 0 && !isVn && gallery.length === 0) return null;
             const inlinePositions = new Map<number, { url: string; index: number }>();
             let usedInline = 0;
-            if (detailBlocks.length > 0 && gallery.length > 0) {
+            if (detailChunks.length > 0 && gallery.length > 0) {
               const step =
-                detailBlocks.length >= 4
-                  ? Math.max(2, Math.floor(detailBlocks.length / gallery.length))
+                detailChunks.length >= 4
+                  ? Math.max(2, Math.floor(detailChunks.length / gallery.length))
                   : 1;
               for (
                 let blockIdx = step - 1;
-                blockIdx < detailBlocks.length && usedInline < gallery.length;
+                blockIdx < detailChunks.length && usedInline < gallery.length;
                 blockIdx += step
               ) {
                 inlinePositions.set(blockIdx, { url: gallery[usedInline]!, index: usedInline });
@@ -720,22 +752,15 @@ export function NewsDetailDrawer({
                     Nội dung từ nguồn RSS/Web
                   </h3>
                 )}
-                {detailBlocks.length > 0 ? (
-                  detailBlocks.map((block, idx) => {
+                {detailChunks.length > 0 ? (
+                  detailChunks.map((chunk, idx) => {
                     const inlineImg = inlinePositions.get(idx);
                     return (
                       <div key={idx} className="space-y-4">
-                        {block.type === 'list' ? (
-                          <ul className="list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
-                            {block.items.map((item, itemIdx) => (
-                              <li key={itemIdx} className="break-words">
-                                {item}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="break-words text-[var(--text-primary)]">{block.text}</p>
-                        )}
+                        <div
+                          className="radar-prose"
+                          dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(chunk) }}
+                        />
                         {inlineImg && (
                           <figure className="my-2 space-y-1.5">
                             <a

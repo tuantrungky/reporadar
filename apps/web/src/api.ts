@@ -702,12 +702,12 @@ export function fetchNewsBulkTaskStatus(): Promise<NewsBulkTaskStatus> {
 export function fetchNewsBulkTargets(
   region: NewsRegion | 'all' = 'all',
   includeHidden = false,
-): Promise<{ youtubeCount: number; redditCount: number }> {
+): Promise<{ youtubeCount: number; redditCount: number; weakCount: number }> {
   const qs = new URLSearchParams();
   if (region && region !== 'all') qs.set('region', region);
   if (includeHidden) qs.set('include_hidden', 'true');
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  return requestJson<{ youtubeCount: number; redditCount: number }>(
+  return requestJson<{ youtubeCount: number; redditCount: number; weakCount: number }>(
     `/api/news/bulk-task/targets${suffix}`,
   );
 }
@@ -715,7 +715,7 @@ export function fetchNewsBulkTargets(
 export function startNewsBulkTask(payload: {
   kind: 'resummarize' | 'deep_dive';
   ids?: string[];
-  target?: 'youtube' | 'reddit';
+  target?: 'youtube' | 'reddit' | 'weak';
   region?: NewsRegion | 'all';
   refreshComments?: boolean;
   forceRefreshMedia?: boolean;

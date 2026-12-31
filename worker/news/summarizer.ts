@@ -54,11 +54,16 @@ FIELD RULES
 - Danh sách trả về dạng mảng (diem_chinh, co_hoi_vi), KHÔNG dùng ký tự "•" trong chuỗi.
 - headline_vi: natural, engaging Vietnamese headline, at most 120 characters (prefer <= 75 chars). ALWAYS write in Vietnamese even when the source title is in English (keep product/model/library proper nouns intact). No clickbait, no emoji, no trailing ellipsis.
 - summary_vi: crisp Vietnamese lead (1-2 short complete sentences), at most 260 characters. Say straight away what happened and why readers should care.
-- detail_vi: well-paced, easy-to-read Vietnamese article (target 300-850 words, max 1000 words), separated by blank lines (\\n\\n):
+- detail_vi: well-paced, easy-to-read Vietnamese Markdown article (target 350-950 words, max 1200 words), separated by blank lines (\\n\\n):
   - Open with a clear 2-3 sentence hook answering what happened, who announced it, and whether people can use it right now.
-  - Keep every paragraph short (2-4 sentences). Put bullet lists inside "diem_chinh" as clean array strings (do NOT paste "• " inline into a single paragraph).
+  - Preserve important document structure from article_content using clean Markdown:
+    - Use \`### Tiêu đề mục\` subheadings when the article has 2+ distinct sections or covers multiple products/apps/steps.
+    - Keep comparison, benchmark, pricing, or spec tables as valid GFM Markdown tables (\`| Cột 1 | Cột 2 |\\n| --- | --- |\\n| ... | ... |\`) whenever source data supports a table.
+    - Keep important reference URLs (GitHub repos, research papers, official docs, tools, apps mentioned in the source) as Markdown links \`[Tên ngắn](https://...)\` using ONLY exact URLs present in article_content or item url. NEVER invent, guess, or alter URLs.
+    - Use \`> trích dẫn\` for short notable direct quotes and \`code\` backticks for commands, CLI flags, model IDs, or package names.
+  - Keep every paragraph short (2-4 sentences). Put key takeaways inside "diem_chinh" as clean array strings (do NOT paste "• " inline into a single paragraph).
   - ALWAYS cite sources naturally inside the text using the provided source_name (and author if given), e.g., "Theo OpenAI Blog...", "Simon Willison nhận xét...", "Trên Hacker News...". Attribute direct quotes or specific figures to the exact source that reported them.
-  - Cover the concrete facts, examples, prices, dates, limitations, and caveats found in the provided article text — do NOT drop rich details into vague abstractions.
+  - Cover ALL concrete facts, named items (e.g. if the article lists 5 apps, 4 models, or 3 benchmarks, cover all of them with names and links), examples, prices, dates, limitations, and caveats found in the provided article text — do NOT collapse rich lists/tables into vague abstractions.
   - When article_content contains [Transcript YouTube ...], summarize the actual points, examples, benchmarks, and conclusions spoken in the video transcript rather than guessing from the title or repeating channel promo blurbs.
   - If an image is attached to the message, READ visible text, numbers, charts, UI screenshots, benchmarks, or diagrams inside the image and weave those specific details into detail_vi, diem_chinh, and co_hoi_vi. Do NOT write generic filler when image/comment evidence exists.
   - Explain unfamiliar jargon in plain words on first mention. No stiff academic tone, no empty filler ("Trong bối cảnh hiện nay...", "đột phá", "mạnh mẽ", "toàn diện", "cách mạng hóa").
@@ -86,10 +91,10 @@ const MAX_SUMMARY_LEN = 260;
 const MAX_VN_SUMMARY_WORDS = 100;
 const MAX_VN_SUMMARY_CHARS = 750;
 const MAX_TAKEAWAY_LEN = 240;
-const MAX_DETAIL_WORDS = 1000;
-const MAX_SNIPPET_LEN = 5500;
-const MAX_TRANSCRIPT_SNIPPET_LEN = 7500;
-const MAX_TOTAL_SNIPPET_CHARS = 9500;
+const MAX_DETAIL_WORDS = 1200;
+const MAX_SNIPPET_LEN = 8500;
+const MAX_TRANSCRIPT_SNIPPET_LEN = 9000;
+const MAX_TOTAL_SNIPPET_CHARS = 13000;
 const MAX_ITEMS_PER_CLUSTER = 5;
 
 /**
@@ -172,7 +177,7 @@ function findLastSentenceEndIndex(prefix: string): number {
  * Truncates text to at most `maxWords` without ever splitting a word,
  * preferring paragraph breaks (\n\n) or sentence boundaries cleanly.
  */
-export function trimToWordLimitCleanly(text: string, maxWords = MAX_DETAIL_WORDS): string {
+export function trimToWordLimitCleanly(text: string, maxWords = 1000): string {
   const normalized = normalizeParagraphWhitespace(text);
   if (!normalized) return '';
   const limit = Math.floor(Number(maxWords));
@@ -227,6 +232,39 @@ export function truncateAtWordBoundary(text: string, maxLen: number): string {
   cut = cut.replace(/[\s,;:\-.!?]+$/u, '');
   if (cut.length > maxLen) cut = cut.slice(0, maxLen).replace(/[\s,;:\-.!?]+$/u, '');
   return cut.trim();
+}
+
+/**
+ * Truncates Markdown/article text while preserving line breaks, headings,
+ * tables, lists, links, and fenced code blocks cleanly.
+ */
+export function truncatePreservingStructure(text: string, maxLen: number): string {
+  if (typeof text !== 'string') return '';
+  const normalized = normalizeParagraphWhitespace(text);
+  if (normalized.length <= maxLen) return normalized;
+  const limit = Math.max(0, maxLen);
+  const window = normalized.slice(0, limit);
+
+  const paraIdx = window.lastIndexOf('\n\n');
+  if (paraIdx >= Math.floor(limit * 0.45)) {
+    const candidate = window.slice(0, paraIdx).trim();
+    if ((candidate.match(/```/g) ?? []).length % 2 === 0) return candidate;
+  }
+
+  const lineIdx = window.lastIndexOf('\n');
+  if (lineIdx >= Math.floor(limit * 0.5)) {
+    const candidate = window.slice(0, lineIdx).trim();
+    if ((candidate.match(/```/g) ?? []).length % 2 === 0) return candidate;
+  }
+
+  const sentenceEnd = findLastSentenceEndIndex(window);
+  if (sentenceEnd >= Math.floor(limit * 0.5)) {
+    return window.slice(0, sentenceEnd).trim();
+  }
+
+  const lastSpace = window.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(limit * 0.6) ? window.slice(0, lastSpace) : window;
+  return cut.replace(/[\s,;:\-]+$/, '').trim();
 }
 
 function clampScore(value: number): number {
@@ -472,7 +510,7 @@ export function buildNewsClusterUserPrompt(
     if (item.summary_raw && remainingChars > 0) {
       const isTranscript = item.summary_raw.includes('[Transcript YouTube');
       const cap = Math.min(isTranscript ? MAX_TRANSCRIPT_SNIPPET_LEN : MAX_SNIPPET_LEN, remainingChars);
-      const excerpt = truncateAtWordBoundary(item.summary_raw, cap);
+      const excerpt = truncatePreservingStructure(item.summary_raw, cap);
       remainingChars -= excerpt.length;
       lines.push(`article_content:\n${excerpt}`);
     }
@@ -512,11 +550,16 @@ export function buildNewsClusterUserPrompt(
   return blocks.length > 0 ? `${header}\n\n${blocks.join('\n\n')}` : header;
 }
 
-export function buildVnRawDetailText(cluster: NewsClusterDraft, maxWords = MAX_DETAIL_WORDS): string {
+export function buildVnRawDetailText(cluster: NewsClusterDraft, maxWords = 1400): string {
   const parts: string[] = [];
   for (const item of cluster.items.slice(0, MAX_ITEMS_PER_CLUSTER)) {
     const cleaned = normalizeParagraphWhitespace(
-      decodeXmlEntities(String(item.summary_raw ?? '').replace(/<[^>]+>/g, ' ')),
+      decodeXmlEntities(
+        String(item.summary_raw ?? '').replace(
+          /<\/?(?:p|div|span|br|a|b|i|strong|em|h[1-6]|ul|ol|li|table|thead|tbody|tr|th|td|img|figure|figcaption|section|article|script|style|blockquote|pre|code|header|footer|nav|aside)\b[^>]*>/gi,
+          ' ',
+        ),
+      ),
     );
     if (cleaned && !parts.includes(cleaned)) {
       parts.push(cleaned);
@@ -529,11 +572,11 @@ export function buildVnNewsUserPrompt(cluster: NewsClusterDraft): string {
   const primary = cluster.items[0];
   const title = (primary?.title || cluster.primary_title || 'Tin công nghệ Việt Nam').trim();
   const hasTranscript = cluster.items.some((it) => (it.summary_raw ?? '').includes('[Transcript YouTube'));
-  const rawBody = buildVnRawDetailText(cluster, hasTranscript ? 1500 : MAX_DETAIL_WORDS);
-  const bodyCap = hasTranscript ? 6500 : 2400;
+  const rawBody = buildVnRawDetailText(cluster, hasTranscript ? 1500 : 1400);
+  const bodyCap = hasTranscript ? 8000 : 5000;
   const content = [
     `Tiêu đề: ${truncateAtWordBoundary(title, MAX_VN_HEADLINE_LEN)}`,
-    rawBody ? `Nội dung RSS/Web:\n${truncateAtWordBoundary(rawBody, bodyCap)}` : '',
+    rawBody ? `Nội dung RSS/Web:\n${truncatePreservingStructure(rawBody, bodyCap)}` : '',
   ]
     .filter(Boolean)
     .join('\n\n');

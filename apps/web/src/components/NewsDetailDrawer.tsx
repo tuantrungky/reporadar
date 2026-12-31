@@ -47,9 +47,9 @@ import type {
 import {
   detectCommentsPlatform,
   estimateReadingMinutes,
-  parseDetailBlocks,
   resolveTrustBadgeMeta,
 } from '../utils/newsMeta';
+import { renderSafeMarkdown } from '../sanitize';
 import { BackToTopButton } from './BackToTopButton';
 import { NasDeepChatPanel } from './NasDeepChatPanel';
 import { NewsCommentsPanel } from './NewsCommentsPanel';
@@ -101,6 +101,34 @@ function formatUpdatedAtVi(iso: string): string {
 
 function isSafeHttpsUrl(url: string | null): url is string {
   return typeof url === 'string' && url.startsWith('https://');
+}
+
+function splitMarkdownChunks(markdown: string): string[] {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const chunks: string[] = [];
+  let buf: string[] = [];
+  let inFence = false;
+
+  const flush = () => {
+    const joined = buf.join('\n').trim();
+    if (joined) chunks.push(joined);
+    buf = [];
+  };
+
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      buf.push(line);
+      continue;
+    }
+    if (!inFence && line.trim() === '') {
+      flush();
+      continue;
+    }
+    buf.push(line);
+  }
+  flush();
+  return chunks;
 }
 
 function isSafeYoutubeNocookieEmbed(url: string | null): url is string {
@@ -812,7 +840,7 @@ export function NewsDetailDrawer({
     cluster.primary_media_type === 'video' &&
     isSafeYoutubeNocookieEmbed(cluster.video_embed_url);
   const detailText = (cluster.detail_vi ?? '').trim();
-  const detailBlocks = parseDetailBlocks(detailText);
+  const detailChunks = splitMarkdownChunks(detailText);
 
   return (
     <div
@@ -1592,14 +1620,14 @@ export function NewsDetailDrawer({
               .slice(0, 8);
             const inlinePositions = new Map<number, { url: string; index: number }>();
             let usedInline = 0;
-            if (detailBlocks.length > 0 && gallery.length > 0) {
+            if (detailChunks.length > 0 && gallery.length > 0) {
               const step =
-                detailBlocks.length >= 4
-                  ? Math.max(2, Math.floor(detailBlocks.length / gallery.length))
+                detailChunks.length >= 4
+                  ? Math.max(2, Math.floor(detailChunks.length / gallery.length))
                   : 1;
               for (
                 let blockIdx = step - 1;
-                blockIdx < detailBlocks.length && usedInline < gallery.length;
+                blockIdx < detailChunks.length && usedInline < gallery.length;
                 blockIdx += step
               ) {
                 inlinePositions.set(blockIdx, { url: gallery[usedInline]!, index: usedInline });
@@ -1618,22 +1646,15 @@ export function NewsDetailDrawer({
                     Nội dung từ nguồn RSS/Web
                   </h3>
                 )}
-                {detailBlocks.length > 0 ? (
-                  detailBlocks.map((block, idx) => {
+                {detailChunks.length > 0 ? (
+                  detailChunks.map((chunk, idx) => {
                     const inlineImg = inlinePositions.get(idx);
                     return (
                       <div key={idx} className="space-y-4">
-                        {block.type === 'list' ? (
-                          <ul className="list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
-                            {block.items.map((item, itemIdx) => (
-                              <li key={itemIdx} className="break-words">
-                                {item}
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="break-words text-[var(--text-primary)]">{block.text}</p>
-                        )}
+                        <div
+                          className="radar-prose"
+                          dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(chunk) }}
+                        />
                         {inlineImg && (
                           <figure className="my-2 space-y-1.5">
                             <a

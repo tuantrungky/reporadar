@@ -100,7 +100,7 @@ export function SiteFooter({
             <span>© 2026 Radar Công Nghệ · T-Radar</span>
           </div>
           <p>
-            Biên tập &amp; phát triển bởi <strong className="text-[var(--text-primary)]">{VCB_NAME}</strong>.
+            Biên tập &amp; phát triển bởi <strong className="text-[var(--text-primary)]">T-Radar</strong>.
             Tổng hợp tin AI quốc tế, Việt Nam &amp; kho repo nguồn mở mỗi sáng.
           </p>
           <p className="inline-flex items-start gap-1.5 text-[var(--text-muted)]">

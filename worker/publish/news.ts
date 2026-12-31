@@ -351,6 +351,37 @@ function rebuildNewsStats(clusters: PublicNewsCluster[]): PublicNewsSnapshot['st
   return { total: clusters.length, articles, videos, official_count };
 }
 
+export function trimMarkdownAtBoundary(text: string, maxChars: number): string {
+  const src = String(text ?? '');
+  if (src.length <= maxChars) return src;
+  const limit = Math.max(0, maxChars);
+  const window = src.slice(0, limit);
+
+  const paraIdx = window.lastIndexOf('\n\n');
+  if (paraIdx >= Math.floor(limit * 0.45)) {
+    const candidate = window.slice(0, paraIdx).trim();
+    if ((candidate.match(/```/g) ?? []).length % 2 === 0) return candidate;
+  }
+
+  const lineIdx = window.lastIndexOf('\n');
+  if (lineIdx >= Math.floor(limit * 0.5)) {
+    const candidate = window.slice(0, lineIdx).trim();
+    if ((candidate.match(/```/g) ?? []).length % 2 === 0) return candidate;
+  }
+
+  const sentenceMatch = [...window.matchAll(/[.!?…](?=\s|$)/g)];
+  if (sentenceMatch.length > 0) {
+    const lastEnd = (sentenceMatch[sentenceMatch.length - 1]!.index ?? 0) + 1;
+    if (lastEnd >= Math.floor(limit * 0.45)) {
+      return window.slice(0, lastEnd).trim();
+    }
+  }
+
+  const lastSpace = window.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(limit * 0.55) ? window.slice(0, lastSpace) : window;
+  return `${cut.replace(/[\s,;:\-]+$/, '').trim()}…`;
+}
+
 function fitNewsSnapshotWithinByteLimit(
   snapshot: PublicNewsSnapshot,
   maxBytes: number,
@@ -358,10 +389,10 @@ function fitNewsSnapshotWithinByteLimit(
   if (!Number.isFinite(maxBytes) || maxBytes <= 0) return snapshot;
   if (measureNewsPayloadBytes(snapshot) <= maxBytes) return snapshot;
 
-  // Stage 1: soft trim keeping all clusters
+  // Stage 1: soft trim keeping all clusters & clean Markdown boundaries
   const stage1Clusters = snapshot.clusters.map((c) => ({
     ...c,
-    detail_vi: c.detail_vi.length > 4000 ? c.detail_vi.slice(0, 4000) : c.detail_vi,
+    detail_vi: c.detail_vi.length > 8000 ? trimMarkdownAtBoundary(c.detail_vi, 8000) : c.detail_vi,
     media_images: c.media_images ? c.media_images.slice(0, 4) : undefined,
     media_videos: c.media_videos ? c.media_videos.slice(0, 4) : undefined,
     related_articles: c.related_articles ? c.related_articles.slice(0, 3) : undefined,
@@ -384,14 +415,14 @@ function fitNewsSnapshotWithinByteLimit(
   const rankOf = new Map<string, number>();
   rankedIds.forEach((id, idx) => rankOf.set(id, idx));
 
-  // Stage 2: trim older tail beyond top 60
+  // Stage 2: trim older tail beyond top 80 at clean paragraph/sentence boundaries
   const stage2Clusters = current.clusters.map((c) => {
     const rank = rankOf.get(c.id) ?? 9999;
-    if (rank < 60) return c;
+    if (rank < 80) return c;
     return {
       ...c,
       deep_analysis: null,
-      detail_vi: c.detail_vi.length > 1800 ? c.detail_vi.slice(0, 1800) : c.detail_vi,
+      detail_vi: c.detail_vi.length > 3600 ? trimMarkdownAtBoundary(c.detail_vi, 3600) : c.detail_vi,
       media_images: c.media_images ? c.media_images.slice(0, 2) : undefined,
       related_articles: c.related_articles ? c.related_articles.slice(0, 2) : undefined,
     };
@@ -403,14 +434,14 @@ function fitNewsSnapshotWithinByteLimit(
   };
   if (measureNewsPayloadBytes(current) <= maxBytes) return current;
 
-  // Stage 3: drop deep_analysis and tighten detail_vi beyond top 25
+  // Stage 3: drop deep_analysis and tighten detail_vi beyond top 40 at clean boundaries
   const stage3Clusters = current.clusters.map((c) => {
     const rank = rankOf.get(c.id) ?? 9999;
-    if (rank < 25) return c;
+    if (rank < 40) return c;
     return {
       ...c,
       deep_analysis: null,
-      detail_vi: c.detail_vi.length > 1200 ? c.detail_vi.slice(0, 1200) : c.detail_vi,
+      detail_vi: c.detail_vi.length > 2400 ? trimMarkdownAtBoundary(c.detail_vi, 2400) : c.detail_vi,
       media_images: c.media_images ? c.media_images.slice(0, 2) : undefined,
       related_articles: c.related_articles ? c.related_articles.slice(0, 2) : undefined,
     };
@@ -442,7 +473,7 @@ function fitNewsSnapshotWithinByteLimit(
     ordered[0] = {
       ...ordered[0]!,
       deep_analysis: null,
-      detail_vi: ordered[0]!.detail_vi.slice(0, 1000),
+      detail_vi: trimMarkdownAtBoundary(ordered[0]!.detail_vi, 1600),
       media_images: ordered[0]!.media_images?.slice(0, 2),
       related_articles: [],
     };

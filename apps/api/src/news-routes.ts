@@ -136,14 +136,14 @@ const startBulkTaskSchema = z
   .object({
     kind: z.enum(['resummarize', 'deep_dive']),
     ids: z.array(z.string().min(1)).min(1).max(500).optional(),
-    target: z.enum(['youtube', 'reddit']).optional(),
+    target: z.enum(['youtube', 'reddit', 'weak']).optional(),
     region: z.enum(['intl', 'vn', 'all']).optional(),
     refreshComments: z.boolean().optional(),
     forceRefreshMedia: z.boolean().optional(),
     includeHidden: z.boolean().optional(),
   })
   .refine((d) => Boolean((d.ids && d.ids.length > 0) || d.target), {
-    message: 'Cần truyền ids hoặc target ("youtube" | "reddit")',
+    message: 'Cần truyền ids hoặc target ("youtube" | "reddit" | "weak")',
   });
 
 export interface NewsBulkTaskStatus {
@@ -692,7 +692,7 @@ export function createNewsRouter(
   });
 
   const resolveClusterIdsForTarget = (
-    target: 'youtube' | 'reddit',
+    target: 'youtube' | 'reddit' | 'weak',
     opts: { region?: 'intl' | 'vn' | 'all'; includeHidden?: boolean } = {},
   ): string[] => {
     const nowIso = new Date().toISOString();
@@ -720,7 +720,7 @@ export function createNewsRouter(
             AND (ns.kind = 'youtube' OR LOWER(ni.url) LIKE '%youtube.com%' OR LOWER(ni.url) LIKE '%youtu.be%')
         )
       )`);
-    } else {
+    } else if (target === 'reddit') {
       where.push(`(
         LOWER(COALESCE(nc.source_links_json, '')) LIKE '%reddit.com%'
         OR LOWER(COALESCE(nc.source_links_json, '')) LIKE '%redd.it%'
@@ -729,6 +729,28 @@ export function createNewsRouter(
           LEFT JOIN news_sources ns ON ns.id = ni.source_id
           WHERE ni.cluster_id = nc.id
             AND (ns.kind = 'reddit' OR LOWER(ni.url) LIKE '%reddit.com%' OR LOWER(ni.url) LIKE '%redd.it%')
+        )
+      )`);
+    } else {
+      // target === 'weak': missing key_points on intl OR too short OR plain-text dump without Markdown structure on long articles
+      where.push(`(
+        (
+          COALESCE(nc.region, 'intl') = 'intl'
+          AND (
+            TRIM(COALESCE(nc.key_points_json, '')) IN ('', '[]')
+            OR LENGTH(TRIM(COALESCE(nc.detail_vi, ''))) < 600
+          )
+        )
+        OR (
+          COALESCE(nc.region, 'intl') = 'vn'
+          AND LENGTH(TRIM(COALESCE(nc.detail_vi, ''))) < 300
+        )
+        OR (
+          LENGTH(TRIM(COALESCE(nc.detail_vi, ''))) >= 1200
+          AND COALESCE(nc.detail_vi, '') NOT LIKE '%### %'
+          AND COALESCE(nc.detail_vi, '') NOT LIKE '%## %'
+          AND COALESCE(nc.detail_vi, '') NOT LIKE '%| --- |%'
+          AND COALESCE(nc.detail_vi, '') NOT LIKE '%](http%'
         )
       )`);
     }
@@ -1152,9 +1174,11 @@ export function createNewsRouter(
     const includeHidden = c.req.query('include_hidden') === 'true';
     const youtube = resolveClusterIdsForTarget('youtube', { region, includeHidden });
     const reddit = resolveClusterIdsForTarget('reddit', { region, includeHidden });
+    const weak = resolveClusterIdsForTarget('weak', { region, includeHidden });
     return c.json({
       youtubeCount: youtube.length,
       redditCount: reddit.length,
+      weakCount: weak.length,
     });
   });
 
@@ -1215,13 +1239,16 @@ export function createNewsRouter(
             ? 'Không tìm thấy tin YouTube nào cần chạy lại.'
             : target === 'reddit'
               ? 'Không tìm thấy tin Reddit nào cần chạy lại.'
-              : 'Không có bài nào được chọn.',
+              : target === 'weak'
+                ? 'Không tìm thấy tin yếu hoặc thiếu cấu trúc nào cần làm lại.'
+                : 'Không có bài nào được chọn.',
       });
     }
 
     const kind = parsed.data.kind;
     const forceRefreshMedia =
-      parsed.data.forceRefreshMedia ?? (target === 'youtube' || target === 'reddit');
+      parsed.data.forceRefreshMedia ??
+      (target === 'youtube' || target === 'reddit' || target === 'weak');
     const refreshComments =
       parsed.data.refreshComments ?? (target === 'reddit' || target === 'youtube');
     const targetLabel =
@@ -1229,9 +1256,11 @@ export function createNewsRouter(
         ? 'YouTube (transcript + tóm tắt)'
         : target === 'reddit'
           ? 'Reddit (nội dung + ảnh + comment)'
-          : kind === 'resummarize'
-            ? 'Tóm tắt lại AI'
-            : 'Tìm hiểu sâu';
+          : target === 'weak'
+            ? 'Làm lại tin yếu (HTML→Markdown + tóm tắt AI)'
+            : kind === 'resummarize'
+              ? 'Tóm tắt lại AI'
+              : 'Tìm hiểu sâu';
 
     const ac = new AbortController();
     bulkTaskAbortController = ac;
@@ -1954,7 +1983,8 @@ export function createNewsRouter(
             engagement_score: Number(row.engagement_score ?? 0),
             region,
             published_at: row.published_at ? String(row.published_at) : null,
-            is_manual: true,
+            // Promoted from raw-items pool: NOT a personal web bookmark; run full journalistic prompt
+            is_manual: false,
           },
         ],
         vn_matches: [],
@@ -1963,7 +1993,7 @@ export function createNewsRouter(
         vn_gap_estimate: region === 'vn' ? 0 : 50,
         trust_level: 'multi_source',
         is_ai_slop_media: false,
-        has_manual_item: true,
+        has_manual_item: false,
         source_links: [
           {
             title: String(row.title ?? sourceName),
@@ -1983,6 +2013,7 @@ export function createNewsRouter(
             fetchImpl: deps.fetchImpl,
             dnsLookup: deps.dnsLookup,
             signal: c.req.raw.signal,
+            forceRefreshMedia: true,
           }).catch(() => {});
         }
         const sumRes = await summarizer(draft, {
@@ -2001,8 +2032,10 @@ export function createNewsRouter(
               id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
               importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
               primary_media_type, hero_image_url, video_embed_url, source_links_json,
+              key_points_json, opportunities_json, tags_json,
+              media_images_json, media_videos_json, editorial_profile,
               status, expires_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               region = excluded.region,
               headline_vi = excluded.headline_vi,
@@ -2013,7 +2046,14 @@ export function createNewsRouter(
               trust_level = excluded.trust_level,
               importance_score = excluded.importance_score,
               hero_image_url = COALESCE(excluded.hero_image_url, news_clusters.hero_image_url),
+              video_embed_url = COALESCE(excluded.video_embed_url, news_clusters.video_embed_url),
               source_links_json = excluded.source_links_json,
+              key_points_json = COALESCE(excluded.key_points_json, news_clusters.key_points_json),
+              opportunities_json = COALESCE(excluded.opportunities_json, news_clusters.opportunities_json),
+              tags_json = COALESCE(excluded.tags_json, news_clusters.tags_json),
+              media_images_json = COALESCE(excluded.media_images_json, news_clusters.media_images_json),
+              media_videos_json = COALESCE(excluded.media_videos_json, news_clusters.media_videos_json),
+              editorial_profile = COALESCE(excluded.editorial_profile, news_clusters.editorial_profile),
               status = excluded.status,
               expires_at = excluded.expires_at,
               updated_at = excluded.updated_at`,
@@ -2033,6 +2073,12 @@ export function createNewsRouter(
             draft.hero_image_url,
             draft.video_embed_url,
             JSON.stringify(draft.source_links),
+            summary.diem_chinh?.length ? JSON.stringify(summary.diem_chinh) : null,
+            summary.co_hoi_vi?.length ? JSON.stringify(summary.co_hoi_vi) : null,
+            summary.tags?.length ? JSON.stringify(summary.tags) : null,
+            draft.media_images?.length ? JSON.stringify(draft.media_images) : null,
+            draft.media_videos?.length ? JSON.stringify(draft.media_videos) : null,
+            detectEditorialProfile(draft),
             promotedStatus,
             expiresAtIso,
             nowIso,

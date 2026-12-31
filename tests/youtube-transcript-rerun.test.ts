@@ -542,7 +542,7 @@ describe('Pipeline & Bulk Rerun for old YouTube and Reddit clusters', () => {
     });
 
     const targetsRes = await router.request('/bulk-task/targets');
-    expect(await targetsRes.json()).toEqual({ youtubeCount: 1, redditCount: 1 });
+    expect(await targetsRes.json()).toMatchObject({ youtubeCount: 1, redditCount: 1 });
 
     // 1. Run YouTube target
     const startYt = await router.request('/bulk-task/start', {

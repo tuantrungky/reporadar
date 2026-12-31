@@ -26,8 +26,12 @@ export interface ExtractedArticleData {
 
 const DEFAULT_FETCH_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_BYTES = 1_500_000;
-const DEFAULT_MAX_TEXT_CHARS = 5_500;
+const DEFAULT_MAX_TEXT_CHARS = 9_000;
 const MIN_PARAGRAPH_CHARS = 30;
+const MAX_INLINE_LINKS = 24;
+const MAX_TABLE_ROWS = 20;
+const MAX_TABLE_COLS = 8;
+const MAX_CODE_BLOCK_CHARS = 1_200;
 
 const COMMENT_RE = /<!--[\s\S]*?-->/g;
 const META_TAG_RE = /<meta\b[^>]*>/gi;
@@ -133,12 +137,193 @@ function stripInlineHtml(raw: string): string {
     .trim();
 }
 
+interface LinkExtractState {
+  count: number;
+  seen: Set<string>;
+}
+
+function resolveHttpLinkUrl(raw: string, pageUrl: string): string | null {
+  const trimmed = decodeXmlEntities(String(raw ?? '')).trim();
+  if (!trimmed || trimmed.startsWith('#')) return null;
+  if (/^(?:javascript|mailto|tel|data):/i.test(trimmed)) return null;
+  const candidate = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  try {
+    const resolved = new URL(candidate, pageUrl);
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null;
+    // Skip links pointing to the exact same page/anchor
+    try {
+      const page = new URL(pageUrl);
+      if (
+        resolved.origin === page.origin &&
+        resolved.pathname.replace(/\/+$/, '') === page.pathname.replace(/\/+$/, '') &&
+        resolved.search === page.search
+      ) {
+        return null;
+      }
+    } catch {
+      // keep resolved URL
+    }
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeMdLabel(label: string): string {
+  return label
+    .replace(/[\[\]\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function inlineHtmlToMarkdown(
+  $: cheerio.CheerioAPI,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  $node: cheerio.Cheerio<any>,
+  pageUrl: string,
+  linkState: LinkExtractState,
+): string {
+  const parts: string[] = [];
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const walk = (node: any): void => {
+    if (!node) return;
+    if (node.type === 'text') {
+      const raw = decodeXmlEntities(String(node.data ?? ''));
+      if (raw) parts.push(raw);
+      return;
+    }
+    if (node.type !== 'tag') return;
+    const tag = String(node.name ?? node.tagName ?? '').toLowerCase();
+    if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'svg' || tag === 'button') {
+      return;
+    }
+    if (tag === 'br') {
+      parts.push(' ');
+      return;
+    }
+    if (tag === 'code') {
+      const codeText = decodeXmlEntities($(node).text()).replace(/`/g, "'").replace(/\s+/g, ' ').trim();
+      if (codeText) parts.push(`\`${codeText}\``);
+      return;
+    }
+    if (tag === 'a') {
+      const hrefRaw = String($(node).attr('href') ?? '').trim();
+      const label = sanitizeMdLabel(decodeXmlEntities($(node).text()));
+      const resolved = resolveHttpLinkUrl(hrefRaw, pageUrl);
+      if (resolved && label) {
+        const lower = resolved.toLowerCase();
+        const isUrlLabel = /^https?:\/\//i.test(label) && label.replace(/\/+$/, '') === resolved.replace(/\/+$/, '');
+        if (!isUrlLabel && linkState.count < MAX_INLINE_LINKS && !linkState.seen.has(lower)) {
+          linkState.seen.add(lower);
+          linkState.count += 1;
+          parts.push(`[${label}](${resolved})`);
+          return;
+        }
+        if (!isUrlLabel && linkState.seen.has(lower)) {
+          parts.push(label);
+          return;
+        }
+        parts.push(label);
+        return;
+      }
+      if (label) parts.push(label);
+      return;
+    }
+    if (tag === 'strong' || tag === 'b') {
+      const before = parts.length;
+      for (const child of node.children ?? []) walk(child);
+      const inner = parts.slice(before).join('').trim();
+      parts.length = before;
+      if (inner) parts.push(`**${inner}**`);
+      return;
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+
+  for (const child of $node.contents().toArray()) {
+    walk(child);
+  }
+
+  return parts
+    .join('')
+    .replace(/[ \t\u00A0]+/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/\(\s+/g, '(')
+    .replace(/\s+\)/g, ')')
+    .trim();
+}
+
+function tableToMarkdown(
+  $: cheerio.CheerioAPI,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  $table: cheerio.Cheerio<any>,
+  pageUrl: string,
+  linkState: LinkExtractState,
+): string | null {
+  const rows: string[][] = [];
+  $table.find('tr').each((_i, tr) => {
+    if (rows.length >= MAX_TABLE_ROWS) return;
+    const cells: string[] = [];
+    $(tr)
+      .children('th, td')
+      .each((_j, cell) => {
+        if (cells.length >= MAX_TABLE_COLS) return;
+        const cellMd = inlineHtmlToMarkdown($, $(cell), pageUrl, linkState)
+          .replace(/\|/g, '\\|')
+          .replace(/\r?\n/g, ' ')
+          .trim();
+        cells.push(cellMd);
+      });
+    if (cells.length >= 2 && cells.some((c) => c.length > 0)) {
+      rows.push(cells);
+    }
+  });
+  if (rows.length < 2) return null;
+  const colCount = Math.min(
+    MAX_TABLE_COLS,
+    rows.reduce((max, r) => Math.max(max, r.length), 0),
+  );
+  if (colCount < 2) return null;
+
+  const normalizeRow = (r: string[]) => {
+    const padded = Array.from({ length: colCount }, (_x, i) => r[i] ?? '');
+    return `| ${padded.join(' | ')} |`;
+  };
+  const header = rows[0]!;
+  const sep = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
+  const body = rows.slice(1).map(normalizeRow);
+  return [normalizeRow(header), sep, ...body].join('\n');
+}
+
+function codeBlockToMarkdown(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  $pre: cheerio.Cheerio<any>,
+): string | null {
+  const raw = decodeXmlEntities($pre.text())
+    .replace(/\r\n?/g, '\n')
+    .replace(/^\n+|\n+$/g, '');
+  if (!raw || raw.trim().length < 6) return null;
+  const capped = raw.length > MAX_CODE_BLOCK_CHARS ? `${raw.slice(0, MAX_CODE_BLOCK_CHARS)}\n...` : raw;
+  const fence = capped.includes('```') ? '````' : '```';
+  return `${fence}\n${capped}\n${fence}`;
+}
+
 function capAtWordBoundary(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const window = text.slice(0, maxChars);
   const paraIdx = window.lastIndexOf('\n\n');
-  if (paraIdx >= Math.floor(maxChars * 0.5)) {
-    return window.slice(0, paraIdx).trim();
+  if (paraIdx >= Math.floor(maxChars * 0.45)) {
+    const candidate = window.slice(0, paraIdx).trim();
+    // Avoid cutting inside an open fenced code block
+    const fenceCount = (candidate.match(/```/g) ?? []).length;
+    if (fenceCount % 2 === 0) return candidate;
+  }
+  const lineIdx = window.lastIndexOf('\n');
+  if (lineIdx >= Math.floor(maxChars * 0.5)) {
+    const candidate = window.slice(0, lineIdx).trim();
+    const fenceCount = (candidate.match(/```/g) ?? []).length;
+    if (fenceCount % 2 === 0) return candidate;
   }
   const sentenceIdx = Math.max(
     window.lastIndexOf('. '),
@@ -294,6 +479,7 @@ function extractBlocksFromNode(
   $: cheerio.CheerioAPI,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   $node: cheerio.Cheerio<any>,
+  pageUrl: string,
   maxChars: number,
   stripSidebarArticles: boolean,
 ): string {
@@ -310,25 +496,72 @@ function extractBlocksFromNode(
 
   const blocks: string[] = [];
   const seen = new Set<string>();
-  clone.find('p, h2, h3, blockquote, li').each((_i, el) => {
-    if (blocks.join('\n\n').length >= maxChars + 400) return;
+  const linkState: LinkExtractState = { count: 0, seen: new Set<string>() };
+
+  clone.find('h2, h3, h4, p, blockquote, li, table, pre').each((_i, el) => {
+    if (blocks.join('\n\n').length >= maxChars + 600) return;
     const tag = String(el.tagName ?? '').toLowerCase();
     const $el = $(el);
-    // Skip pure hyperlink list items (typical "Tin liên quan" / nav link lists)
+
+    // Avoid duplicating content nested inside already-serialized containers
+    if (tag !== 'table' && $el.parents('table').length > 0) return;
+    if (tag !== 'pre' && $el.parents('pre').length > 0) return;
+    if (tag !== 'blockquote' && $el.parents('blockquote').length > 0) return;
+
+    if (tag === 'table') {
+      const mdTable = tableToMarkdown($, $el, pageUrl, linkState);
+      if (mdTable) {
+        const key = mdTable.toLowerCase().slice(0, 120);
+        if (!seen.has(key)) {
+          seen.add(key);
+          blocks.push(mdTable);
+        }
+      }
+      return;
+    }
+
+    if (tag === 'pre') {
+      const mdCode = codeBlockToMarkdown($el);
+      if (mdCode) {
+        const key = mdCode.toLowerCase().slice(0, 120);
+        if (!seen.has(key)) {
+          seen.add(key);
+          blocks.push(mdCode);
+        }
+      }
+      return;
+    }
+
+    const plainText = stripInlineHtml($el.html() ?? '');
+    if (!plainText) return;
+    if (NOISE_LINE_RE.test(plainText)) return;
+
+    // For <li>, skip pure hyperlink related-article bullets (non-link prose < 15 chars)
     if (tag === 'li') {
       const liClone = $el.clone();
       liClone.find('a').remove();
-      if (liClone.text().replace(/\s+/g, ' ').trim().length < 15) return;
+      const nonLinkLen = liClone.text().replace(/\s+/g, ' ').trim().length;
+      if (nonLinkLen < 15) return;
     }
-    const text = stripInlineHtml($el.html() ?? '');
-    if (!text) return;
-    const isHeading = tag === 'h2' || tag === 'h3';
-    if (!isHeading && text.length < MIN_PARAGRAPH_CHARS) return;
-    if (NOISE_LINE_RE.test(text)) return;
-    const normKey = text.toLowerCase().slice(0, 120);
+
+    const isHeading = tag === 'h2' || tag === 'h3' || tag === 'h4';
+    if (!isHeading && tag !== 'blockquote' && plainText.length < MIN_PARAGRAPH_CHARS) {
+      // Allow short lines that carry an explicit outbound link (e.g. "GitHub: repo")
+      const hasLink = $el.find('a[href]').length > 0;
+      if (!(hasLink && plainText.length >= 12)) return;
+    }
+
+    const mdText = inlineHtmlToMarkdown($, $el, pageUrl, linkState) || plainText;
+    const normKey = plainText.toLowerCase().slice(0, 120);
     if (seen.has(normKey)) return;
     seen.add(normKey);
-    blocks.push(tag === 'li' ? `• ${text}` : text);
+
+    if (tag === 'h2') blocks.push(`## ${mdText}`);
+    else if (tag === 'h3') blocks.push(`### ${mdText}`);
+    else if (tag === 'h4') blocks.push(`#### ${mdText}`);
+    else if (tag === 'blockquote') blocks.push(`> ${mdText}`);
+    else if (tag === 'li') blocks.push(`- ${mdText}`);
+    else blocks.push(mdText);
   });
 
   let text = blocks.join('\n\n');
@@ -360,7 +593,7 @@ export function extractArticleFromHtml(
   $(EXPLICIT_BODY_SELECTORS.join(', ')).each((_i, el) => {
     if (isInsideNoise(el)) return;
     const $el = $(el);
-    const text = extractBlocksFromNode($, $el, maxChars, false);
+    const text = extractBlocksFromNode($, $el, pageUrl, maxChars, false);
     if (text) {
       candidates.push({ rawHtml: $el.html() ?? '', text, priority: 3 });
     }
@@ -372,7 +605,7 @@ export function extractArticleFromHtml(
     const cls = $(el).attr('class') ?? '';
     if (SIDEBAR_CARD_CLASS_RE.test(cls)) return;
     const $el = $(el);
-    const text = extractBlocksFromNode($, $el, maxChars, false);
+    const text = extractBlocksFromNode($, $el, pageUrl, maxChars, false);
     if (text) {
       candidates.push({ rawHtml: $el.html() ?? '', text, priority: 2 });
     }
@@ -382,7 +615,7 @@ export function extractArticleFromHtml(
   $('main, [role="main"]').each((_i, el) => {
     if (isInsideNoise(el)) return;
     const $el = $(el);
-    const text = extractBlocksFromNode($, $el, maxChars, true);
+    const text = extractBlocksFromNode($, $el, pageUrl, maxChars, true);
     if (text) {
       candidates.push({ rawHtml: $el.html() ?? '', text, priority: 1 });
     }
@@ -394,7 +627,7 @@ export function extractArticleFromHtml(
     const $body = bodyEl.first();
     candidates.push({
       rawHtml: $body.html() ?? rawHtml,
-      text: extractBlocksFromNode($, $body, maxChars, true),
+      text: extractBlocksFromNode($, $body, pageUrl, maxChars, true),
       priority: 0,
     });
   } else {

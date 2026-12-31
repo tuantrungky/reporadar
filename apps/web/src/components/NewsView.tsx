@@ -232,9 +232,14 @@ export function NewsView({
   const [interestBusyId, setInterestBusyId] = useState<string | null>(null);
   const [resummarizeBusyId, setResummarizeBusyId] = useState<string | null>(null);
   const [bulkTaskStatus, setBulkTaskStatus] = useState<NewsBulkTaskStatus | null>(null);
-  const [bulkTargets, setBulkTargets] = useState<{ youtubeCount: number; redditCount: number }>({
+  const [bulkTargets, setBulkTargets] = useState<{
+    youtubeCount: number;
+    redditCount: number;
+    weakCount: number;
+  }>({
     youtubeCount: 0,
     redditCount: 0,
+    weakCount: 0,
   });
   const [stoppingBulkTask, setStoppingBulkTask] = useState(false);
   const [bulkLogsExpanded, setBulkLogsExpanded] = useState(false);
@@ -938,13 +943,20 @@ export function NewsView({
     }
   };
 
-  const handleRerunPlatformTarget = async (target: 'youtube' | 'reddit') => {
-    const count = target === 'youtube' ? bulkTargets.youtubeCount : bulkTargets.redditCount;
+  const handleRerunPlatformTarget = async (target: 'youtube' | 'reddit' | 'weak') => {
+    const count =
+      target === 'youtube'
+        ? bulkTargets.youtubeCount
+        : target === 'reddit'
+          ? bulkTargets.redditCount
+          : bulkTargets.weakCount;
     const regionLabel = interestOnly ? 'tất cả mục' : region === 'vn' ? 'tab Việt Nam' : 'tab Quốc tế';
     const desc =
       target === 'youtube'
         ? `Chạy lại ${count} tin YouTube cũ (${regionLabel}): tải transcript/phụ đề video, tóm tắt lại bằng AI và cập nhật comment?`
-        : `Chạy lại ${count} tin Reddit cũ (${regionLabel}): tải lại nội dung/ảnh, tóm tắt lại bằng AI và lấy lại top 5 comment?`;
+        : target === 'reddit'
+          ? `Chạy lại ${count} tin Reddit cũ (${regionLabel}): tải lại nội dung/ảnh, tóm tắt lại bằng AI và lấy lại top 5 comment?`
+          : `Làm lại ${count} tin yếu/thiếu cấu trúc (${regionLabel}): trích xuất lại HTML→Markdown (giữ bảng, link, tiêu đề) và tóm tắt lại bằng AI?`;
     if (count > 0 && !window.confirm(desc)) return;
 
     setBulkBusy(true);
@@ -955,12 +967,14 @@ export function NewsView({
         target,
         region: interestOnly ? 'all' : region,
         forceRefreshMedia: true,
-        refreshComments: true,
+        refreshComments: target !== 'weak',
       });
       if (res.empty) {
         setFeedback({
           kind: 'ok',
-          text: res.message || `Không tìm thấy tin ${target === 'youtube' ? 'YouTube' : 'Reddit'} nào cần chạy lại.`,
+          text:
+            res.message ||
+            `Không tìm thấy tin ${target === 'youtube' ? 'YouTube' : target === 'reddit' ? 'Reddit' : 'yếu'} nào cần chạy lại.`,
         });
         loadBulkTargets();
         return;
@@ -973,7 +987,9 @@ export function NewsView({
         text:
           target === 'youtube'
             ? `Đã xếp hàng chạy lại ${res.status.total} tin YouTube cũ (transcript + tóm tắt AI + comment) trên server.`
-            : `Đã xếp hàng chạy lại ${res.status.total} tin Reddit cũ (nội dung + ảnh + tóm tắt AI + top 5 comment) trên server.`,
+            : target === 'reddit'
+              ? `Đã xếp hàng chạy lại ${res.status.total} tin Reddit cũ (nội dung + ảnh + tóm tắt AI + top 5 comment) trên server.`
+              : `Đã xếp hàng làm lại ${res.status.total} tin yếu/thiếu cấu trúc (HTML→Markdown + tóm tắt AI) trên server.`,
       });
     } catch (err) {
       setFeedback({
@@ -1215,6 +1231,14 @@ export function NewsView({
             icon={<Wrench size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />}
             disabled={isBulkTaskRunning && !backfilling && !backfillingInterests}
             items={[
+              {
+                key: 'rerun-weak',
+                label: `Làm lại tin yếu / thiếu form (${bulkTargets.weakCount})`,
+                description: 'Trích HTML→Markdown (bảng, link, mục) + AI',
+                icon: <RefreshCw size={13} strokeWidth={1.5} />,
+                disabled: bulkBusy || isBulkTaskRunning || bulkTargets.weakCount === 0,
+                onSelect: () => void handleRerunPlatformTarget('weak'),
+              },
               {
                 key: 'rerun-yt',
                 label: `Chạy lại YouTube (${bulkTargets.youtubeCount})`,

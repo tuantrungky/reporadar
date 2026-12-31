@@ -505,6 +505,15 @@ RepoRadar/
 ### Chặng 11: Kho Tri thức Tầng 2 — Semantic Vector RAG & Đồ thị Tri thức
 - [ ] Triển khai theo đặc tả tại `docs/PLAN-TIER2-VECTOR-RAG.md` (embedding + hybrid search vector/BM25) khi kho lưu trữ vượt `3.000–5.000` bài.
 
+### Chặng 12 (Chặng B): Bộ đếm, Bình luận tự chủ, Chia sẻ MXH & Thống kê Tháng/Quý/Năm
+- [ ] Giữ nguyên giới hạn `12/12` serverless API trên Vercel Hobby bằng cách gộp endpoint (`shoutout.ts` theo `kind=event|comment|stats`, lưu theo tháng `stats/YYYY-MM.json` trên Vercel Blob + bảng tổng hợp trên NAS SQLite).
+- [ ] Menu chia sẻ mạng xã hội (Copy link, Facebook, X, LinkedIn, Telegram, Native Share) kèm đếm lượt share/xem/lưu/tim.
+- [ ] Bình luận tự chủ không cần đăng nhập (chống spam 4 lớp, duyệt/ẩn trên NAS, thông báo Telegram).
+- [ ] Dashboard thống kê theo **Tháng / Quý / Năm**: top bài & repo đọc nhiều, tỷ trọng chủ đề, hiệu quả nguồn tin, tiến độ xuất bản.
+
+### Chặng 13 (Chặng C): Kịch bản Truyện / Podcast 7 ngày (Sci-Fi · Xã hội học · Chính trị công nghệ)
+- [ ] *(Bàn sâu & gửi dữ liệu mẫu ở conversation riêng)*: dựa vào tin tức 7 ngày gần nhất, gom 5–10 bài liên quan làm hồ sơ tư liệu thật, chọn hướng kể (giả tưởng, xã hội học, sci-fi, tương lai nhân loại xoay quanh tác động chính trị của công nghệ) để sinh dàn ý & kịch bản podcast nhiều chương.
+
 ### Checklist sẵn sàng chạy thực tế (Linux server / Synology NAS)
 - [x] Đã deploy Stack `reporadar` trên Portainer Synology NAS (`http://<NAS_IP>:8095`, `Dockerfile.lite`, `Running / healthy`, `TZ=Asia/Ho_Chi_Minh`, `cron=30 5 * * *; 1 12 * * *; 1 15 * * *`).
 - [ ] Nhập `GITHUB_TOKEN` (Fine-grained PAT public read-only) & `VERCEL_PUBLISH_TOKEN` trong `Cài đặt` trên NAS, bật `VERCEL_AUTO_PUBLISH=true`.

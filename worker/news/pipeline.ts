@@ -434,7 +434,7 @@ export async function enrichClusterDraftFromWeb(
       fetchImpl: options.fetchImpl,
       dnsLookup: options.dnsLookup,
       signal: options.signal,
-      maxChars: 5500,
+      maxChars: 9000,
     });
     if (!extracted) continue;
 
@@ -442,7 +442,7 @@ export async function enrichClusterDraftFromWeb(
     const nextText =
       extracted.text &&
       (extracted.text.length > prevTextLen ||
-        (Boolean(options.forceRefreshMedia) && extracted.text.length >= 400 && prevTextLen < 1200))
+        (Boolean(options.forceRefreshMedia) && extracted.text.length >= 300))
         ? extracted.text
         : '';
     if (nextText) {
@@ -460,7 +460,11 @@ export async function enrichClusterDraftFromWeb(
     for (const vid of extracted.videoLinks ?? []) pushVideo(vid);
     if (item.id && (nextText || extracted.imageUrl)) {
       try {
-        updateItemStmt.run(nextText, nextText, extracted.imageUrl, item.id);
+        if (options.forceRefreshMedia && nextText) {
+          forceUpdateItemMediaStmt.run(nextText, nextText, extracted.imageUrl, null, null, item.id);
+        } else {
+          updateItemStmt.run(nextText, nextText, extracted.imageUrl, item.id);
+        }
       } catch {
         // Ignore non-fatal cache update errors
       }
