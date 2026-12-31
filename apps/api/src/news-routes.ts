@@ -743,7 +743,16 @@ export function createNewsRouter(
         )
         OR (
           COALESCE(nc.region, 'intl') = 'vn'
-          AND LENGTH(TRIM(COALESCE(nc.detail_vi, ''))) < 300
+          AND (
+            LENGTH(TRIM(COALESCE(nc.detail_vi, ''))) < 300
+            OR (
+              LENGTH(TRIM(COALESCE(nc.detail_vi, ''))) < 1400
+              AND (
+                COALESCE(nc.detail_vi, '') LIKE '%## %' || char(10) || char(10) || '## %'
+                OR LOWER(COALESCE(nc.detail_vi, '')) LIKE '%nổi bật trang chủ%'
+              )
+            )
+          )
         )
         OR (
           LENGTH(TRIM(COALESCE(nc.detail_vi, ''))) >= 1200

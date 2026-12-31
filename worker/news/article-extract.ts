@@ -15,6 +15,8 @@ export interface ExtractedVideoLink {
   platform?: string;
 }
 
+export type SpecialArticleFormat = 'interactive' | 'emagazine' | 'infographic';
+
 export interface ExtractedArticleData {
   url: string;
   imageUrl: string | null;
@@ -22,11 +24,13 @@ export interface ExtractedArticleData {
   videoLinks?: ExtractedVideoLink[];
   text: string;
   chars: number;
+  specialFormat?: SpecialArticleFormat | null;
 }
 
 const DEFAULT_FETCH_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_BYTES = 1_500_000;
 const DEFAULT_MAX_TEXT_CHARS = 9_000;
+const INTERACTIVE_MAX_TEXT_CHARS = 14_000;
 const MIN_PARAGRAPH_CHARS = 30;
 const MAX_INLINE_LINKS = 24;
 const MAX_TABLE_ROWS = 20;
@@ -50,6 +54,13 @@ const EXPLICIT_BODY_SELECTORS = [
   '.detail-content',
   '.detail__content',
   '.knc-content',
+  '.sp-detail-content',
+  '.sp-body-content',
+  '.emag-content',
+  '.emag-wrapper',
+  '.dmagazine-content',
+  '.longform-content',
+  '.kbwc-body',
   '.fck_detail',
   '.singular-content',
   '.c-entry-content',
@@ -57,8 +68,9 @@ const EXPLICIT_BODY_SELECTORS = [
   '[data-role="content"]',
 ];
 const NOISE_SUBTREE_SELECTOR =
-  'script, style, noscript, svg, iframe, form, nav, header, footer, aside, button, select, textarea, .sidebar, .related-posts, .related-articles, [role="complementary"]';
-const SIDEBAR_CARD_CLASS_RE = /\b(?:sidebar|related|promo|widget|teaser|card-list)\b/i;
+  'script, style, noscript, svg, iframe, form, nav, header, footer, aside, button, select, textarea, .sidebar, .related-posts, .related-articles, .related-news, .box-tin-lien-quan, .tin-lien-quan, .box-tin-khac, .kds-hot-daily, .klwfnswn, .knswli, .kbwcb-right, .popup-detail, .popup-detail-content, .VCSortableInPreviewMode[type="RelatedNewsBox"], .VCSortableInPreviewMode[type="RelatedOneNews"], .VCSortableInPreviewMode[type="RelatedNews"], [data-role="related"], [role="complementary"]';
+const SIDEBAR_CARD_CLASS_RE =
+  /\b(?:sidebar|related|promo|widget|teaser|card-list|hot-daily|trending|recommend|most-read)\b/i;
 const NOISE_LINE_RE = /^(?:đọc thêm|xem thêm|tin liên quan|bài viết liên quan|chia sẻ|theo dõi chúng tôi|bản quyền|cookie|đăng ký nhận bản tin|advertisement|quảng cáo|read more|related posts|share this|subscribe)/i;
 
 function parseAttrs(tag: string): Record<string, string> {
@@ -475,6 +487,333 @@ function extractAllVideoLinks(containerHtml: string, pageUrl: string): Extracted
   return out;
 }
 
+function readJsStringLiteral(
+  source: string,
+  startIdx: number,
+): { value: string; nextIdx: number } | null {
+  let i = startIdx;
+  while (i < source.length && /\s/.test(source[i]!)) i += 1;
+  const quote = source[i];
+  if (quote !== "'" && quote !== '"') return null;
+  i += 1;
+  let out = '';
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === '\\' && i + 1 < source.length) {
+      const nxt = source[i + 1]!;
+      if (nxt === 'n') out += '\n';
+      else if (nxt === 'r') out += '\r';
+      else if (nxt === 't') out += '\t';
+      else if (nxt === 'u' && i + 5 < source.length) {
+        const hex = source.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCharCode(Number.parseInt(hex, 16));
+          i += 6;
+          continue;
+        }
+        out += nxt;
+      } else {
+        out += nxt;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return { value: out, nextIdx: i + 1 };
+    }
+    out += ch;
+    i += 1;
+  }
+  return null;
+}
+
+function readJsBalancedBlock(
+  source: string,
+  openIdx: number,
+  openChar: '{' | '[',
+  closeChar: '}' | ']',
+): { content: string; endIdx: number } | null {
+  if (source[openIdx] !== openChar) return null;
+  let depth = 0;
+  let i = openIdx;
+  while (i < source.length) {
+    const ch = source[i]!;
+    if (ch === "'" || ch === '"') {
+      const str = readJsStringLiteral(source, i);
+      if (!str) return null;
+      i = str.nextIdx;
+      continue;
+    }
+    if (ch === openChar) depth += 1;
+    else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) {
+        return { content: source.slice(openIdx + 1, i), endIdx: i + 1 };
+      }
+    }
+    i += 1;
+  }
+  return null;
+}
+
+function findObjectPropertyValueStart(objBody: string, propNames: string[]): number {
+  const escaped = propNames.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const re = new RegExp(`(?:^|[,{\\s])['"]?(?:${escaped})['"]?\\s*:\\s*`, 'm');
+  const m = re.exec(objBody);
+  if (!m) return -1;
+  return m.index + m[0].length;
+}
+
+function readJsStringProperty(objBody: string, propNames: string[]): string {
+  const start = findObjectPropertyValueStart(objBody, propNames);
+  if (start < 0) return '';
+  const lit = readJsStringLiteral(objBody, start);
+  return lit ? decodeXmlEntities(lit.value).trim() : '';
+}
+
+function readJsStringArrayProperty(objBody: string, propNames: string[]): string[] {
+  const start = findObjectPropertyValueStart(objBody, propNames);
+  if (start < 0) return [];
+  let i = start;
+  while (i < objBody.length && /\s/.test(objBody[i]!)) i += 1;
+  if (objBody[i] !== '[') return [];
+  const block = readJsBalancedBlock(objBody, i, '[', ']');
+  if (!block) return [];
+  const items: string[] = [];
+  let j = 0;
+  while (j < block.content.length && items.length < 6) {
+    while (j < block.content.length && /[\s,]/.test(block.content[j]!)) j += 1;
+    const lit = readJsStringLiteral(block.content, j);
+    if (!lit) break;
+    const clean = decodeXmlEntities(lit.value).replace(/\s+/g, ' ').trim();
+    if (clean) items.push(clean);
+    j = lit.nextIdx;
+  }
+  return items;
+}
+
+function readJsSourcePairsProperty(
+  objBody: string,
+  pageUrl: string,
+): Array<{ label: string; url: string }> {
+  const start = findObjectPropertyValueStart(objBody, ['source', 'sources']);
+  if (start < 0) return [];
+  let i = start;
+  while (i < objBody.length && /\s/.test(objBody[i]!)) i += 1;
+  if (objBody[i] !== '[') return [];
+  const outer = readJsBalancedBlock(objBody, i, '[', ']');
+  if (!outer) return [];
+  const pairs: Array<{ label: string; url: string }> = [];
+  let j = 0;
+  while (j < outer.content.length && pairs.length < 4) {
+    while (j < outer.content.length && /[\s,]/.test(outer.content[j]!)) j += 1;
+    if (outer.content[j] !== '[') break;
+    const inner = readJsBalancedBlock(outer.content, j, '[', ']');
+    if (!inner) break;
+    const first = readJsStringLiteral(inner.content, 0);
+    if (first) {
+      let k = first.nextIdx;
+      while (k < inner.content.length && /[\s,]/.test(inner.content[k]!)) k += 1;
+      const second = readJsStringLiteral(inner.content, k);
+      const label = sanitizeMdLabel(decodeXmlEntities(first.value));
+      const url = second ? resolveHttpLinkUrl(second.value, pageUrl) : null;
+      if (label && url) pairs.push({ label, url });
+    }
+    j = inner.endIdx;
+  }
+  return pairs;
+}
+
+function extractEmbeddedStoryObjectsFromScript(scriptText: string): string[] {
+  const objects: string[] = [];
+  const varRe = /(?:var|let|const)\s+(?:stories|cards|slides|items|events|chapters)\s*=\s*/gi;
+  let m: RegExpExecArray | null;
+  while ((m = varRe.exec(scriptText)) !== null && objects.length < 40) {
+    let i = m.index + m[0].length;
+    while (i < scriptText.length && /\s/.test(scriptText[i]!)) i += 1;
+    const opener = scriptText[i];
+    if (opener !== '{' && opener !== '[') continue;
+    const container = readJsBalancedBlock(
+      scriptText,
+      i,
+      opener,
+      opener === '{' ? '}' : ']',
+    );
+    if (!container) continue;
+    const body = container.content;
+    let j = 0;
+    while (j < body.length && objects.length < 40) {
+      const braceIdx = body.indexOf('{', j);
+      if (braceIdx < 0) break;
+      const entry = readJsBalancedBlock(body, braceIdx, '{', '}');
+      if (!entry) break;
+      if (
+        findObjectPropertyValueStart(entry.content, ['title', 'headline']) >= 0 &&
+        findObjectPropertyValueStart(entry.content, ['body', 'content', 'desc', 'description']) >= 0
+      ) {
+        objects.push(entry.content);
+      }
+      j = entry.endIdx;
+    }
+  }
+  return objects;
+}
+
+function extractEmbeddedInteractiveStories(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  $container: cheerio.Cheerio<any>,
+  pageUrl: string,
+  maxChars: number,
+): { markdown: string; count: number } {
+  const rawObjects: string[] = [];
+  $container.find('script').each((_i, el) => {
+    const type = String(el.attribs?.type ?? '').toLowerCase();
+    if (type && !type.includes('javascript')) return;
+    const code = el.children
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((n: any) => (n.type === 'text' ? String(n.data ?? '') : ''))
+      .join('');
+    if (code.length < 300) return;
+    for (const obj of extractEmbeddedStoryObjectsFromScript(code)) {
+      rawObjects.push(obj);
+    }
+  });
+
+  if (rawObjects.length === 0) return { markdown: '', count: 0 };
+
+  const sections: string[] = [];
+  const linkState: LinkExtractState = { count: 0, seen: new Set<string>() };
+  let lastTag = '';
+  let storyCount = 0;
+
+  for (const objBody of rawObjects) {
+    if (sections.join('\n\n').length >= maxChars + 1000) break;
+    const title = sanitizeMdLabel(readJsStringProperty(objBody, ['title', 'headline']));
+    const rawBody = readJsStringProperty(objBody, ['body', 'content', 'desc', 'description']);
+    if (!title || !rawBody) continue;
+    const tag = readJsStringProperty(objBody, ['tag', 'group', 'zone', 'section']);
+    const metrics = readJsStringArrayProperty(objBody, ['metrics', 'stats', 'highlights']);
+    const sources = readJsSourcePairsProperty(objBody, pageUrl);
+
+    const lines: string[] = [];
+    if (tag && tag !== lastTag) {
+      lastTag = tag;
+      lines.push(`## ${tag}`);
+    }
+    lines.push(`### ${title}`);
+    if (metrics.length > 0) {
+      lines.push(`**Con số nổi bật:** ${metrics.slice(0, 4).join(' · ')}`);
+    }
+
+    const body$ = cheerio.load(rawBody);
+    const paras: string[] = [];
+    body$('p, li, blockquote').each((_i, el) => {
+      const md = inlineHtmlToMarkdown(body$, body$(el), pageUrl, linkState);
+      if (md) {
+        const tagName = String(el.tagName ?? '').toLowerCase();
+        paras.push(tagName === 'li' ? `- ${md}` : tagName === 'blockquote' ? `> ${md}` : md);
+      }
+    });
+    if (paras.length === 0) {
+      const fallbackText = stripInlineHtml(rawBody);
+      if (fallbackText) paras.push(fallbackText);
+    }
+    if (paras.length > 0) {
+      lines.push(...paras);
+    }
+
+    if (sources.length > 0) {
+      const srcLinks = sources.map((s) => `[${s.label}](${s.url})`).join(', ');
+      lines.push(`Nguồn: ${srcLinks}`);
+    }
+
+    sections.push(lines.join('\n\n'));
+    storyCount += 1;
+  }
+
+  return { markdown: sections.join('\n\n'), count: storyCount };
+}
+
+function extractLeafDivBlocks(
+  $: cheerio.CheerioAPI,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  $node: cheerio.Cheerio<any>,
+): string {
+  const clone = $node.clone();
+  clone.find(NOISE_SUBTREE_SELECTOR).remove();
+  const lines: string[] = [];
+  const seen = new Set<string>();
+
+  clone.find('h1, h2, h3, h4, p, div, figcaption').each((_i, el) => {
+    const $el = $(el);
+    const tag = String(el.tagName ?? '').toLowerCase();
+    // Skip container divs that wrap other semantic block children with substantial text
+    if (tag === 'div' && $el.children('p, h1, h2, h3, h4, div, ul, ol, table').length > 0) {
+      return;
+    }
+    const text = stripInlineHtml($el.html() ?? '');
+    if (text.length < 18 || NOISE_LINE_RE.test(text)) return;
+    const key = text.toLowerCase().slice(0, 120);
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const cls = String($el.attr('class') ?? '');
+    if (tag === 'h1' || tag === 'h2' || /\b(?:zone-title|section-title|heading)\b/i.test(cls)) {
+      lines.push(`## ${text}`);
+    } else if (tag === 'h3' || tag === 'h4' || /\b(?:tile-title|card-title|sub-title)\b/i.test(cls)) {
+      lines.push(`- **${text}**`);
+    } else {
+      lines.push(text);
+    }
+  });
+
+  return lines.join('\n\n');
+}
+
+function detectSpecialArticleFormat(
+  rawHtml: string,
+  containerHtml: string,
+  pageUrl: string,
+  extractedProseLen: number,
+  embeddedStoryCount: number,
+  imageCount: number,
+): SpecialArticleFormat | null {
+  const combined = `${pageUrl}\n${containerHtml.slice(0, 20000)}`;
+  if (
+    embeddedStoryCount > 0 ||
+    /<script\b[^>]*>[\s\S]{1500,}?(?:var|let|const)\s+(?:stories|cards|slides|items)\s*=\s*[\[{]/i.test(
+      containerHtml,
+    ) ||
+    /(?:interactive-wrapper|\/interactive\/|data-ready\s*=\s*['"]1['"])/i.test(combined)
+  ) {
+    return 'interactive';
+  }
+  if (
+    /(?:emagazine|dmagazine|longform|magazine\.mediacdn\.vn|sp-detail-content|special-story)/i.test(
+      combined,
+    )
+  ) {
+    return 'emagazine';
+  }
+  if (
+    /infographic/i.test(pageUrl) ||
+    (imageCount >= 4 && extractedProseLen < 350 && !/gallery/i.test(rawHtml.slice(0, 2000)))
+  ) {
+    return 'infographic';
+  }
+  return null;
+}
+
+function buildSpecialFormatCallout(format: SpecialArticleFormat, pageUrl: string): string {
+  if (format === 'interactive') {
+    return `> **Bài đặc thù (Đồ họa tương tác / Interactive):** Nội dung các mục tương tác đã được trích xuất bên dưới. Mở [bài gốc tại nguồn](${pageUrl}) để trải nghiệm đầy đủ hiệu ứng trực quan.`;
+  }
+  if (format === 'emagazine') {
+    return `> **Bài đặc thù (eMagazine / Longform):** Mở [bài gốc tại nguồn](${pageUrl}) để xem trọn vẹn bố cục tạp chí và đồ họa minh họa.`;
+  }
+  return `> **Bài đặc thù (Infographic / Ảnh dài):** Bài gốc trình bày chủ yếu bằng hình ảnh/đồ họa. Mở [bài gốc tại nguồn](${pageUrl}) để xem ảnh kích thước đầy đủ.`;
+}
+
 function extractBlocksFromNode(
   $: cheerio.CheerioAPI,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -584,19 +923,67 @@ export function extractArticleFromHtml(
   const imageUrl = extractCoverImage(rawHtml, pageUrl);
 
   const $ = cheerio.load(rawHtml.replace(COMMENT_RE, ' '));
-  const candidates: Array<{ rawHtml: string; text: string; priority: number }> = [];
+  const candidates: Array<{
+    rawHtml: string;
+    text: string;
+    priority: number;
+    embeddedStoryCount: number;
+    leadText: string;
+  }> = [];
 
   const isInsideNoise = (el: Parameters<typeof $>[0]) =>
-    $(el).parents('aside, nav, footer, header, .sidebar, [role="complementary"]').length > 0;
+    $(el).parents('aside, nav, footer, header, .sidebar, .kds-hot-daily, .klwfnswn, [role="complementary"]').length > 0;
+
+  const inspectCandidate = (
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    $el: cheerio.Cheerio<any>,
+    priority: number,
+    stripSidebarArticles: boolean,
+  ) => {
+    const innerHtml = $el.html() ?? '';
+    let text = extractBlocksFromNode($, $el, pageUrl, maxChars, stripSidebarArticles);
+    let embeddedStoryCount = 0;
+    let leadText = '';
+
+    // Special interactive / eMagazine / div-heavy extraction ONLY on explicit article body containers
+    if (priority >= 2) {
+      const embedded = extractEmbeddedInteractiveStories(
+        $el,
+        pageUrl,
+        Math.max(maxChars, INTERACTIVE_MAX_TEXT_CHARS),
+      );
+      if (embedded.count > 0) {
+        embeddedStoryCount = embedded.count;
+        const cloneLead = $el.clone();
+        cloneLead.find(NOISE_SUBTREE_SELECTOR).remove();
+        const sapo = stripInlineHtml(
+          cloneLead.find('.flai-sapo, .sapo, .detail-sapo, .article-sapo').first().html() ?? '',
+        );
+        const firstP = stripInlineHtml(cloneLead.find('p').first().html() ?? '');
+        leadText = sapo || firstP;
+        text = leadText ? `${leadText}\n\n${embedded.markdown}` : embedded.markdown;
+      } else if (text.length < 500) {
+        const cloneCheck = $el.clone();
+        cloneCheck.find(NOISE_SUBTREE_SELECTOR).remove();
+        const rawTextLen = stripInlineHtml(cloneCheck.html() ?? '').length;
+        if (rawTextLen >= 600) {
+          const leafText = extractLeafDivBlocks($, $el);
+          if (leafText.length > text.length) {
+            text = leafText;
+          }
+        }
+      }
+    }
+
+    if (text || innerHtml) {
+      candidates.push({ rawHtml: innerHtml, text, priority, embeddedStoryCount, leadText });
+    }
+  };
 
   // Priority 3: explicit article body containers (.post-content, .entry-content, [itemprop="articleBody"], ...)
   $(EXPLICIT_BODY_SELECTORS.join(', ')).each((_i, el) => {
     if (isInsideNoise(el)) return;
-    const $el = $(el);
-    const text = extractBlocksFromNode($, $el, pageUrl, maxChars, false);
-    if (text) {
-      candidates.push({ rawHtml: $el.html() ?? '', text, priority: 3 });
-    }
+    inspectCandidate($(el), 3, false);
   });
 
   // Priority 2: semantic <article> containers excluding sidebar/promo cards
@@ -604,32 +991,19 @@ export function extractArticleFromHtml(
     if (isInsideNoise(el)) return;
     const cls = $(el).attr('class') ?? '';
     if (SIDEBAR_CARD_CLASS_RE.test(cls)) return;
-    const $el = $(el);
-    const text = extractBlocksFromNode($, $el, pageUrl, maxChars, false);
-    if (text) {
-      candidates.push({ rawHtml: $el.html() ?? '', text, priority: 2 });
-    }
+    inspectCandidate($(el), 2, false);
   });
 
   // Priority 1: <main> / [role="main"]
   $('main, [role="main"]').each((_i, el) => {
     if (isInsideNoise(el)) return;
-    const $el = $(el);
-    const text = extractBlocksFromNode($, $el, pageUrl, maxChars, true);
-    if (text) {
-      candidates.push({ rawHtml: $el.html() ?? '', text, priority: 1 });
-    }
+    inspectCandidate($(el), 1, true);
   });
 
   // Priority 0: <body> fallback
   const bodyEl = $('body');
   if (bodyEl.length > 0) {
-    const $body = bodyEl.first();
-    candidates.push({
-      rawHtml: $body.html() ?? rawHtml,
-      text: extractBlocksFromNode($, $body, pageUrl, maxChars, true),
-      priority: 0,
-    });
+    inspectCandidate(bodyEl.first(), 0, true);
   } else {
     const rootClone = cheerio.load(rawHtml.replace(COMMENT_RE, ' '));
     rootClone(NOISE_SUBTREE_SELECTOR).remove();
@@ -637,25 +1011,65 @@ export function extractArticleFromHtml(
       rawHtml,
       text: stripInlineHtml(rootClone.html() ?? rawHtml),
       priority: 0,
+      embeddedStoryCount: 0,
+      leadText: '',
     });
   }
 
-  const maxTextLen = candidates.reduce((acc, c) => Math.max(acc, c.text.length), 0);
-  const viable = candidates.filter(
-    (c) => c.text.length >= 250 && c.text.length >= Math.floor(maxTextLen * 0.55),
+  // Lock winner pool to Priority-3 explicit body containers whenever any yields real content
+  // or embedded interactive stories, so <main>/<body> sidebars can never override the real article.
+  const explicitViable = candidates.filter(
+    (c) => c.priority === 3 && (c.embeddedStoryCount > 0 || c.text.length >= 180),
   );
+  const maxTextLen = candidates.reduce((acc, c) => Math.max(acc, c.text.length), 0);
+  const viable =
+    explicitViable.length > 0
+      ? explicitViable
+      : candidates.filter(
+          (c) => c.text.length >= 250 && c.text.length >= Math.floor(maxTextLen * 0.55),
+        );
   const pool = viable.length > 0 ? viable : candidates;
   pool.sort((a, b) => {
+    if (b.embeddedStoryCount !== a.embeddedStoryCount) {
+      return b.embeddedStoryCount - a.embeddedStoryCount;
+    }
     if (viable.length > 0 && b.priority !== a.priority) {
       return b.priority - a.priority;
     }
     return b.text.length - a.text.length;
   });
 
-  const winner = pool[0] ?? { rawHtml, text: '', priority: 0 };
+  const winner = pool[0] ?? {
+    rawHtml,
+    text: '',
+    priority: 0,
+    embeddedStoryCount: 0,
+    leadText: '',
+  };
   const imageUrls = extractAllImages(winner.rawHtml, imageUrl, pageUrl);
   const videoLinks = extractAllVideoLinks(winner.rawHtml, pageUrl);
-  const capped = capAtWordBoundary(winner.text.trim(), maxChars);
+  const specialFormat = detectSpecialArticleFormat(
+    rawHtml,
+    winner.rawHtml,
+    pageUrl,
+    winner.text.length,
+    winner.embeddedStoryCount,
+    imageUrls.length,
+  );
+
+  const effectiveMaxChars =
+    specialFormat === 'interactive' && winner.embeddedStoryCount > 0
+      ? Math.max(maxChars, INTERACTIVE_MAX_TEXT_CHARS)
+      : maxChars;
+
+  let finalBody = winner.text.trim();
+  if (specialFormat) {
+    const callout = buildSpecialFormatCallout(specialFormat, pageUrl);
+    if (!finalBody.startsWith(callout)) {
+      finalBody = finalBody ? `${callout}\n\n${finalBody}` : callout;
+    }
+  }
+  const capped = capAtWordBoundary(finalBody, effectiveMaxChars);
 
   return {
     url: pageUrl,
@@ -664,6 +1078,7 @@ export function extractArticleFromHtml(
     videoLinks,
     text: capped,
     chars: capped.length,
+    specialFormat,
   };
 }
 

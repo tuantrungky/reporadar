@@ -143,6 +143,8 @@ QUY TẮC (BẮT BUỘC)
 - Độ dài summary_vi: tối đa 100 chữ, 2 đến 4 câu ngắn gọn, giọng văn tự nhiên dễ đọc như điểm tin vui hàng ngày.
 - KHÔNG phân tích kỹ thuật, KHÔNG đánh giá kiến trúc/benchmark/SWOT, KHÔNG đưa lời khuyên cho kỹ sư, KHÔNG bịa thêm chi tiết không có trong bài.
 - Nếu nội dung có [Transcript YouTube ...], hãy tóm tắt nội dung chính thực tế người nói chia sẻ trong video (không suy đoán từ tiêu đề).
+- Nếu bài là dạng đặc thù (Đồ họa tương tác / Interactive / eMagazine / Infographic) gồm nhiều sự kiện hoặc thẻ thông tin, hãy tóm tắt bức tranh tổng thể và nêu 2-3 sự kiện/con số tiêu biểu nhất.
+- Tuyệt đối KHÔNG đưa tin liên quan, mục "Nổi bật trang chủ" hoặc bài viết khác chủ đề (nếu chẳng may sót lại) vào bản tóm tắt.
 - importance_score (số nguyên 0-100):
   - 75-100: Tin AI/công nghệ lớn, chính sách số, hạ tầng hoặc sản phẩm có ảnh hưởng rộng.
   - 55-74: Tin công nghệ đáng đọc, sản phẩm/xu hướng mới thú vị.
@@ -550,7 +552,9 @@ export function buildNewsClusterUserPrompt(
   return blocks.length > 0 ? `${header}\n\n${blocks.join('\n\n')}` : header;
 }
 
-export function buildVnRawDetailText(cluster: NewsClusterDraft, maxWords = 1400): string {
+export function buildVnRawDetailText(cluster: NewsClusterDraft, maxWords?: number): string {
+  const isSpecial = cluster.items.some((it) => (it.summary_raw ?? '').includes('**Bài đặc thù ('));
+  const resolvedMaxWords = maxWords ?? (isSpecial ? 2200 : 1400);
   const parts: string[] = [];
   for (const item of cluster.items.slice(0, MAX_ITEMS_PER_CLUSTER)) {
     const cleaned = normalizeParagraphWhitespace(
@@ -565,15 +569,16 @@ export function buildVnRawDetailText(cluster: NewsClusterDraft, maxWords = 1400)
       parts.push(cleaned);
     }
   }
-  return trimToWordLimitCleanly(parts.join('\n\n'), maxWords);
+  return trimToWordLimitCleanly(parts.join('\n\n'), resolvedMaxWords);
 }
 
 export function buildVnNewsUserPrompt(cluster: NewsClusterDraft): string {
   const primary = cluster.items[0];
   const title = (primary?.title || cluster.primary_title || 'Tin công nghệ Việt Nam').trim();
   const hasTranscript = cluster.items.some((it) => (it.summary_raw ?? '').includes('[Transcript YouTube'));
-  const rawBody = buildVnRawDetailText(cluster, hasTranscript ? 1500 : 1400);
-  const bodyCap = hasTranscript ? 8000 : 5000;
+  const isSpecial = cluster.items.some((it) => (it.summary_raw ?? '').includes('**Bài đặc thù ('));
+  const rawBody = buildVnRawDetailText(cluster, isSpecial ? 2200 : hasTranscript ? 1500 : 1400);
+  const bodyCap = isSpecial ? 9000 : hasTranscript ? 8000 : 5000;
   const content = [
     `Tiêu đề: ${truncateAtWordBoundary(title, MAX_VN_HEADLINE_LEN)}`,
     rawBody ? `Nội dung RSS/Web:\n${truncatePreservingStructure(rawBody, bodyCap)}` : '',

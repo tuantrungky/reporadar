@@ -392,7 +392,7 @@ function fitNewsSnapshotWithinByteLimit(
   // Stage 1: soft trim keeping all clusters & clean Markdown boundaries
   const stage1Clusters = snapshot.clusters.map((c) => ({
     ...c,
-    detail_vi: c.detail_vi.length > 8000 ? trimMarkdownAtBoundary(c.detail_vi, 8000) : c.detail_vi,
+    detail_vi: c.detail_vi.length > 12000 ? trimMarkdownAtBoundary(c.detail_vi, 12000) : c.detail_vi,
     media_images: c.media_images ? c.media_images.slice(0, 4) : undefined,
     media_videos: c.media_videos ? c.media_videos.slice(0, 4) : undefined,
     related_articles: c.related_articles ? c.related_articles.slice(0, 3) : undefined,
