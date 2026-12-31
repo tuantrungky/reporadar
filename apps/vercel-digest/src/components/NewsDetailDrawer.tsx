@@ -2,13 +2,10 @@ import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
-  Check,
   ExternalLink,
   Flag,
   Play,
-  Share2,
 } from 'lucide-react';
-import { trackSafe } from '../analytics';
 import {
   estimateReadingMinutes,
   resolveTrustBadgeMeta,
@@ -18,7 +15,9 @@ import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
 import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { NewsDeepAnalysis, PublicNewsCluster } from '../types';
 import { BackToTopButton } from './BackToTopButton';
+import { EngagementCommentsPanel, postEngagementEvent } from './EngagementCommentsPanel';
 import { SafeMediaImage } from './SafeMediaImage';
+import { SocialShareBar } from './SocialShareBar';
 
 interface NewsDetailDrawerProps {
   cluster: PublicNewsCluster | null;
@@ -336,49 +335,6 @@ function splitMarkdownChunks(markdown: string): string[] {
   return chunks;
 }
 
-function ShareNewsLinkButton({
-  id,
-  editionDate,
-  isArchiveEdition,
-}: {
-  id: string;
-  editionDate?: string;
-  isArchiveEdition: boolean;
-}) {
-  const [copied, setCopied] = useState(false);
-
-  const handleShare = async () => {
-    const base = `${window.location.origin}/tin/${encodeURIComponent(id)}`;
-    const shareUrl =
-      isArchiveEdition && editionDate ? `${base}?date=${encodeURIComponent(editionDate)}` : base;
-    trackSafe('share_news', { id });
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setCopied(false);
-    }
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={() => void handleShare()}
-      aria-label="Sao chép liên kết chia sẻ"
-      title={copied ? 'Đã sao chép liên kết' : 'Chia sẻ bài viết'}
-      className="radar-transition-surface inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:h-9 sm:w-auto sm:px-2.5"
-    >
-      {copied ? (
-        <Check size={14} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
-      ) : (
-        <Share2 size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-      )}
-      <span className="hidden sm:inline">{copied ? 'Đã chép' : 'Chia sẻ'}</span>
-    </button>
-  );
-}
-
 function DrawerYoutubeFacade({
   embedUrl,
   thumbUrl,
@@ -511,7 +467,19 @@ export function NewsDetailDrawer({
             {onToggleSave && (
               <button
                 type="button"
-                onClick={() => onToggleSave(cluster.id)}
+                onClick={() => {
+                  const willSave = !isSaved;
+                  onToggleSave(cluster.id);
+                  if (willSave) {
+                    void postEngagementEvent({
+                      item_id: cluster.id,
+                      item_type: 'news',
+                      action: 'save',
+                      title: cluster.headline_vi,
+                      category: cluster.category,
+                    });
+                  }
+                }}
                 aria-pressed={isSaved}
                 aria-label={isSaved ? 'Bỏ khỏi mục Quan tâm' : 'Lưu vào mục Quan tâm'}
                 title={isSaved ? 'Đã lưu vào Quan tâm' : 'Lưu vào Quan tâm'}
@@ -529,10 +497,27 @@ export function NewsDetailDrawer({
                 <span className="hidden sm:inline">{isSaved ? 'Đã lưu' : 'Quan tâm'}</span>
               </button>
             )}
-            <ShareNewsLinkButton
-              id={cluster.id}
-              editionDate={editionDate}
-              isArchiveEdition={isArchiveEdition}
+            <SocialShareBar
+              compact
+              url={(() => {
+                const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                const base = `${origin}/tin/${encodeURIComponent(cluster.id)}`;
+                return isArchiveEdition && editionDate
+                  ? `${base}?date=${encodeURIComponent(editionDate)}`
+                  : base;
+              })()}
+              title={cluster.headline_vi}
+              summary={cluster.summary_vi}
+              onShared={(channel) => {
+                void postEngagementEvent({
+                  item_id: cluster.id,
+                  item_type: 'news',
+                  action: 'share',
+                  title: cluster.headline_vi,
+                  category: cluster.category,
+                  channel,
+                });
+              }}
             />
             <a
               href={buildNewsReportIssueUrl(cluster, editionDate)}
@@ -885,6 +870,23 @@ export function NewsDetailDrawer({
               </ul>
             </section>
           )}
+
+          <EngagementCommentsPanel
+            itemId={cluster.id}
+            itemType="news"
+            itemTitle={cluster.headline_vi}
+            category={cluster.category}
+            shareUrl={(() => {
+              const origin = typeof window !== 'undefined' ? window.location.origin : '';
+              const base = `${origin}/tin/${encodeURIComponent(cluster.id)}`;
+              return isArchiveEdition && editionDate
+                ? `${base}?date=${encodeURIComponent(editionDate)}`
+                : base;
+            })()}
+            shareSummary={cluster.summary_vi}
+            isSaved={isSaved}
+            onToggleSave={onToggleSave ? () => onToggleSave(cluster.id) : undefined}
+          />
 
           <footer className="flex flex-wrap items-center justify-between gap-2 pb-4 text-[12px] text-[var(--text-muted)]">
             <span>

@@ -674,6 +674,42 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_shoutouts_created_at ON shoutouts(created_at DESC);
     `,
   },
+  {
+    version: 17,
+    name: '017_engagement_and_comments',
+    sql: `
+      CREATE TABLE IF NOT EXISTS reader_comments (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        item_type TEXT NOT NULL DEFAULT 'news',
+        item_title TEXT NOT NULL DEFAULT '',
+        author TEXT NOT NULL DEFAULT 'Ẩn danh',
+        message TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'vercel',
+        status TEXT NOT NULL DEFAULT 'approved',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_reader_comments_status_created ON reader_comments(status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_reader_comments_item ON reader_comments(item_type, item_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS engagement_monthly (
+        period TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        item_type TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT '',
+        views INTEGER NOT NULL DEFAULT 0,
+        likes INTEGER NOT NULL DEFAULT 0,
+        shares INTEGER NOT NULL DEFAULT 0,
+        saves INTEGER NOT NULL DEFAULT 0,
+        comments_count INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (period, item_id, item_type)
+      );
+      CREATE INDEX IF NOT EXISTS idx_engagement_monthly_period ON engagement_monthly(period DESC, views DESC);
+    `,
+  },
 ];
 
 export function openDatabase(dbPath: string): Database.Database {

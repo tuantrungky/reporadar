@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Download,
   HardDrive,
   History,
@@ -38,6 +39,7 @@ import type {
   SyncRun,
 } from '../types';
 import { formatDateTime } from '../utils/format';
+import { AnalyticsDashboardPanel } from './AnalyticsDashboardPanel';
 import { CollapsibleSection } from './CollapsibleSection';
 import { HelpTip } from './HelpTip';
 
@@ -197,9 +199,10 @@ export function SystemLogs({
   const [deletingShoutoutId, setDeletingShoutoutId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
-  const SYS_SECTION_KEYS = ['tasks', 'queue', 'services', 'repo_history', 'news_history', 'logs', 'shoutouts'] as const;
+  const SYS_SECTION_KEYS = ['analytics', 'tasks', 'queue', 'services', 'repo_history', 'news_history', 'logs', 'shoutouts'] as const;
   type SysSectionKey = (typeof SYS_SECTION_KEYS)[number];
   const [openSections, setOpenSections] = useState<Record<SysSectionKey, boolean>>({
+    analytics: true,
     tasks: true,
     queue: false,
     services: false,
@@ -214,6 +217,7 @@ export function SystemLogs({
   const toggleAllSections = () => {
     const next = !allOpen;
     setOpenSections({
+      analytics: next,
       tasks: next,
       queue: next,
       services: next,
@@ -1232,6 +1236,24 @@ export function SystemLogs({
             )
           )}
         </div>
+      </CollapsibleSection>
+
+      {/* SECTION 0: ANALYTICS & READER COMMENTS */}
+      <CollapsibleSection
+        title="Thống kê Tháng / Quý / Năm & Bình luận độc giả"
+        description="Kết hợp số liệu xuất bản trên NAS với lượt xem, thích, chia sẻ và bình luận đồng bộ từ Vercel"
+        icon={<BarChart3 size={16} strokeWidth={1.5} />}
+        badge={
+          <HelpTip
+            align="right"
+            title="Thống kê Tháng / Quý / Năm"
+            hint="Số liệu xuất bản lấy trực tiếp từ SQLite NAS theo kỳ Tháng / Quý / Năm. Bấm 'Đồng bộ Vercel' để kéo bộ đếm tương tác và bình luận mới nhất từ bản public."
+          />
+        }
+        open={openSections.analytics}
+        onToggle={() => toggleSection('analytics')}
+      >
+        <AnalyticsDashboardPanel />
       </CollapsibleSection>
 
       {/* SECTION 6: READER SHOUTOUTS / FEEDBACK */}

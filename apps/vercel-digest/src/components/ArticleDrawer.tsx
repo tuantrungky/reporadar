@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Flag,
   Layers,
-  Share2,
   Star,
   Terminal,
   TriangleAlert,
@@ -25,7 +24,9 @@ import { useDrawerBackTrap } from '../hooks/useDrawerBackTrap';
 import { renderSafeInlineMarkdown, renderSafeMarkdown } from '../sanitize';
 import type { PublicDigestRepoCard } from '../types';
 import { BackToTopButton } from './BackToTopButton';
+import { EngagementCommentsPanel, postEngagementEvent } from './EngagementCommentsPanel';
 import { RepoThumbnail } from './RepoThumbnail';
+import { SocialShareBar } from './SocialShareBar';
 
 interface ArticleDrawerProps {
   card: PublicDigestRepoCard | null;
@@ -62,53 +63,6 @@ function CopyCmdButton({ text, label }: { text: string; label: string }) {
         <Copy size={13} strokeWidth={1.5} className="text-[var(--text-secondary)]" />
       )}
       <span>{copied ? 'Đã chép' : label}</span>
-    </button>
-  );
-}
-
-function ShareLinkButton({
-  owner,
-  name,
-  editionDate,
-  isArchiveEdition,
-}: {
-  owner: string;
-  name: string;
-  editionDate?: string;
-  isArchiveEdition?: boolean;
-}) {
-  const [copied, setCopied] = useState(false);
-
-  const handleShare = async () => {
-    const basePath = `${window.location.origin}/r/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-    const shareUrl =
-      isArchiveEdition && editionDate
-        ? `${basePath}?date=${encodeURIComponent(editionDate)}`
-        : basePath;
-    trackSafe('share_article', { repo: `${owner}/${name}` });
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setCopied(false);
-    }
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={() => void handleShare()}
-      aria-label="Sao chép liên kết chia sẻ"
-      title={copied ? 'Đã sao chép liên kết' : 'Chia sẻ bài viết'}
-      className="radar-transition-surface inline-flex h-11 w-11 items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] sm:h-9 sm:w-auto sm:px-2.5"
-    >
-      {copied ? (
-        <Check size={14} strokeWidth={1.5} className="text-[var(--sem-positive)]" />
-      ) : (
-        <Share2 size={14} strokeWidth={1.5} className="text-[var(--accent-text)]" />
-      )}
-      <span className="hidden sm:inline">{copied ? 'Đã chép' : 'Chia sẻ'}</span>
     </button>
   );
 }
@@ -192,6 +146,26 @@ export function ArticleDrawer({
   const article = card.article;
   const meta = article?.raw_metadata_snapshot;
   const novelty = noveltyLabelVi(card);
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const baseSharePath = `${origin}/r/${encodeURIComponent(card.owner)}/${encodeURIComponent(card.name)}`;
+  const shareUrl =
+    isArchiveEdition && editionDate
+      ? `${baseSharePath}?date=${encodeURIComponent(editionDate)}`
+      : baseSharePath;
+  const handleToggleSaveWithEvent = () => {
+    if (!onToggleSave) return;
+    const willSave = !isSaved;
+    onToggleSave(card.full_name);
+    if (willSave) {
+      void postEngagementEvent({
+        item_id: card.full_name,
+        item_type: 'repo',
+        action: 'save',
+        title: editorial.headline,
+        category: card.category,
+      });
+    }
+  };
   const readingMinutes = estimateReadingMinutes(
     [
       editorial.headline,
@@ -245,7 +219,7 @@ export function ArticleDrawer({
             {onToggleSave && (
               <button
                 type="button"
-                onClick={() => onToggleSave(card.full_name)}
+                onClick={handleToggleSaveWithEvent}
                 aria-pressed={isSaved}
                 aria-label={isSaved ? 'Bỏ khỏi mục Quan tâm' : 'Lưu vào mục Quan tâm'}
                 title={isSaved ? 'Đã lưu vào Quan tâm' : 'Lưu vào Quan tâm'}
@@ -263,11 +237,21 @@ export function ArticleDrawer({
                 <span className="hidden sm:inline">{isSaved ? 'Đã lưu' : 'Quan tâm'}</span>
               </button>
             )}
-            <ShareLinkButton
-              owner={card.owner}
-              name={card.name}
-              editionDate={editionDate}
-              isArchiveEdition={isArchiveEdition}
+            <SocialShareBar
+              compact
+              url={shareUrl}
+              title={editorial.headline}
+              summary={editorial.summary}
+              onShared={(channel) => {
+                void postEngagementEvent({
+                  item_id: card.full_name,
+                  item_type: 'repo',
+                  action: 'share',
+                  title: editorial.headline,
+                  category: card.category,
+                  channel,
+                });
+              }}
             />
             <a
               href={card.github_url}
@@ -606,6 +590,17 @@ export function ArticleDrawer({
               </details>
             </section>
           )}
+
+          <EngagementCommentsPanel
+            itemId={card.full_name}
+            itemType="repo"
+            itemTitle={editorial.headline}
+            category={card.category}
+            shareUrl={shareUrl}
+            shareSummary={editorial.summary}
+            isSaved={isSaved}
+            onToggleSave={onToggleSave ? () => onToggleSave(card.full_name) : undefined}
+          />
 
           {/* Trust Footer */}
           <footer className="flex flex-wrap items-center justify-between gap-3 pb-4 text-[12px] text-[var(--text-muted)]">

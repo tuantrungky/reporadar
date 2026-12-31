@@ -97,6 +97,7 @@ describe('Chặng 5A-lite Bước 1: Migration v4 & Seed Sources', () => {
       { version: 14, name: '014_fix_vn_rss_urls' },
       { version: 15, name: '015_archive_and_fts5' },
       { version: 16, name: '016_shoutouts' },
+      { version: 17, name: '017_engagement_and_comments' },
     ]);
 
     const tables = (
@@ -133,7 +134,7 @@ describe('Chặng 5A-lite Bước 1: Migration v4 & Seed Sources', () => {
         version: number;
       }>
     ).map((r) => r.version);
-    expect(legacyVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(legacyVersions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
     legacy.close();
   });
 

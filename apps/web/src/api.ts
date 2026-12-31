@@ -1,5 +1,6 @@
 import type {
   ActiveQueueSnapshot,
+  AnalyticsGranularity,
   AnalysisJob,
   CineticVideoBrief,
   DeepChatMessage,
@@ -27,8 +28,11 @@ import type {
   NewsSyncStatus,
   NewsSyncSummary,
   NewsTrustLevel,
+  PeriodAnalyticsSummary,
   PublicSettingsResponse,
   RawNewsItemsResponse,
+  ReaderCommentsResponse,
+  ReaderCommentStatus,
   RepoDetailResponse,
   ReposListResponse,
   ShoutoutItem,
@@ -37,6 +41,7 @@ import type {
   TestConnectionResult,
   TestNewsSourceResult,
   UserStatus,
+  VercelAnalyticsSyncResult,
   WeatherSnapshot,
 } from './types';
 
@@ -942,5 +947,39 @@ export function submitShoutout(payload: {
 export function deleteShoutout(id: string): Promise<{ ok: boolean; id: string }> {
   return requestJson(`/api/shoutouts/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+  });
+}
+
+export function fetchAnalyticsSummary(
+  granularity: AnalyticsGranularity,
+  period?: string,
+): Promise<PeriodAnalyticsSummary> {
+  const qs = new URLSearchParams({ granularity });
+  if (period) qs.set('period', period);
+  return requestJson<PeriodAnalyticsSummary>(`/api/analytics/summary?${qs.toString()}`);
+}
+
+export function syncAnalyticsFromVercel(periods?: string[]): Promise<VercelAnalyticsSyncResult> {
+  return requestJson<VercelAnalyticsSyncResult>('/api/analytics/sync-vercel', {
+    method: 'POST',
+    body: JSON.stringify(periods?.length ? { periods } : {}),
+  });
+}
+
+export function fetchReaderComments(
+  status: 'all' | 'approved' | 'hidden' = 'all',
+  limit = 100,
+): Promise<ReaderCommentsResponse> {
+  const qs = new URLSearchParams({ status, limit: String(limit) });
+  return requestJson<ReaderCommentsResponse>(`/api/comments?${qs.toString()}`);
+}
+
+export function moderateReaderComment(
+  id: string,
+  status: ReaderCommentStatus,
+): Promise<{ ok: boolean; id: string; status: ReaderCommentStatus; synced_vercel: boolean }> {
+  return requestJson(`/api/comments/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
   });
 }

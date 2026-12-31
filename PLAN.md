@@ -506,10 +506,10 @@ RepoRadar/
 - [ ] Triển khai theo đặc tả tại `docs/PLAN-TIER2-VECTOR-RAG.md` (embedding + hybrid search vector/BM25) khi kho lưu trữ vượt `3.000–5.000` bài.
 
 ### Chặng 12 (Chặng B): Bộ đếm, Bình luận tự chủ, Chia sẻ MXH & Thống kê Tháng/Quý/Năm
-- [ ] Giữ nguyên giới hạn `12/12` serverless API trên Vercel Hobby bằng cách gộp endpoint (`shoutout.ts` theo `kind=event|comment|stats`, lưu theo tháng `stats/YYYY-MM.json` trên Vercel Blob + bảng tổng hợp trên NAS SQLite).
-- [ ] Menu chia sẻ mạng xã hội (Copy link, Facebook, X, LinkedIn, Telegram, Native Share) kèm đếm lượt share/xem/lưu/tim.
-- [ ] Bình luận tự chủ không cần đăng nhập (chống spam 4 lớp, duyệt/ẩn trên NAS, thông báo Telegram).
-- [ ] Dashboard thống kê theo **Tháng / Quý / Năm**: top bài & repo đọc nhiều, tỷ trọng chủ đề, hiệu quả nguồn tin, tiến độ xuất bản.
+- [x] Giữ nguyên giới hạn `12/12` serverless API trên Vercel Hobby bằng cách gộp endpoint (`shoutout.ts` theo `?kind=engage|comment|admin-sync|moderate`, logic ở `api/_lib/engagement.ts`, lưu theo tháng `stats/engagement-YYYY-MM.json` và `comments/latest.json` trên Vercel Blob + bảng `engagement_monthly` & `reader_comments` trên NAS SQLite v17).
+- [x] Menu chia sẻ mạng xã hội (`SocialShareBar`: Copy link, Facebook, X, LinkedIn, Telegram, Native Share) kèm đếm lượt xem/thích/chia sẻ/lưu (`EngagementCommentsPanel`) trong cả `ArticleDrawer` & `NewsDetailDrawer`.
+- [x] Bình luận tự chủ không cần đăng nhập (chống spam 4 lớp: `3/15m` + `Retry-After: 900`, honeypot, tối đa 1 URL, dedupe 30 phút; duyệt/ẩn/xóa trên NAS đồng bộ ngược Vercel, thông báo Telegram admin).
+- [x] Dashboard thống kê theo **Tháng / Quý / Năm** (`AnalyticsDashboardPanel` trong `Hệ thống & Logs`): top bài & repo thu hút, biểu đồ tiến độ xuất bản, tỷ trọng chủ đề, hiệu quả nguồn tin, nút **Đồng bộ Vercel**.
 
 ### Chặng 13 (Chặng C): Kịch bản Truyện / Podcast 7 ngày (Sci-Fi · Xã hội học · Chính trị công nghệ)
 - [ ] *(Bàn sâu & gửi dữ liệu mẫu ở conversation riêng)*: dựa vào tin tức 7 ngày gần nhất, gom 5–10 bài liên quan làm hồ sơ tư liệu thật, chọn hướng kể (giả tưởng, xã hội học, sci-fi, tương lai nhân loại xoay quanh tác động chính trị của công nghệ) để sinh dàn ý & kịch bản podcast nhiều chương.

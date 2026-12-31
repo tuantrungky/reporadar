@@ -33,7 +33,17 @@ import {
 } from '../../../worker/publish/exporter.js';
 import { getCachedMarketSnapshot } from '../../../worker/widgets/market.js';
 import { fetchWeatherSnapshot } from '../../../worker/widgets/weather.js';
-import { sendTelegramBroadcast } from '../../../worker/telegram-broadcast.js';
+import { derivePublicBaseUrl, sendTelegramBroadcast } from '../../../worker/telegram-broadcast.js';
+import {
+  buildPeriodAnalyticsSummary,
+  currentVnYearMonth,
+  formatYearMonth,
+  listReaderComments,
+  previousYearMonth,
+  upsertVercelSyncPayload,
+  type AnalyticsGranularity,
+  type VercelAdminSyncPayload,
+} from './analytics.js';
 import { buildWeeklyDigest } from '../../../worker/publish/weekly.js';
 import {
   buildDeterministicWeeklyInfographic,
@@ -1883,6 +1893,199 @@ export function createApiRouter(
       return c.json({ ok: false, error: 'Not found' }, 404);
     }
     return c.json({ ok: true, id });
+  });
+
+  // --- Stage B: Period Analytics (Month / Quarter / Year) & Reader Comments Moderation ---
+  api.get('/analytics/summary', (c) => {
+    const granRaw = (c.req.query('granularity') ?? 'month').toLowerCase();
+    const granularity: AnalyticsGranularity =
+      granRaw === 'quarter' || granRaw === 'year' ? granRaw : 'month';
+    const period = c.req.query('period') ?? undefined;
+    const summary = buildPeriodAnalyticsSummary(db, granularity, period);
+    return c.json(summary);
+  });
+
+  api.post('/analytics/sync-vercel', async (c) => {
+    const effective = getEffectiveConfig(db, config);
+    const baseUrl = derivePublicBaseUrl(effective.vercelPublishUrl ?? '');
+    const token = (effective.vercelPublishToken ?? '').trim();
+    if (!baseUrl || !token) {
+      return c.json(
+        {
+          ok: false,
+          error: 'Chưa cấu hình VERCEL_PUBLISH_URL hoặc VERCEL_PUBLISH_TOKEN trong Cài đặt.',
+        },
+        400,
+      );
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as { periods?: unknown };
+    const requestedPeriods = Array.isArray(body?.periods)
+      ? body.periods.filter((p): p is string => typeof p === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(p))
+      : [];
+
+    const cur = currentVnYearMonth();
+    const curYm = formatYearMonth(cur.year, cur.month);
+    const defaultPeriods = [curYm, previousYearMonth(curYm)];
+    const targetPeriods = (requestedPeriods.length > 0 ? requestedPeriods : defaultPeriods).slice(0, 6);
+
+    const headers = { Authorization: `Bearer ${token}` };
+    const syncedPeriods: string[] = [];
+    let upsertedItems = 0;
+    let upsertedComments = 0;
+    let upsertedShoutouts = 0;
+    const errors: string[] = [];
+
+    for (const p of targetPeriods) {
+      try {
+        const res = await fetch(
+          `${baseUrl}/api/shoutout?kind=admin-sync&period=${encodeURIComponent(p)}`,
+          { headers, signal: AbortSignal.timeout(12_000) },
+        );
+        if (!res.ok) {
+          errors.push(`Kỳ ${p}: HTTP ${res.status}`);
+          continue;
+        }
+        const payload = (await res.json()) as VercelAdminSyncPayload & { ok?: boolean };
+        if (!payload?.ok) {
+          errors.push(`Kỳ ${p}: Phản hồi không hợp lệ`);
+          continue;
+        }
+        const stats = upsertVercelSyncPayload(db, payload);
+        upsertedItems += stats.upserted_items;
+        upsertedComments += stats.upserted_comments;
+        syncedPeriods.push(p);
+      } catch (err) {
+        errors.push(`Kỳ ${p}: ${err instanceof Error ? err.message : 'Lỗi kết nối'}`);
+      }
+    }
+
+    // Best-effort sync of missing shoutouts from Vercel
+    try {
+      const shRes = await fetch(`${baseUrl}/api/shoutout`, {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (shRes.ok) {
+        const shData = (await shRes.json()) as {
+          items?: Array<{
+            id: string;
+            author?: string;
+            message?: string;
+            source?: string;
+            page?: string | null;
+            created_at?: string;
+          }>;
+        };
+        const insertSh = db.prepare(
+          `INSERT OR IGNORE INTO shoutouts (id, author, message, source, page, created_at)
+           VALUES (?, ?, ?, 'vercel', ?, ?)`,
+        );
+        const txSh = db.transaction(() => {
+          for (const item of shData.items ?? []) {
+            if (!item?.id || !item.message) continue;
+            const info = insertSh.run(
+              item.id,
+              item.author?.trim() || 'Ẩn danh',
+              item.message,
+              item.page ?? null,
+              item.created_at || new Date().toISOString(),
+            );
+            upsertedShoutouts += info.changes;
+          }
+        });
+        txSh();
+      }
+    } catch {
+      // non-fatal shoutout sync
+    }
+
+    if (syncedPeriods.length === 0) {
+      return c.json(
+        {
+          ok: false,
+          error: errors.join(' · ') || 'Không đồng bộ được dữ liệu từ Vercel.',
+          synced_periods: [],
+          upserted_items: 0,
+          upserted_comments: 0,
+          upserted_shoutouts: upsertedShoutouts,
+        },
+        502,
+      );
+    }
+
+    return c.json({
+      ok: true,
+      synced_periods: syncedPeriods,
+      upserted_items: upsertedItems,
+      upserted_comments: upsertedComments,
+      upserted_shoutouts: upsertedShoutouts,
+      ...(errors.length > 0 ? { warnings: errors } : {}),
+    });
+  });
+
+  api.get('/comments', (c) => {
+    const statusRaw = (c.req.query('status') ?? 'all').toLowerCase();
+    const statusFilter: 'all' | 'approved' | 'hidden' =
+      statusRaw === 'approved' || statusRaw === 'hidden' ? statusRaw : 'all';
+    const limitRaw = Number.parseInt(c.req.query('limit') ?? '100', 10);
+    const limit = Number.isFinite(limitRaw) ? limitRaw : 100;
+    return c.json(listReaderComments(db, statusFilter, limit));
+  });
+
+  const ModerateCommentBodySchema = z.object({
+    status: z.enum(['approved', 'hidden', 'deleted']),
+  });
+
+  api.patch('/comments/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => null);
+    const parsed = ModerateCommentBodySchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Trạng thái kiểm duyệt không hợp lệ.' }, 400);
+    }
+
+    const row = db
+      .prepare('SELECT id, source FROM reader_comments WHERE id = ? LIMIT 1')
+      .get(id) as { id: string; source: string } | undefined;
+    if (!row) {
+      return c.json({ ok: false, error: 'Không tìm thấy bình luận.' }, 404);
+    }
+
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE reader_comments SET status = ?, updated_at = ? WHERE id = ?').run(
+      parsed.data.status,
+      nowIso,
+      id,
+    );
+
+    let syncedVercel = false;
+    const effective = getEffectiveConfig(db, config);
+    const baseUrl = derivePublicBaseUrl(effective.vercelPublishUrl ?? '');
+    const token = (effective.vercelPublishToken ?? '').trim();
+    if (row.source === 'vercel' && baseUrl && token) {
+      try {
+        const res = await fetch(`${baseUrl}/api/shoutout?kind=moderate`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          signal: AbortSignal.timeout(8_000),
+          body: JSON.stringify({ comment_id: id, status: parsed.data.status }),
+        });
+        syncedVercel = res.ok;
+      } catch {
+        syncedVercel = false;
+      }
+    }
+
+    return c.json({
+      ok: true,
+      id,
+      status: parsed.data.status,
+      synced_vercel: syncedVercel,
+    });
   });
 
   return api;

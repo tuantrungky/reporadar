@@ -936,3 +936,100 @@ export interface ShoutoutItem {
   page: string | null;
   created_at: string;
 }
+
+export type AnalyticsGranularity = 'month' | 'quarter' | 'year';
+export type ReaderCommentStatus = 'approved' | 'hidden' | 'deleted';
+
+export interface AnalyticsTopItem {
+  item_id: string;
+  item_type: 'news' | 'repo';
+  title: string;
+  category: string;
+  views: number;
+  likes: number;
+  shares: number;
+  saves: number;
+  comments_count: number;
+}
+
+export interface AnalyticsSeriesPoint {
+  bucket: string;
+  label: string;
+  news_published: number;
+  repos_analyzed: number;
+  views: number;
+  likes: number;
+  shares: number;
+  comments: number;
+}
+
+export interface AnalyticsBreakdownRow {
+  label: string;
+  count: number;
+}
+
+export interface PeriodAnalyticsSummary {
+  granularity: AnalyticsGranularity;
+  period: string;
+  label: string;
+  start_iso: string;
+  end_iso: string;
+  production: {
+    repos_analyzed: number;
+    news_published_intl: number;
+    news_published_vn: number;
+    news_published_total: number;
+    deep_dives_count: number;
+    shoutouts_count: number;
+  };
+  engagement: {
+    total_views: number;
+    total_likes: number;
+    total_shares: number;
+    total_saves: number;
+    total_comments: number;
+    approved_comments: number;
+    hidden_comments: number;
+  };
+  top_items: AnalyticsTopItem[];
+  series: AnalyticsSeriesPoint[];
+  by_category: AnalyticsBreakdownRow[];
+  by_source: AnalyticsBreakdownRow[];
+  available_periods: {
+    months: string[];
+    quarters: string[];
+    years: string[];
+  };
+}
+
+export interface ReaderCommentItem {
+  id: string;
+  item_id: string;
+  item_type: 'news' | 'repo';
+  item_title: string;
+  author: string;
+  message: string;
+  source: 'vercel' | 'nas';
+  status: ReaderCommentStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReaderCommentsResponse {
+  items: ReaderCommentItem[];
+  counts: {
+    all: number;
+    approved: number;
+    hidden: number;
+  };
+}
+
+export interface VercelAnalyticsSyncResult {
+  ok: boolean;
+  synced_periods: string[];
+  upserted_items: number;
+  upserted_comments: number;
+  upserted_shoutouts: number;
+  warnings?: string[];
+  error?: string;
+}

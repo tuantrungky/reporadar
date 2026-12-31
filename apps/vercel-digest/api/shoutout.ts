@@ -2,6 +2,14 @@ import crypto from 'node:crypto';
 import { list, put } from '@vercel/blob';
 import { z } from 'zod';
 import { safeCompareBearerToken } from './_lib/auth.js';
+import {
+  handleAdminSyncGet,
+  handleCommentPost,
+  handleEngageGet,
+  handleEngagePost,
+  handleModeratePost,
+  type EngagementDeps,
+} from './_lib/engagement.js';
 import { PublicUiPolicySchema, type PublicUiPolicy } from './_lib/schema.js';
 
 const ShoutoutSchema = z.object({
@@ -95,13 +103,27 @@ async function readUiPolicy(
   }
 }
 
-export async function GET(request: Request): Promise<Response> {
-  const expectedToken = process.env.PUBLISH_TOKEN;
-  if (!safeCompareBearerToken(request.headers.get('authorization'), expectedToken)) {
+export async function handleShoutoutGet(
+  request: Request,
+  deps: EngagementDeps = {},
+): Promise<Response> {
+  const url = new URL(request.url);
+  const kind = url.searchParams.get('kind');
+  if (kind === 'engage') return handleEngageGet(request, deps);
+  if (kind === 'admin-sync') return handleAdminSyncGet(request, deps);
+
+  const env = deps.env ?? process.env;
+  if (!safeCompareBearerToken(request.headers.get('authorization'), env.PUBLISH_TOKEN)) {
     return json({ ok: false, error: 'Unauthorized' }, 401);
   }
-  const items = await readStoredShoutouts();
+  const listFn = deps.listBlobs ?? list;
+  const fetchFn = deps.fetchImpl ?? fetch;
+  const items = await readStoredShoutouts(listFn, fetchFn);
   return json({ ok: true, items, total: items.length });
+}
+
+export async function GET(request: Request): Promise<Response> {
+  return handleShoutoutGet(request);
 }
 
 export async function handleShoutoutPost(
@@ -273,6 +295,17 @@ export async function handleShoutoutPost(
   );
 }
 
+export async function handleShoutoutRoutePost(
+  request: Request,
+  deps: ShoutoutPostDeps & EngagementDeps = {},
+): Promise<Response> {
+  const kind = new URL(request.url).searchParams.get('kind');
+  if (kind === 'engage') return handleEngagePost(request, deps);
+  if (kind === 'comment') return handleCommentPost(request, deps);
+  if (kind === 'moderate') return handleModeratePost(request, deps);
+  return handleShoutoutPost(request, deps);
+}
+
 export async function POST(request: Request): Promise<Response> {
-  return handleShoutoutPost(request);
+  return handleShoutoutRoutePost(request);
 }
