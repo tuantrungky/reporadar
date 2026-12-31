@@ -5,7 +5,6 @@
  */
 
 import * as cheerio from 'cheerio';
-import { detectUrlPlatform } from './ingest.js';
 import { safeFetchText, type SafeFetchOptions } from './safe-fetch.js';
 import { decodeXmlEntities } from './fetchers/rss.js';
 
@@ -1082,18 +1081,16 @@ export function extractArticleFromHtml(
   };
 }
 
+const SKIPPABLE_HOST_RE =
+  /(?:^|\.)(?:facebook\.com|fb\.com|fb\.watch|fb\.me|facebook\.net|x\.com|twitter\.com|t\.co|youtube\.com|youtu\.be|youtube-nocookie\.com|reddit\.com|redd\.it|news\.google\.com|news\.ycombinator\.com)$/i;
+
 export function isSkippableArticleUrl(url: string): boolean {
   const trimmed = String(url ?? '').trim();
   if (!/^https?:\/\//i.test(trimmed)) return true;
-  const platform = detectUrlPlatform(trimmed);
-  if (platform === 'facebook' || platform === 'x' || platform === 'youtube' || platform === 'reddit') {
-    return true;
-  }
   try {
     const parsed = new URL(trimmed);
-    const host = parsed.hostname.toLowerCase();
-    if (host === 'news.google.com') return true;
-    if (host === 'news.ycombinator.com') return true;
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (SKIPPABLE_HOST_RE.test(host)) return true;
     if (/\.(?:pdf|zip|png|jpe?g|webp|gif|mp4|mp3|xml)$/i.test(parsed.pathname)) return true;
   } catch {
     return true;

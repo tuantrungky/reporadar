@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type Database from 'better-sqlite3';
 import cron from 'node-cron';
 import { z } from 'zod';
+import type { SummarizeNewsOptions } from '../../../worker/news/summarizer.js';
 import type { SyncPipelineConfig } from '../../../worker/pipeline/sync.js';
 import type { PublicDigestSnapshot } from '../../../worker/publish/schema.js';
 import {
@@ -23,6 +24,21 @@ import {
   type DirectoryEndpointConfig,
 } from './config.js';
 import { testDirectoryEndpoint } from './directory.js';
+
+export function buildSummarizeOptionsFromConfig(
+  effective: AppConfig,
+  overrides: Partial<SummarizeNewsOptions> = {},
+): SummarizeNewsOptions {
+  return {
+    baseUrl: effective.strataBaseUrl,
+    model: effective.strataModel,
+    readTimeoutMs: effective.strataReadTimeoutMs,
+    maxTokens: effective.strataMaxTokens,
+    enableVision: effective.strataVisionEnabled,
+    editorialRulesMd: effective.editorialRulesMd,
+    ...overrides,
+  };
+}
 
 export function toSyncPipelineConfig(config: AppConfig): SyncPipelineConfig {
   return {

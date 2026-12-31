@@ -30,6 +30,7 @@ import {
   type WeeklyInfographicSnapshot,
 } from '../../../worker/publish/weekly-editorial.js';
 import {
+  buildSummarizeOptionsFromConfig,
   buildUiPolicyFromConfig,
   formatCronScheduleTimes,
   getEffectiveConfig,
@@ -822,15 +823,7 @@ export async function executeNewsSyncRun(
         vn: effective.newsPublishScoreVn,
         reddit: effective.newsPublishScoreReddit,
       },
-      summarizeOptions: {
-        baseUrl: effective.strataBaseUrl,
-        model: effective.strataModel,
-        readTimeoutMs: effective.strataReadTimeoutMs,
-        maxTokens: effective.strataMaxTokens,
-        enableVision: effective.strataVisionEnabled,
-        editorialRulesMd: effective.editorialRulesMd,
-        ...options.summarizeOptions,
-      },
+      summarizeOptions: buildSummarizeOptionsFromConfig(effective, options.summarizeOptions),
     });
 
     if (willAutoPublish && !runSignal.aborted) {

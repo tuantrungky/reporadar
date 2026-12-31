@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ClusterableNewsItem, NewsClusterDraft } from './clustering.js';
+import { extractArticleFromHtml } from './article-extract.js';
 import { canonicalizeNewsUrl, decodeXmlEntities } from './fetchers/rss.js';
+import { detectNewsRegionFromUrl, resolveContentFormat } from './profiles.js';
 import { decideClusterStatus } from './publish-gate.js';
 import { isUnreadablePlaceholderContent } from './text-utils.js';
 import {
@@ -12,9 +14,11 @@ import {
 } from './safe-fetch.js';
 import {
   summarizeNewsClusterWithStrata,
+  truncatePreservingStructure,
   type SummarizeNewsClusterResult,
   type SummarizeNewsOptions,
 } from './summarizer.js';
+import { fetchYoutubeTranscript } from './youtube-transcript.js';
 import type { NewsMediaType } from './types.js';
 
 export type IngestPlatform = 'facebook' | 'x' | 'reddit' | 'youtube' | 'web';
@@ -52,8 +56,8 @@ export interface ManualIngestResult {
 const MANUAL_SOURCE_ID = 'src-manual-ingest';
 const MANUAL_SOURCE_NAME = 'Liên kết nạp tay';
 const MANUAL_SOURCE_URL = 'manual://ingest';
-const MAX_SUMMARY_RAW_CHARS = 5000;
-const MAX_BODY_EXCERPT_CHARS = 5000;
+const MAX_SUMMARY_RAW_CHARS = 14000;
+const MAX_BODY_EXCERPT_CHARS = 9000;
 const DEFAULT_TTL_DAYS = 7;
 const FETCH_TIMEOUT_MS = 10_000;
 const FETCH_MAX_BYTES = 2 * 1024 * 1024;
@@ -328,7 +332,10 @@ export async function ingestManualNewsLink(
   let embedUrl: string | null = null;
   let description = '';
   let bodyExcerpt = '';
+  let extractedImages: string[] = [];
+  let extractedVideos: Array<{ url: string; title?: string; platform?: string }> = [];
   let title = titleHint;
+  const detectedRegion = detectNewsRegionFromUrl(canonicalUrl);
 
   const fetchOptions: SafeFetchOptions = {
     timeoutMs: FETCH_TIMEOUT_MS,
@@ -365,15 +372,37 @@ export async function ingestManualNewsLink(
     } catch (err) {
       if (isBlockingFetchError(err)) throw err;
     }
+    if (videoId && deps.fetchOptions?.fetchImpl) {
+      try {
+        const transcript = await fetchYoutubeTranscript(videoId, {
+          fetchImpl: deps.fetchOptions.fetchImpl,
+          dnsLookup: deps.fetchOptions.dnsLookup,
+        });
+        if (transcript?.transcript) {
+          bodyExcerpt = [
+            `[Transcript YouTube (${transcript.languageCode || 'auto'})]`,
+            transcript.transcript,
+            bodyExcerpt,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+        }
+      } catch {
+        // Best-effort transcript enrichment only
+      }
+    }
   } else {
     mediaType = 'article';
     try {
       const fetched = await safeFetchText(canonicalUrl, fetchOptions);
       const meta = extractHtmlMeta(fetched.text, fetched.url);
+      const article = extractArticleFromHtml(fetched.text, fetched.url, MAX_BODY_EXCERPT_CHARS);
       if (!title) title = meta.title;
       description = meta.description;
-      bodyExcerpt = meta.bodyExcerpt;
-      if (!thumbnailUrl && meta.imageUrl) thumbnailUrl = meta.imageUrl;
+      bodyExcerpt = article.text.length >= 120 ? article.text : meta.bodyExcerpt;
+      if (!thumbnailUrl) thumbnailUrl = article.imageUrl || meta.imageUrl;
+      extractedImages = article.imageUrls ?? [];
+      extractedVideos = article.videoLinks ?? [];
     } catch (err) {
       if (isBlockingFetchError(err)) throw err;
       warning =
@@ -392,10 +421,11 @@ export async function ingestManualNewsLink(
       ? `Trang web đã lưu từ ${hostLabel} (${canonicalUrl}). Tiêu đề trang: ${title}. Hãy tóm tắt 3-4 dòng trang này là gì dựa trên tiêu đề, đường dẫn và tên miền.`
       : '';
 
-  const summaryRaw = capText(
-    [pastedText, description, bodyExcerpt, bookmarkContext].filter(Boolean).join('\n\n'),
-    MAX_SUMMARY_RAW_CHARS,
-  );
+  const rawCombined =
+    bodyExcerpt.includes('**Bài đặc thù (') || /(?:^|\n)#{2,4}\s+/.test(bodyExcerpt)
+      ? [pastedText, bodyExcerpt, bookmarkContext].filter(Boolean).join('\n\n')
+      : [pastedText, description, bodyExcerpt, bookmarkContext].filter(Boolean).join('\n\n');
+  const summaryRaw = truncatePreservingStructure(rawCombined, MAX_SUMMARY_RAW_CHARS);
 
   const sourceId = ensureManualNewsSource(db);
   const urlHash = sha256Hex(canonicalUrl).slice(0, 12);
@@ -414,7 +444,7 @@ export async function ingestManualNewsLink(
     thumbnail_url: thumbnailUrl,
     embed_url: embedUrl,
     engagement_score: 0,
-    region: 'intl',
+    region: detectedRegion,
     published_at: nowIso,
     source_kind: 'manual',
     source_weight: 1.0,
@@ -424,15 +454,18 @@ export async function ingestManualNewsLink(
 
   const clusterDraft: NewsClusterDraft = {
     id: clusterId,
+    region: detectedRegion,
     primary_title: title,
     primary_media_type: mediaType,
     hero_image_url: thumbnailUrl,
     video_embed_url: embedUrl,
+    media_images: extractedImages.length > 0 ? extractedImages : undefined,
+    media_videos: extractedVideos.length > 0 ? extractedVideos : undefined,
     items: [clusterItem],
     vn_matches: [],
     vn_match_count: 0,
     intl_heat_score: 65,
-    vn_gap_estimate: 65,
+    vn_gap_estimate: detectedRegion === 'vn' ? 0 : 65,
     trust_level: 'rumor',
     is_ai_slop_media: false,
     has_manual_item: true,
@@ -442,9 +475,11 @@ export async function ingestManualNewsLink(
         url: canonicalUrl,
         source_id: sourceId,
         kind: 'manual',
+        region: detectedRegion,
       },
     ],
   };
+  const resolvedFormat = resolveContentFormat(clusterDraft);
 
   const isSocialEmpty =
     (platform === 'facebook' || platform === 'x') && !pastedText && !titleHint;
@@ -499,11 +534,12 @@ export async function ingestManualNewsLink(
         id, source_id, external_id, url, canonical_url, title, summary_raw,
         media_type, thumbnail_url, embed_url, engagement_score, region,
         published_at, fetched_at, cluster_id, is_manual
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'intl', ?, ?, ?, 1)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 1)
       ON CONFLICT(url) DO UPDATE SET
         title = excluded.title,
         summary_raw = excluded.summary_raw,
         media_type = excluded.media_type,
+        region = excluded.region,
         thumbnail_url = COALESCE(excluded.thumbnail_url, news_items.thumbnail_url),
         embed_url = COALESCE(excluded.embed_url, news_items.embed_url),
         fetched_at = excluded.fetched_at,
@@ -520,6 +556,7 @@ export async function ingestManualNewsLink(
       mediaType,
       thumbnailUrl,
       embedUrl,
+      detectedRegion,
       nowIso,
       nowIso,
       clusterId,
@@ -527,13 +564,15 @@ export async function ingestManualNewsLink(
 
     db.prepare(`
       INSERT INTO news_clusters (
-        id, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
+        id, region, headline_vi, summary_vi, detail_vi, takeaway_vi, category, trust_level,
         importance_score, vn_gap_estimate, safety_ok, is_ai_slop_media,
         primary_media_type, hero_image_url, video_embed_url, source_links_json,
         status, is_interest, submitted_via, key_points_json, opportunities_json,
+        tags_json, media_images_json, media_videos_json, editorial_profile,
         expires_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'rumor', ?, ?, ?, 0, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'rumor', ?, ?, ?, 0, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
+        region = excluded.region,
         headline_vi = excluded.headline_vi,
         summary_vi = excluded.summary_vi,
         detail_vi = excluded.detail_vi,
@@ -550,17 +589,22 @@ export async function ingestManualNewsLink(
         submitted_via = COALESCE(excluded.submitted_via, news_clusters.submitted_via),
         key_points_json = COALESCE(excluded.key_points_json, news_clusters.key_points_json),
         opportunities_json = COALESCE(excluded.opportunities_json, news_clusters.opportunities_json),
+        tags_json = COALESCE(excluded.tags_json, news_clusters.tags_json),
+        media_images_json = COALESCE(excluded.media_images_json, news_clusters.media_images_json),
+        media_videos_json = COALESCE(excluded.media_videos_json, news_clusters.media_videos_json),
+        editorial_profile = COALESCE(excluded.editorial_profile, news_clusters.editorial_profile),
         expires_at = excluded.expires_at,
         updated_at = excluded.updated_at
     `).run(
       clusterId,
+      detectedRegion,
       summary.headline_vi,
       summary.summary_vi,
       summary.detail_vi || summary.summary_vi,
       summary.takeaway_vi,
       summary.category,
       summary.importance_score,
-      65,
+      detectedRegion === 'vn' ? 0 : 65,
       summary.safety_ok ? 1 : 0,
       mediaType,
       thumbnailUrl,
@@ -570,6 +614,10 @@ export async function ingestManualNewsLink(
       submittedVia,
       summary.diem_chinh?.length ? JSON.stringify(summary.diem_chinh) : null,
       summary.co_hoi_vi?.length ? JSON.stringify(summary.co_hoi_vi) : null,
+      summary.tags?.length ? JSON.stringify(summary.tags) : null,
+      extractedImages.length ? JSON.stringify(extractedImages) : null,
+      extractedVideos.length ? JSON.stringify(extractedVideos) : null,
+      resolvedFormat.editorialProfile,
       expiresAtIso,
       nowIso,
       nowIso,

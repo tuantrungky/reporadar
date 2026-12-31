@@ -68,7 +68,7 @@ import {
   getNewsSyncStatus,
   requestNewsSyncStop,
 } from './scheduler.js';
-import { formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
+import { buildSummarizeOptionsFromConfig, formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
 import { buildSafeFtsQuery } from './knowledge-search.js';
 
 export interface NewsRouterDeps {
@@ -1003,13 +1003,7 @@ export function createNewsRouter(
       youtubeTranscriptFound = Boolean(enrichRes?.youtubeTranscriptFound);
     }
     const summarizer = deps.clusterSummarizer ?? summarizeNewsClusterWithStrata;
-    const sumRes = await summarizer(draft, {
-      baseUrl: effective.strataBaseUrl,
-      model: effective.strataModel,
-      readTimeoutMs: effective.strataReadTimeoutMs,
-      maxTokens: effective.strataMaxTokens,
-      signal,
-    });
+    const sumRes = await summarizer(draft, buildSummarizeOptionsFromConfig(effective, { signal }));
     if (signal?.aborted) {
       return { notFound: false as const, cancelled: true as const };
     }
@@ -1680,12 +1674,7 @@ export function createNewsRouter(
         {
           fetchOptions,
           clusterSummarizer: deps.clusterSummarizer,
-          summarizeOptions: {
-            baseUrl: effective.strataBaseUrl,
-            model: effective.strataModel,
-            readTimeoutMs: effective.strataReadTimeoutMs,
-            maxTokens: effective.strataMaxTokens,
-          },
+          summarizeOptions: buildSummarizeOptionsFromConfig(effective),
         },
       );
 
@@ -2038,13 +2027,10 @@ export function createNewsRouter(
             forceRefreshMedia: true,
           }).catch(() => {});
         }
-        const sumRes = await summarizer(draft, {
-          baseUrl: effective.strataBaseUrl,
-          model: effective.strataModel,
-          readTimeoutMs: effective.strataReadTimeoutMs,
-          maxTokens: effective.strataMaxTokens,
-          signal: c.req.raw.signal,
-        });
+        const sumRes = await summarizer(
+          draft,
+          buildSummarizeOptionsFromConfig(effective, { signal: c.req.raw.signal }),
+        );
         const summary: NewsClusterSummary = sumRes.summary;
         const promotedStatus: NewsClusterStatus = summary.safety_ok ? 'published' : 'hidden';
 

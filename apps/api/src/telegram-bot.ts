@@ -51,7 +51,12 @@ import {
   startNewsScheduler,
   startSyncScheduler,
 } from './scheduler.js';
-import { formatCronScheduleTimes, getEffectiveConfig, updateSettings } from './settings.js';
+import {
+  buildSummarizeOptionsFromConfig,
+  formatCronScheduleTimes,
+  getEffectiveConfig,
+  updateSettings,
+} from './settings.js';
 
 const START_HELP_TEXT = [
   'T-Radar Bot — Danh sách toàn bộ lệnh "/":',
@@ -1294,12 +1299,7 @@ export async function processTelegramUpdate(
         submittedVia: 'telegram',
       },
       {
-        summarizeOptions: {
-          baseUrl: effective.strataBaseUrl,
-          model: effective.strataModel,
-          readTimeoutMs: effective.strataReadTimeoutMs,
-          maxTokens: effective.strataMaxTokens,
-        },
+        summarizeOptions: buildSummarizeOptionsFromConfig(effective),
         ...deps.ingestDeps,
       },
     );

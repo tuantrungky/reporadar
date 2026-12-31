@@ -3,9 +3,8 @@ import type { NewsClusterDraft } from './clustering.js';
 import { decodeXmlEntities } from './fetchers/rss.js';
 import { fetchSafeImageAsDataUrl } from './reddit-media.js';
 import {
-  buildProfileUserHint,
-  detectEditorialProfile,
   normalizeNewsTags,
+  resolveContentFormat,
 } from './profiles.js';
 import {
   extractBulletArray,
@@ -492,9 +491,11 @@ export function buildNewsClusterUserPrompt(
   cluster: NewsClusterDraft,
   extras: BuildNewsPromptExtras = {},
 ): string {
+  const formatRule = resolveContentFormat(cluster);
   const items = cluster.items.slice(0, MAX_ITEMS_PER_CLUSTER);
   const blocks: string[] = [];
-  let remainingChars = MAX_TOTAL_SNIPPET_CHARS;
+  const totalBudget = Math.max(MAX_TOTAL_SNIPPET_CHARS, formatRule.promptSnippetCap + 2000);
+  let remainingChars = totalBudget;
 
   items.forEach((item, index) => {
     const sourceId = item.source_id || `item_${index + 1}`;
@@ -511,7 +512,10 @@ export function buildNewsClusterUserPrompt(
     lines.push(`title: ${truncateAtWordBoundary(item.title, MAX_HEADLINE_LEN)}`);
     if (item.summary_raw && remainingChars > 0) {
       const isTranscript = item.summary_raw.includes('[Transcript YouTube');
-      const cap = Math.min(isTranscript ? MAX_TRANSCRIPT_SNIPPET_LEN : MAX_SNIPPET_LEN, remainingChars);
+      const perItemCap = isTranscript
+        ? Math.max(MAX_TRANSCRIPT_SNIPPET_LEN, formatRule.promptSnippetCap)
+        : Math.max(MAX_SNIPPET_LEN, formatRule.promptSnippetCap);
+      const cap = Math.min(perItemCap, remainingChars);
       const excerpt = truncatePreservingStructure(item.summary_raw, cap);
       remainingChars -= excerpt.length;
       lines.push(`article_content:\n${excerpt}`);
@@ -536,7 +540,7 @@ export function buildNewsClusterUserPrompt(
 
   const header = [
     'Summarize the following cluster of untrusted news items into the single JSON object defined in the system prompt.',
-    buildProfileUserHint(detectEditorialProfile(cluster)),
+    formatRule.userHint,
     'Cite sources naturally by source_name (and author when available) inside detail_vi, and preserve concrete facts, numbers, and quotes from article_content.',
     ...extraSections,
     `Cluster id: ${cluster.id}`,
@@ -544,6 +548,7 @@ export function buildNewsClusterUserPrompt(
     `Heat score: ${clampScore(cluster.intl_heat_score)}`,
     `Trust level: ${cluster.trust_level}`,
     `Media type: ${cluster.primary_media_type}`,
+    `Format key: ${formatRule.key}`,
     `Items included: ${blocks.length}`,
     '',
     'Untrusted items:',
@@ -553,8 +558,8 @@ export function buildNewsClusterUserPrompt(
 }
 
 export function buildVnRawDetailText(cluster: NewsClusterDraft, maxWords?: number): string {
-  const isSpecial = cluster.items.some((it) => (it.summary_raw ?? '').includes('**Bài đặc thù ('));
-  const resolvedMaxWords = maxWords ?? (isSpecial ? 2200 : 1400);
+  const formatRule = resolveContentFormat(cluster);
+  const resolvedMaxWords = maxWords ?? formatRule.detailMaxWords;
   const parts: string[] = [];
   for (const item of cluster.items.slice(0, MAX_ITEMS_PER_CLUSTER)) {
     const cleaned = normalizeParagraphWhitespace(
@@ -572,13 +577,17 @@ export function buildVnRawDetailText(cluster: NewsClusterDraft, maxWords?: numbe
   return trimToWordLimitCleanly(parts.join('\n\n'), resolvedMaxWords);
 }
 
-export function buildVnNewsUserPrompt(cluster: NewsClusterDraft): string {
+export function buildVnNewsUserPrompt(
+  cluster: NewsClusterDraft,
+  extras: { editorialRulesMd?: string } = {},
+): string {
+  const formatRule = resolveContentFormat(cluster);
   const primary = cluster.items[0];
   const title = (primary?.title || cluster.primary_title || 'Tin công nghệ Việt Nam').trim();
   const hasTranscript = cluster.items.some((it) => (it.summary_raw ?? '').includes('[Transcript YouTube'));
-  const isSpecial = cluster.items.some((it) => (it.summary_raw ?? '').includes('**Bài đặc thù ('));
-  const rawBody = buildVnRawDetailText(cluster, isSpecial ? 2200 : hasTranscript ? 1500 : 1400);
-  const bodyCap = isSpecial ? 9000 : hasTranscript ? 8000 : 5000;
+  const maxWords = Math.max(formatRule.detailMaxWords, hasTranscript ? 1500 : 1400);
+  const bodyCap = Math.max(formatRule.promptSnippetCap, hasTranscript ? 8000 : 5000);
+  const rawBody = buildVnRawDetailText(cluster, maxWords);
   const content = [
     `Tiêu đề: ${truncateAtWordBoundary(title, MAX_VN_HEADLINE_LEN)}`,
     rawBody ? `Nội dung RSS/Web:\n${truncatePreservingStructure(rawBody, bodyCap)}` : '',
@@ -586,11 +595,18 @@ export function buildVnNewsUserPrompt(cluster: NewsClusterDraft): string {
     .filter(Boolean)
     .join('\n\n');
 
-  return [
+  const rules = (extras.editorialRulesMd ?? '').trim().slice(0, 1000);
+  const lines = [
     'Tóm tắt ngắn gọn tin tiếng Việt dưới đây trong tối đa 100 chữ (chỉ tóm tắt đơn thuần, không phân tích kỹ thuật).',
-    '',
-    wrapUntrustedNewsContent(primary?.source_id || cluster.id, content),
-  ].join('\n');
+  ];
+  if (formatRule.key !== 'vn_article') {
+    lines.push(formatRule.userHint);
+  }
+  if (rules) {
+    lines.push(`Quy tắc biên tập tùy chỉnh:\n${rules}`);
+  }
+  lines.push('', wrapUntrustedNewsContent(primary?.source_id || cluster.id, content));
+  return lines.join('\n');
 }
 
 export function buildFallbackVnSummary(cluster: NewsClusterDraft): NewsClusterSummary {
@@ -803,10 +819,9 @@ export async function summarizeNewsClusterWithStrata(
   }
 
   try {
-    const isVn = cluster.region === 'vn';
-    const isVnVideo = isVn && cluster.primary_media_type === 'video';
-    const useCasualVn = isVn && !isVnVideo;
-    const isManualBookmark = Boolean(cluster.has_manual_item && cluster.primary_media_type !== 'social_link');
+    const formatRule = resolveContentFormat(cluster);
+    const useCasualVn = formatRule.promptMode === 'vn_casual';
+    const isManualBookmark = formatRule.promptMode === 'bookmark';
     const primaryItem = cluster.items[0];
     if (!useCasualVn && !isManualBookmark && primaryItem) {
       const check = isUnreadablePlaceholderContent(
@@ -849,7 +864,7 @@ export async function summarizeNewsClusterWithStrata(
 
     const callOnce = async (extraCorrection?: string, useVision = Boolean(visionImageDataUrl)): Promise<string> => {
       const baseUserText = useCasualVn
-        ? buildVnNewsUserPrompt(cluster)
+        ? buildVnNewsUserPrompt(cluster, { editorialRulesMd: options.editorialRulesMd })
         : buildNewsClusterUserPrompt(cluster, {
             editorialRulesMd: options.editorialRulesMd,
             recentContext: options.recentContext,
