@@ -102,6 +102,7 @@ import {
 } from './scheduler.js';
 import { startTelegramIngestBot } from './telegram-bot.js';
 import {
+  buildScrubSecretsFromConfig,
   buildUiPolicyFromConfig,
   discoverStrataModels,
   formatCronScheduleTimes,
@@ -1065,14 +1066,7 @@ export function createApiRouter(
         ? ['repo', 'news', 'weekly', 'ui_policy']
         : Array.from(new Set(parsed.data.targets));
 
-    const extraSecrets = [
-      effective.githubToken,
-      effective.agentBridgeToken,
-      effective.webhookUrl,
-      effective.authPass,
-      effective.vercelPublishToken,
-      effective.telegramBotToken ?? '',
-    ];
+    const extraSecrets = buildScrubSecretsFromConfig(effective);
 
     const results: {
       repo?: { ok: boolean; edition_date?: string; error?: string; telegram_sent?: boolean };
@@ -1221,14 +1215,7 @@ export function createApiRouter(
       tz: effective.tz,
       scheduleTimes: formatCronScheduleTimes(effective.syncCron),
       uiFlags: buildUiPolicyFromConfig(effective),
-      extraSecrets: [
-        effective.githubToken,
-        effective.agentBridgeToken,
-        effective.webhookUrl,
-        effective.authPass,
-        effective.vercelPublishToken,
-        effective.telegramBotToken ?? '',
-      ],
+      extraSecrets: buildScrubSecretsFromConfig(effective),
     });
 
     if (format === 'md') {
@@ -1271,14 +1258,7 @@ export function createApiRouter(
       tz: effective.tz,
       scheduleTimes: formatCronScheduleTimes(effective.syncCron),
       uiFlags: buildUiPolicyFromConfig(effective),
-      extraSecrets: [
-        effective.githubToken,
-        effective.agentBridgeToken,
-        effective.webhookUrl,
-        effective.authPass,
-        effective.vercelPublishToken,
-        effective.telegramBotToken ?? '',
-      ],
+      extraSecrets: buildScrubSecretsFromConfig(effective),
     });
     const res = await publishSnapshotToVercel(
       snapshot,

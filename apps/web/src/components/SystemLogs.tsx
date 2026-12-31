@@ -231,6 +231,7 @@ export function SystemLogs({
   useEffect(() => {
     let alive = true;
     const poll = () => {
+      if (document.hidden) return;
       fetchNewsStatus()
         .then((s) => {
           if (alive) setNewsStatus(s);
@@ -255,11 +256,16 @@ export function SystemLogs({
         })
         .catch(() => {});
     };
+    const onVisibilityChange = () => {
+      if (!document.hidden) poll();
+    };
     poll();
     const timer = window.setInterval(poll, 2500);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 

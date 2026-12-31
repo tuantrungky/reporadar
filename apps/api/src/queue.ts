@@ -14,6 +14,7 @@ import {
 } from '../../../worker/schemas.js';
 import type { AppConfig } from './config.js';
 import {
+  buildScrubSecretsFromConfig,
   formatCronScheduleTimes,
   getEffectiveConfig,
   maybeSendTelegramBroadcast,
@@ -284,14 +285,7 @@ async function runQueueLoop(db: Database.Database, baseConfig: AppConfig): Promi
             const snapshot = buildPublicDigestSnapshot(db, {
               tz: effective.tz,
               scheduleTimes: formatCronScheduleTimes(effective.syncCron),
-              extraSecrets: [
-                effective.githubToken,
-                effective.agentBridgeToken,
-                effective.webhookUrl,
-                effective.authPass,
-                effective.vercelPublishToken,
-                effective.telegramBotToken ?? '',
-              ],
+              extraSecrets: buildScrubSecretsFromConfig(effective),
             });
             const pubRes = await publishSnapshotToVercel(
               snapshot,

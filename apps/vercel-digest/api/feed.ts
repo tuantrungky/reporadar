@@ -1,21 +1,10 @@
+import { resolveSafeOrigin } from './_lib/origin.js';
 import { escapeXml, renderJsonFeed, renderRssFeedXml } from './_lib/rss.js';
 import { PublicDigestSnapshotSchema } from './_lib/schema.js';
 import { readStorageJson, readStorageText } from './_lib/storage.js';
 
-function getOrigin(request: Request): string {
-  try {
-    const url = new URL(request.url);
-    const proto = request.headers.get('x-forwarded-proto') || url.protocol.replace(/:$/, '') || 'https';
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host;
-    if (host) return `${proto}://${host}`;
-    return url.origin;
-  } catch {
-    return 'https://reporadar.vercel.app';
-  }
-}
-
 export async function GET(request: Request): Promise<Response> {
-  const baseUrl = getOrigin(request);
+  const baseUrl = resolveSafeOrigin(request);
   const url = new URL(request.url);
   const format = (url.searchParams.get('format') || '').trim().toLowerCase();
 

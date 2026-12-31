@@ -372,11 +372,11 @@ export async function ingestManualNewsLink(
     } catch (err) {
       if (isBlockingFetchError(err)) throw err;
     }
-    if (videoId && deps.fetchOptions?.fetchImpl) {
+    if (videoId) {
       try {
         const transcript = await fetchYoutubeTranscript(videoId, {
-          fetchImpl: deps.fetchOptions.fetchImpl,
-          dnsLookup: deps.fetchOptions.dnsLookup,
+          fetchImpl: deps.fetchOptions?.fetchImpl,
+          dnsLookup: deps.fetchOptions?.dnsLookup,
         });
         if (transcript?.transcript) {
           bodyExcerpt = [

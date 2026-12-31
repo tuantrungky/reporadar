@@ -68,7 +68,12 @@ import {
   getNewsSyncStatus,
   requestNewsSyncStop,
 } from './scheduler.js';
-import { buildSummarizeOptionsFromConfig, formatCronScheduleTimes, getEffectiveConfig } from './settings.js';
+import {
+  buildScrubSecretsFromConfig,
+  buildSummarizeOptionsFromConfig,
+  formatCronScheduleTimes,
+  getEffectiveConfig,
+} from './settings.js';
 import { buildSafeFtsQuery } from './knowledge-search.js';
 
 export interface NewsRouterDeps {
@@ -1612,14 +1617,7 @@ export function createNewsRouter(
     const snapshot = buildPublicNewsSnapshot(db, {
       tz: effective.tz,
       scheduleTimes: formatCronScheduleTimes(effective.newsCron ?? '30 5 * * *; 1 15 * * *'),
-      extraSecrets: [
-        effective.githubToken,
-        effective.agentBridgeToken,
-        effective.webhookUrl,
-        effective.authPass,
-        effective.vercelPublishToken,
-        effective.telegramBotToken ?? '',
-      ],
+      extraSecrets: buildScrubSecretsFromConfig(effective),
     });
 
     const pubRes = await publishNewsSnapshotToVercel(
@@ -1689,14 +1687,7 @@ export function createNewsRouter(
           const snapshot = buildPublicNewsSnapshot(db, {
             tz: effective.tz,
             scheduleTimes: [],
-            extraSecrets: [
-              effective.githubToken,
-              effective.agentBridgeToken,
-              effective.webhookUrl,
-              effective.authPass,
-              effective.vercelPublishToken,
-              effective.telegramBotToken ?? '',
-            ],
+            extraSecrets: buildScrubSecretsFromConfig(effective),
           });
           const pubRes = await publishNewsSnapshotToVercel(
             snapshot,
@@ -2117,14 +2108,7 @@ export function createNewsRouter(
         const snapshot = buildPublicNewsSnapshot(db, {
           tz: effective.tz,
           scheduleTimes: [],
-          extraSecrets: [
-            effective.githubToken,
-            effective.agentBridgeToken,
-            effective.webhookUrl,
-            effective.authPass,
-            effective.vercelPublishToken,
-            effective.telegramBotToken ?? '',
-          ],
+          extraSecrets: buildScrubSecretsFromConfig(effective),
         });
         const pubRes = await publishNewsSnapshotToVercel(
           snapshot,

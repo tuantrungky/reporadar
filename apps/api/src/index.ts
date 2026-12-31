@@ -99,7 +99,7 @@ if (isDirectRun) {
   startWeeklyInfographicScheduler(db, config);
   startTelegramIngestBot(db, config);
   console.log(
-    `GoodAIList Daily Radar API listening on http://${config.webBindIp}:${config.webPort} (bridge=${config.bridgeMode}, auth=${config.authMode}, cron=${config.syncCron})`,
+    `T-Radar API listening on http://${config.webBindIp}:${config.webPort} (bridge=${config.bridgeMode}, auth=${config.authMode}, cron=${config.syncCron})`,
   );
   serve({
     fetch: app.fetch,

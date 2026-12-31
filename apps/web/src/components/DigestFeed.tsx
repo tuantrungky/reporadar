@@ -29,7 +29,6 @@ import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import { WeeklySectionSlot } from './weekly/WeeklySectionSlot';
 import {
   fetchDigest,
-  publishDigestToVercel,
   refreshDigestImages,
   trackDirectoryRepo,
   updateRepoStatus,
@@ -220,7 +219,6 @@ export function DigestFeed({
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshingImages, setRefreshingImages] = useState(false);
-  const [publishing, setPublishing] = useState(false);
   const [imageNotice, setImageNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pendingRepos, setPendingRepos] = useState<Record<string, boolean>>({});
@@ -270,26 +268,6 @@ export function DigestFeed({
       setErrorMsg(err instanceof Error ? err.message : 'Không tải được ảnh README.');
     } finally {
       setRefreshingImages(false);
-    }
-  };
-
-  const handlePublishVercel = async () => {
-    setPublishing(true);
-    setImageNotice(null);
-    setErrorMsg(null);
-    try {
-      const res = await publishDigestToVercel();
-      if (res.ok) {
-        setImageNotice(
-          `Đã xuất bản ấn bản ${res.edition_date ?? ''} lên Vercel Blob thành công.`,
-        );
-      } else {
-        setErrorMsg(res.error ?? 'Chưa xuất bản được lên Vercel.');
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi khi xuất bản lên Vercel.');
-    } finally {
-      setPublishing(false);
     }
   };
 

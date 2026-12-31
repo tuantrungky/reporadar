@@ -98,28 +98,56 @@ export function resetEngagementRateLimitsForTests(): void {
   commentRateHits.clear();
 }
 
-function normalizeMsg(s: string): string {
+export function normalizeMsg(s: string): string {
   return s.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-function extractClientIp(request: Request): string {
+export function extractClientIp(request: Request): string {
   const forwarded = request.headers.get('x-forwarded-for');
   return (forwarded ? forwarded.split(',')[0]?.trim() : '') || 'unknown';
 }
 
-function checkRate(map: Map<string, number[]>, ip: string, windowMs: number, max: number, nowMs: number): boolean {
-  const prev = (map.get(ip) ?? []).filter((t) => nowMs - t < windowMs);
-  if (prev.length >= max) return false;
+export function checkBoundedRateLimit(
+  map: Map<string, number[]>,
+  ip: string,
+  windowMs: number,
+  max: number,
+  nowMs: number,
+  maxEntries = 2000,
+): boolean {
+  const existing = map.get(ip);
+  if (!existing && map.size >= maxEntries) {
+    for (const [k, timestamps] of map) {
+      if (timestamps.every((t) => nowMs - t >= windowMs)) {
+        map.delete(k);
+      }
+    }
+    while (map.size >= maxEntries) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  const prev = (existing ?? []).filter((t) => nowMs - t < windowMs);
+  if (prev.length >= max) {
+    if (prev.length === 0) map.delete(ip);
+    else map.set(ip, prev);
+    return false;
+  }
   prev.push(nowMs);
   map.set(ip, prev);
   return true;
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+export function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -319,7 +347,7 @@ async function writeStoredComments(
   }
 }
 
-async function readUiPolicySafe(deps: StorageDeps = {}): Promise<PublicUiPolicy | null> {
+export async function readUiPolicySafe(deps: StorageDeps = {}): Promise<PublicUiPolicy | null> {
   try {
     const raw = await readStorageJson('config/ui-policy.json', deps);
     if (!raw) return null;
@@ -427,7 +455,11 @@ export async function handleEngageGet(
   const prevPeriod = previousPeriod(period);
   const upstash = shouldUseUpstash(deps);
   if (upstash) {
-    return handleEngageGetUpstash(upstash, itemId, itemType, period, prevPeriod, fetchFn);
+    try {
+      return await handleEngageGetUpstash(upstash, itemId, itemType, period, prevPeriod, fetchFn);
+    } catch {
+      return jsonResponse({ ok: false, error: 'Tạm thời không kết nối được kho lưu trữ.' }, 503);
+    }
   }
 
   if (!hasAnyStorageConfigured(deps)) {
@@ -480,7 +512,7 @@ export async function handleEngagePost(
 
   if (!deps.skipRateLimit) {
     const ip = extractClientIp(request);
-    if (!checkRate(engageRateHits, ip, ENGAGE_RATE_WINDOW_MS, ENGAGE_RATE_MAX, nowMs)) {
+    if (!checkBoundedRateLimit(engageRateHits, ip, ENGAGE_RATE_WINDOW_MS, ENGAGE_RATE_MAX, nowMs)) {
       return jsonResponse(
         { ok: false, error: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.' },
         429,
@@ -509,54 +541,58 @@ export async function handleEngagePost(
   const upstash = shouldUseUpstash(deps);
 
   if (upstash) {
-    const hKey = engHashKey(period, item_type, item_id);
-    const metaFields: Array<string | number> = [
-      'HSET',
-      hKey,
-      'item_id',
-      item_id,
-      'item_type',
-      item_type,
-      'updated_at',
-      nowIso,
-    ];
-    if (title) metaFields.push('title', title);
-    if (category) metaFields.push('category', category);
+    try {
+      const hKey = engHashKey(period, item_type, item_id);
+      const metaFields: Array<string | number> = [
+        'HSET',
+        hKey,
+        'item_id',
+        item_id,
+        'item_type',
+        item_type,
+        'updated_at',
+        nowIso,
+      ];
+      if (title) metaFields.push('title', title);
+      if (category) metaFields.push('category', category);
 
-    const commands: Array<Array<string | number>> = [metaFields];
-    if (action === 'view') commands.push(['HINCRBY', hKey, 'views', 1]);
-    else if (action === 'like') commands.push(['HINCRBY', hKey, 'likes', 1]);
-    else if (action === 'unlike') commands.push(['HINCRBY', hKey, 'likes', -1]);
-    else if (action === 'share') commands.push(['HINCRBY', hKey, 'shares', 1]);
-    else if (action === 'save') commands.push(['HINCRBY', hKey, 'saves', 1]);
+      const commands: Array<Array<string | number>> = [metaFields];
+      if (action === 'view') commands.push(['HINCRBY', hKey, 'views', 1]);
+      else if (action === 'like') commands.push(['HINCRBY', hKey, 'likes', 1]);
+      else if (action === 'unlike') commands.push(['HINCRBY', hKey, 'likes', -1]);
+      else if (action === 'share') commands.push(['HINCRBY', hKey, 'shares', 1]);
+      else if (action === 'save') commands.push(['HINCRBY', hKey, 'saves', 1]);
 
-    commands.push(
-      ['SADD', engItemsSetKey(period), itemKey(item_type, item_id)],
-      ['SADD', ENG_PERIODS_KEY, period],
-      ['HGETALL', hKey],
-    );
+      commands.push(
+        ['SADD', engItemsSetKey(period), itemKey(item_type, item_id)],
+        ['SADD', ENG_PERIODS_KEY, period],
+        ['HGETALL', hKey],
+      );
 
-    const results = await upstashPipeline(upstash, commands, fetchFn);
-    const latestHash = parseHashResult(results[results.length - 1]?.result);
-    const rawLikes = Number.parseInt(latestHash.likes ?? '0', 10);
-    if (action === 'unlike' && Number.isFinite(rawLikes) && rawLikes < 0) {
-      await upstashCommand(upstash, ['HSET', hKey, 'likes', 0], fetchFn).catch(() => {});
-      latestHash.likes = '0';
+      const results = await upstashPipeline(upstash, commands, fetchFn);
+      const latestHash = parseHashResult(results[results.length - 1]?.result);
+      const rawLikes = Number.parseInt(latestHash.likes ?? '0', 10);
+      if (action === 'unlike' && Number.isFinite(rawLikes) && rawLikes < 0) {
+        await upstashCommand(upstash, ['HSET', hKey, 'likes', 0], fetchFn).catch(() => {});
+        latestHash.likes = '0';
+      }
+
+      return jsonResponse({
+        ok: true,
+        period,
+        counts: {
+          views: toNonNegInt(latestHash.views),
+          likes: toNonNegInt(latestHash.likes),
+          shares: toNonNegInt(latestHash.shares),
+          saves: toNonNegInt(latestHash.saves),
+          comments_count: toNonNegInt(latestHash.comments_count),
+        },
+        saved_blob: true,
+        storage: 'upstash',
+      });
+    } catch {
+      return jsonResponse({ ok: false, error: 'Tạm thời không kết nối được kho lưu trữ.' }, 503);
     }
-
-    return jsonResponse({
-      ok: true,
-      period,
-      counts: {
-        views: toNonNegInt(latestHash.views),
-        likes: toNonNegInt(latestHash.likes),
-        shares: toNonNegInt(latestHash.shares),
-        saves: toNonNegInt(latestHash.saves),
-        comments_count: toNonNegInt(latestHash.comments_count),
-      },
-      saved_blob: true,
-      storage: 'upstash',
-    });
   }
 
   if (!hasAnyStorageConfigured(deps)) {
@@ -606,7 +642,7 @@ export async function handleCommentPost(
 
   if (!deps.skipRateLimit) {
     const ip = extractClientIp(request);
-    if (!checkRate(commentRateHits, ip, COMMENT_RATE_WINDOW_MS, COMMENT_RATE_MAX, nowMs)) {
+    if (!checkBoundedRateLimit(commentRateHits, ip, COMMENT_RATE_WINDOW_MS, COMMENT_RATE_MAX, nowMs)) {
       return jsonResponse(
         { ok: false, error: 'Bạn gửi bình luận quá nhanh (tối đa 3 bình luận / 15 phút).' },
         429,
@@ -807,65 +843,69 @@ export async function handleAdminSyncGet(
 
   const upstash = shouldUseUpstash(deps);
   if (upstash) {
-    const meta = await upstashPipeline(
-      upstash,
-      [
-        ['SMEMBERS', ENG_PERIODS_KEY],
-        ['SMEMBERS', engItemsSetKey(requestedPeriod)],
-        ['GET', docRedisKey(COMMENTS_BLOB_PATH)],
-      ],
-      fetchFn,
-    );
-
-    const periodSet = new Set<string>([currentPeriodVn(nowMs), requestedPeriod]);
-    const rawPeriods = meta[0]?.result;
-    if (Array.isArray(rawPeriods)) {
-      for (const p of rawPeriods) {
-        if (typeof p === 'string' && PERIOD_REGEX.test(p)) periodSet.add(p);
-      }
-    }
-    const periods = Array.from(periodSet).sort((a, b) => b.localeCompare(a));
-
-    const itemKeysRaw = Array.isArray(meta[1]?.result) ? (meta[1]!.result as string[]) : [];
-    const parsedPairs: Array<{ key: string; itemType: EngagementItemType; itemId: string }> = [];
-    for (const k of itemKeysRaw) {
-      if (typeof k !== 'string') continue;
-      const sep = k.indexOf(':');
-      if (sep <= 0) continue;
-      const itemType = k.slice(0, sep);
-      const itemId = k.slice(sep + 1);
-      if ((itemType === 'news' || itemType === 'repo') && itemId) {
-        parsedPairs.push({ key: k, itemType, itemId });
-      }
-    }
-
-    const items: Record<string, ItemEngagementStats> = {};
-    if (parsedPairs.length > 0) {
-      const hashResults = await upstashPipeline(
+    try {
+      const meta = await upstashPipeline(
         upstash,
-        parsedPairs.map((pair) => ['HGETALL', engHashKey(requestedPeriod, pair.itemType, pair.itemId)]),
+        [
+          ['SMEMBERS', ENG_PERIODS_KEY],
+          ['SMEMBERS', engItemsSetKey(requestedPeriod)],
+          ['GET', docRedisKey(COMMENTS_BLOB_PATH)],
+        ],
         fetchFn,
       );
-      parsedPairs.forEach((pair, idx) => {
-        const hash = parseHashResult(hashResults[idx]?.result);
-        if (Object.keys(hash).length > 0) {
-          items[pair.key] = hashToItemStats(hash, pair.itemId, pair.itemType, nowIso);
-        }
-      });
-    }
 
-    const comments = parseCommentsRaw(meta[2]?.result);
-    return jsonResponse({
-      ok: true,
-      period: requestedPeriod,
-      periods,
-      engagement: {
+      const periodSet = new Set<string>([currentPeriodVn(nowMs), requestedPeriod]);
+      const rawPeriods = meta[0]?.result;
+      if (Array.isArray(rawPeriods)) {
+        for (const p of rawPeriods) {
+          if (typeof p === 'string' && PERIOD_REGEX.test(p)) periodSet.add(p);
+        }
+      }
+      const periods = Array.from(periodSet).sort((a, b) => b.localeCompare(a));
+
+      const itemKeysRaw = Array.isArray(meta[1]?.result) ? (meta[1]!.result as string[]) : [];
+      const parsedPairs: Array<{ key: string; itemType: EngagementItemType; itemId: string }> = [];
+      for (const k of itemKeysRaw) {
+        if (typeof k !== 'string') continue;
+        const sep = k.indexOf(':');
+        if (sep <= 0) continue;
+        const itemType = k.slice(0, sep);
+        const itemId = k.slice(sep + 1);
+        if ((itemType === 'news' || itemType === 'repo') && itemId) {
+          parsedPairs.push({ key: k, itemType, itemId });
+        }
+      }
+
+      const items: Record<string, ItemEngagementStats> = {};
+      if (parsedPairs.length > 0) {
+        const hashResults = await upstashPipeline(
+          upstash,
+          parsedPairs.map((pair) => ['HGETALL', engHashKey(requestedPeriod, pair.itemType, pair.itemId)]),
+          fetchFn,
+        );
+        parsedPairs.forEach((pair, idx) => {
+          const hash = parseHashResult(hashResults[idx]?.result);
+          if (Object.keys(hash).length > 0) {
+            items[pair.key] = hashToItemStats(hash, pair.itemId, pair.itemType, nowIso);
+          }
+        });
+      }
+
+      const comments = parseCommentsRaw(meta[2]?.result);
+      return jsonResponse({
+        ok: true,
         period: requestedPeriod,
-        updated_at: nowIso,
-        items,
-      },
-      comments,
-    });
+        periods,
+        engagement: {
+          period: requestedPeriod,
+          updated_at: nowIso,
+          items,
+        },
+        comments,
+      });
+    } catch {
+      return jsonResponse({ ok: false, error: 'Tạm thời không kết nối được kho lưu trữ.' }, 503);
+    }
   }
 
   if (!hasAnyStorageConfigured(deps)) {
@@ -917,21 +957,65 @@ export async function handleModeratePost(
     );
   }
 
-  const nowIso = new Date(deps.nowMs ?? Date.now()).toISOString();
+  const nowMs = deps.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   if (!hasAnyStorageConfigured(deps)) {
     return jsonResponse({ ok: false, error: 'Storage chưa được cấu hình.' }, 503);
   }
 
+  const fetchFn = deps.fetchImpl ?? fetch;
   const comments = await readStoredComments(deps);
   const target = comments.find((c) => c.id === parsed.data.comment_id);
   if (!target) {
     return jsonResponse({ ok: false, error: 'Không tìm thấy bình luận.' }, 404);
   }
 
-  target.status = parsed.data.status;
+  const prevStatus = target.status;
+  const nextStatus = parsed.data.status;
+  target.status = nextStatus;
   target.updated_at = nowIso;
 
   const savedOk = await writeStoredComments(comments, deps);
+  const delta =
+    prevStatus !== 'approved' && nextStatus === 'approved'
+      ? 1
+      : prevStatus === 'approved' && nextStatus !== 'approved'
+        ? -1
+        : 0;
+
+  if (savedOk && delta !== 0) {
+    const parsedCreatedMs = Date.parse(target.created_at);
+    const commentPeriod = currentPeriodVn(Number.isFinite(parsedCreatedMs) ? parsedCreatedMs : nowMs);
+    const upstash = shouldUseUpstash(deps);
+    if (upstash) {
+      try {
+        const hKey = engHashKey(commentPeriod, target.item_type, target.item_id);
+        const nextVal = await upstashCommand<number>(
+          upstash,
+          ['HINCRBY', hKey, 'comments_count', delta],
+          fetchFn,
+        );
+        if (delta < 0 && Number(nextVal) < 0) {
+          await upstashCommand(upstash, ['HSET', hKey, 'comments_count', 0], fetchFn).catch(() => {});
+        }
+      } catch {
+        return jsonResponse({ ok: false, error: 'Tạm thời không kết nối được kho lưu trữ.' }, 503);
+      }
+    } else {
+      const monthly = await readMonthlyEngagement(commentPeriod, deps, nowIso);
+      const stats = ensureItemStats(
+        monthly,
+        target.item_id,
+        target.item_type,
+        nowIso,
+        target.item_title || undefined,
+      );
+      stats.comments_count = Math.max(0, stats.comments_count + delta);
+      monthly.updated_at = nowIso;
+      await writeMonthlyEngagement(commentPeriod, monthly, deps);
+    }
+  }
+
   return jsonResponse({
     ok: savedOk,
     comment_id: target.id,

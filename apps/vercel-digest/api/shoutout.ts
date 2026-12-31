@@ -2,14 +2,19 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { safeCompareBearerToken } from './_lib/auth.js';
 import {
+  checkBoundedRateLimit,
+  escapeHtml,
+  extractClientIp,
   handleAdminSyncGet,
   handleCommentPost,
   handleEngageGet,
   handleEngagePost,
   handleModeratePost,
+  jsonResponse,
+  normalizeMsg,
+  readUiPolicySafe,
   type EngagementDeps,
 } from './_lib/engagement.js';
-import { PublicUiPolicySchema, type PublicUiPolicy } from './_lib/schema.js';
 import {
   hasAnyStorageConfigured,
   readStorageJson,
@@ -43,50 +48,12 @@ const DEDUPE_WINDOW_MS = 30 * 60_000;
 const TELEGRAM_COOLDOWN_MS = 20_000;
 const rateHits = new Map<string, number[]>();
 
-function normalizeMsg(s: string): string {
-  return s.toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
-function checkRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const prev = (rateHits.get(ip) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (prev.length >= RATE_MAX) return false;
-  prev.push(now);
-  rateHits.set(ip, prev);
-  return true;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8' },
-  });
-}
-
 async function readStoredShoutouts(deps: StorageDeps = {}): Promise<StoredShoutout[]> {
   try {
     const data = await readStorageJson('shoutouts/latest.json', deps);
     return Array.isArray(data) ? (data as StoredShoutout[]) : [];
   } catch {
     return [];
-  }
-}
-
-async function readUiPolicy(deps: StorageDeps = {}): Promise<PublicUiPolicy | null> {
-  try {
-    const raw = await readStorageJson('config/ui-policy.json', deps);
-    if (!raw) return null;
-    const parsed = PublicUiPolicySchema.safeParse(raw);
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
   }
 }
 
@@ -101,10 +68,10 @@ export async function handleShoutoutGet(
 
   const env = deps.env ?? process.env;
   if (!safeCompareBearerToken(request.headers.get('authorization'), env.PUBLISH_TOKEN)) {
-    return json({ ok: false, error: 'Unauthorized' }, 401);
+    return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
   }
   const items = await readStoredShoutouts(deps);
-  return json({ ok: true, items, total: items.length });
+  return jsonResponse({ ok: true, items, total: items.length });
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -119,18 +86,12 @@ export async function handleShoutoutPost(
   const fetchFn = deps.fetchImpl ?? fetch;
 
   if (!deps.skipRateLimit) {
-    const forwarded = request.headers.get('x-forwarded-for');
-    const ip = (forwarded ? forwarded.split(',')[0]?.trim() : '') || 'unknown';
-    if (!checkRateLimit(ip)) {
-      return new Response(
-        JSON.stringify({ ok: false, error: 'Bạn gửi quá nhanh. Vui lòng thử lại sau ít phút.' }),
-        {
-          status: 429,
-          headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Retry-After': '900',
-          },
-        },
+    const ip = extractClientIp(request);
+    if (!checkBoundedRateLimit(rateHits, ip, RATE_WINDOW_MS, RATE_MAX, Date.now())) {
+      return jsonResponse(
+        { ok: false, error: 'Bạn gửi quá nhanh. Vui lòng thử lại sau ít phút.' },
+        429,
+        { 'Retry-After': '900' },
       );
     }
   }
@@ -139,35 +100,35 @@ export async function handleShoutoutPost(
   try {
     raw = await request.json();
   } catch {
-    return json({ ok: false, error: 'Invalid JSON body' }, 400);
+    return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
   }
 
   const parsed = ShoutoutSchema.safeParse(raw);
   if (!parsed.success) {
-    return json(
+    return jsonResponse(
       { ok: false, error: parsed.error.issues[0]?.message || 'Nội dung không hợp lệ.' },
       400,
     );
   }
 
   if (parsed.data.website && parsed.data.website.trim().length > 0) {
-    return json({ ok: true, id: 'ignored', saved_blob: false, telegram_sent: false });
+    return jsonResponse({ ok: true, id: 'ignored', saved_blob: false, telegram_sent: false });
   }
 
   const trimmedMessage = parsed.data.message.trim();
   const urlCount = (trimmedMessage.match(/(?:https?:\/\/|t\.me\/)/gi) ?? []).length;
   if (urlCount > 1) {
-    return json({ ok: false, error: 'Góp ý không được chứa quá 1 liên kết.' }, 400);
+    return jsonResponse({ ok: false, error: 'Góp ý không được chứa quá 1 liên kết.' }, 400);
   }
 
   const nowMs = Date.now();
   const hasStorage = hasAnyStorageConfigured(deps);
   const [existing, policy] = hasStorage
-    ? await Promise.all([readStoredShoutouts(deps), readUiPolicy(deps)])
+    ? await Promise.all([readStoredShoutouts(deps), readUiPolicySafe(deps)])
     : [[], null];
 
   if (policy?.footer_shoutout === false) {
-    return json({ ok: false, error: 'Tính năng góp ý nhanh hiện đang tắt.' }, 403);
+    return jsonResponse({ ok: false, error: 'Tính năng góp ý nhanh hiện đang tắt.' }, 403);
   }
 
   const norm = normalizeMsg(trimmedMessage);
@@ -176,7 +137,7 @@ export async function handleShoutoutPost(
     return Number.isFinite(t) && nowMs - t < DEDUPE_WINDOW_MS && normalizeMsg(it.message) === norm;
   });
   if (dup) {
-    return json({ ok: true, id: dup.id, duplicate: true, saved_blob: false, telegram_sent: false });
+    return jsonResponse({ ok: true, id: dup.id, duplicate: true, saved_blob: false, telegram_sent: false });
   }
 
   const entry: StoredShoutout = {
@@ -265,7 +226,7 @@ export async function handleShoutoutPost(
     }
   }
 
-  return json(
+  return jsonResponse(
     {
       ok: true,
       id: entry.id,

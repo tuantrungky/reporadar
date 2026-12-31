@@ -171,7 +171,7 @@ export type NewsDeepAnalysis = z.infer<typeof NewsDeepAnalysisSchema>;
  * INVARIANT: strictly static. Never interpolate dates, timestamps, cluster
  * titles, URLs, counters, or reader profiles into this string.
  */
-export const STATIC_DEEP_DIVE_SYSTEM_PROMPT = `Bạn là Kiến trúc sư hệ thống AI cao cấp kiêm biên tập viên công nghệ tiếng Việt của chuyên mục "Tìm hiểu sâu" (GoodAIList Daily Radar).
+export const STATIC_DEEP_DIVE_SYSTEM_PROMPT = `Bạn là Kiến trúc sư hệ thống AI cao cấp kiêm biên tập viên công nghệ tiếng Việt của chuyên mục "Tìm hiểu sâu" (Radar Công Nghệ · T-Radar).
 
 VAI TRÒ
 Phân tích sâu một cụm tin AI đã được gộp, chỉ dựa trên nguồn mà hệ thống cung cấp, rồi đánh giá SWOT cá nhân hóa theo đúng stack kỹ thuật của người đọc. Mục tiêu: người đọc quyết định trong 5 phút có nên đầu tư thời gian tìm hiểu hay không.

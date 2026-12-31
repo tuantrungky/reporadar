@@ -92,11 +92,7 @@ export async function handleWidgetsRequest(
         force,
         fetchImpl: deps.fetchImpl,
       });
-      const cacheHeader = force
-        ? 'no-store'
-        : locationSource === 'gps'
-          ? 'private, max-age=300'
-          : 'public, s-maxage=300, stale-while-revalidate=1800';
+      const cacheHeader = force ? 'no-store' : 'private, max-age=300';
       return json(data, 200, cacheHeader);
     } catch {
       return json(

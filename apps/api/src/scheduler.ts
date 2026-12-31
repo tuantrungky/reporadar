@@ -30,6 +30,7 @@ import {
   type WeeklyInfographicSnapshot,
 } from '../../../worker/publish/weekly-editorial.js';
 import {
+  buildScrubSecretsFromConfig,
   buildSummarizeOptionsFromConfig,
   buildUiPolicyFromConfig,
   formatCronScheduleTimes,
@@ -584,14 +585,7 @@ async function runPrioritySyncRun(
           tz: effective.tz,
           scheduleTimes: formatCronScheduleTimes(effective.syncCron),
           uiFlags: buildUiPolicyFromConfig(effective),
-          extraSecrets: [
-            effective.githubToken,
-            effective.agentBridgeToken,
-            effective.webhookUrl,
-            effective.authPass,
-            effective.vercelPublishToken,
-            effective.telegramBotToken ?? '',
-          ],
+          extraSecrets: buildScrubSecretsFromConfig(effective),
         });
         const totalDigestItems =
           snapshot.watchlist_items.length +
@@ -837,14 +831,7 @@ export async function executeNewsSyncRun(
         const snapshot = buildPublicNewsSnapshot(db, {
           tz: effective.tz,
           scheduleTimes: formatCronScheduleTimes(effective.newsCron ?? '30 5 * * *; 1 15 * * *'),
-          extraSecrets: [
-            effective.githubToken,
-            effective.agentBridgeToken,
-            effective.webhookUrl,
-            effective.authPass,
-            effective.vercelPublishToken,
-            effective.telegramBotToken ?? '',
-          ],
+          extraSecrets: buildScrubSecretsFromConfig(effective),
         });
         if (snapshot.clusters.length === 0) {
           result.notes.push('news_vercel=skipped(empty_snapshot)');

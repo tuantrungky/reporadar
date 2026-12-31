@@ -4,7 +4,6 @@ import {
   Bookmark,
   BookOpen,
   Check,
-  ChevronDown,
   ChevronUp,
   Clock,
   Compass,

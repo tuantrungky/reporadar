@@ -120,7 +120,7 @@ describe('Audit Wave 1: Weather Resilience & No Browser 502 (P0-5)', () => {
     expect(second.stale).toBe(true);
   });
 
-  it('returns HTTP 200 with available:false instead of 502 on cold weather failure and sets SWR cache on success', async () => {
+  it('returns HTTP 200 with available:false instead of 502 on cold weather failure and uses private cache on success', async () => {
     const failingFetch = (async () => {
       throw new Error('upstream 502');
     }) as typeof fetch;
@@ -163,7 +163,7 @@ describe('Audit Wave 1: Weather Resilience & No Browser 502 (P0-5)', () => {
       { fetchImpl: okFetch },
     );
     expect(okRes.status).toBe(200);
-    expect(okRes.headers.get('cache-control')).toContain('stale-while-revalidate=1800');
+    expect(okRes.headers.get('cache-control')).toBe('private, max-age=300');
   });
 });
 

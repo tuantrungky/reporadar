@@ -786,7 +786,7 @@ export function App() {
           >
             <div className="space-y-1">
               <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                Thoát RepoRadar?
+                Thoát T-Radar?
               </h2>
               <p className="text-[13px] text-[var(--text-secondary)]">
                 Bạn có chắc muốn rời khỏi ứng dụng không?

@@ -9,9 +9,7 @@ import {
   Pencil,
   PlugZap,
   Plus,
-  RefreshCw,
   Save,
-  Square,
   Trash2,
   X,
   XCircle,
@@ -21,9 +19,7 @@ import {
   deleteNewsSource,
   fetchNewsSources,
   reorderNewsSources,
-  stopNewsSync,
   testNewsSource,
-  triggerNewsSync,
   updateNewsSource,
 } from '../api';
 import type {
@@ -128,8 +124,6 @@ export function NewsSourcesSettings({
   const [sources, setSources] = useState<NewsSourceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<SourceFilterKey>('all');
-  const [syncing, setSyncing] = useState(false);
-  const [syncToast, setSyncToast] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -274,26 +268,6 @@ export function NewsSourcesSettings({
       return true;
     });
   }, [sources, filter]);
-
-  const handleNewsSync = async () => {
-    setSyncing(true);
-    setSyncToast(null);
-    try {
-      const res = await triggerNewsSync();
-      setSyncToast({
-        kind: 'ok',
-        text: `Đã quét ${res.sourcesScanned} nguồn (${res.sourcesFailed} lỗi), nạp ${res.itemsIngested} tin, tạo ${res.clustersCreated} cụm (${res.publishedCount} công khai, ${res.pendingCount} chờ duyệt).`,
-      });
-      await loadSources();
-    } catch (err) {
-      setSyncToast({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Quét tin thất bại.',
-      });
-    } finally {
-      setSyncing(false);
-    }
-  };
 
   const handleAddSource = async () => {
     const trimmedName = newName.trim();
@@ -480,16 +454,6 @@ export function NewsSourcesSettings({
             </div>
 
             <div className="flex items-center gap-2">
-              {syncing && (
-                <button
-                  type="button"
-                  onClick={() => void stopNewsSync()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] px-3 text-[12px] font-medium text-[var(--sem-danger)] hover:opacity-90"
-                >
-                  <Square size={12} strokeWidth={2} />
-                  <span>Dừng quét</span>
-                </button>
-              )}
               <span className="text-[11.5px] text-[var(--text-muted)]">
                 Quét tin theo khu vực tại nút <strong className="text-[var(--text-primary)]">Tác vụ</strong> trên thanh đầu trang.
               </span>
@@ -506,19 +470,6 @@ export function NewsSourcesSettings({
           </div>
         )}
       </div>
-
-      {syncToast && (
-        <div
-          role="status"
-          className={`rounded-[8px] border px-3 py-2 text-[12px] ${
-            syncToast.kind === 'ok'
-              ? 'border-[var(--sem-positive-border)] bg-[var(--sem-positive-bg)] text-[var(--sem-positive)]'
-              : 'border-[var(--sem-danger-border)] bg-[var(--sem-danger-bg)] text-[var(--sem-danger)]'
-          }`}
-        >
-          {syncToast.text}
-        </div>
-      )}
 
       {/* Pipeline config fields (saved via main Save Settings button) */}
       <div className="space-y-3">

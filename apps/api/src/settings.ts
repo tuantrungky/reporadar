@@ -368,9 +368,8 @@ function readDbSettingsMap(db: Database.Database): Map<string, SettingRow> {
   return new Map(rows.map((r) => [r.key, r]));
 }
 
-function scrubSecretsFromText(text: string, config: AppConfig): string {
-  let out = scrubBotToken(text, config.telegramBotToken ?? '');
-  const secrets = [
+export function buildScrubSecretsFromConfig(config: AppConfig): string[] {
+  return [
     config.githubToken,
     config.agentBridgeToken,
     config.webhookUrl,
@@ -381,6 +380,11 @@ function scrubSecretsFromText(text: string, config: AppConfig): string {
     config.obsidianApiKey ?? '',
     config.mcpApiToken ?? '',
   ];
+}
+
+function scrubSecretsFromText(text: string, config: AppConfig): string {
+  let out = scrubBotToken(text, config.telegramBotToken ?? '');
+  const secrets = buildScrubSecretsFromConfig(config);
   for (const s of secrets) {
     if (s && s.length >= 4) {
       out = out.split(s).join('[REDACTED]');
@@ -1057,7 +1061,7 @@ export async function testSettingConnection(
         body: JSON.stringify({
           source: 'goodailist-daily-radar',
           event: 'test_ping',
-          message: 'Kiểm tra kết nối webhook từ GoodAIList Daily Radar.',
+          message: 'Kiểm tra kết nối webhook từ T-Radar.',
         }),
       });
       const latencyMs = Date.now() - start;

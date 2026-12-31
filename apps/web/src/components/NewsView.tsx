@@ -21,7 +21,6 @@ import {
   RefreshCw,
   Rss,
   Search,
-  Send,
   Sparkles,
   Square,
   Trash2,
@@ -46,14 +45,12 @@ import {
   fetchNewsStatus,
   ingestNewsLink,
   promoteRawNewsItems,
-  publishNewsToVercel,
   resummarizeNewsCluster,
   startNewsBulkTask,
   stopNewsBulkTask,
   stopNewsSync,
   toggleNewsInterest,
   triggerNewsDeepDive,
-  triggerNewsSync,
   updateNewsClusterStatus,
 } from '../api';
 import type {
@@ -261,9 +258,7 @@ export function NewsView({
     archived: 0,
   });
   const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
   const [stoppingSync, setStoppingSync] = useState(false);
-  const [publishing, setPublishing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -431,7 +426,7 @@ export function NewsView({
   }, [pollStatusOnce]);
 
   // Poll every 2000ms while sync running
-  const isStatusRunning = Boolean(syncStatus?.running) || syncing;
+  const isStatusRunning = Boolean(syncStatus?.running);
   useEffect(() => {
     if (!isStatusRunning) return;
     const timer = window.setInterval(() => {
@@ -517,75 +512,6 @@ export function NewsView({
       });
     } finally {
       setStoppingSync(false);
-    }
-  };
-
-  const handleSync = async () => {
-    setSyncing(true);
-    setFeedback(null);
-    wasRunningRef.current = true;
-    const statusKickoff = window.setTimeout(() => {
-      void pollStatusOnce();
-    }, 250);
-    try {
-      const res = await triggerNewsSync();
-      setFeedback({
-        kind: 'ok',
-        text: `Đã quét ${res.sourcesScanned} nguồn (${res.sourcesFailed} lỗi), nạp ${res.itemsIngested} tin (bỏ ${res.itemsSkippedOld ?? 0} cũ), tạo ${res.clustersCreated} cụm (${res.publishedCount} đã đăng, ${res.pendingCount} chờ duyệt). Bấm "Kho tin thô" nếu muốn lấy thêm tin thủ công.`,
-      });
-      await pollStatusOnce();
-      await loadClusters();
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Quét tin tức thất bại.',
-      });
-      await pollStatusOnce();
-    } finally {
-      window.clearTimeout(statusKickoff);
-      setSyncing(false);
-    }
-  };
-
-  const handlePublish = async () => {
-    setPublishing(true);
-    setFeedback(null);
-    try {
-      const res = await publishNewsToVercel();
-      if (!res.ok) {
-        setFeedback({ kind: 'error', text: res.error || 'Xuất bản tin lên Vercel thất bại.' });
-      } else if (res.skipped) {
-        setFeedback({
-          kind: 'ok',
-          text: `Không có thay đổi — cả ${res.count} bài trên Vercel đều giống hệt, đã bỏ qua xuất bản.`,
-        });
-      } else if (
-        typeof res.added === 'number' ||
-        typeof res.updated === 'number' ||
-        typeof res.unchanged === 'number'
-      ) {
-        const parts: string[] = [];
-        if (res.added) parts.push(`${res.added} mới`);
-        if (res.updated) parts.push(`${res.updated} cập nhật`);
-        if (res.unchanged) parts.push(`bỏ qua ${res.unchanged} bài không đổi`);
-        if (res.removed) parts.push(`gỡ ${res.removed} bài`);
-        setFeedback({
-          kind: 'ok',
-          text: `Đã xuất bản lên Vercel (${res.edition_date ?? ''}): ${parts.join(', ')} (tổng ${res.count} bài).`,
-        });
-      } else {
-        setFeedback({
-          kind: 'ok',
-          text: `Đã xuất bản ${res.count} cụm tin (${res.edition_date ?? ''}) lên Vercel.`,
-        });
-      }
-    } catch (err) {
-      setFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Không kết nối được Vercel publish.',
-      });
-    } finally {
-      setPublishing(false);
     }
   };
 

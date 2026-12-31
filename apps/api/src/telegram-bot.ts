@@ -52,6 +52,7 @@ import {
   startSyncScheduler,
 } from './scheduler.js';
 import {
+  buildScrubSecretsFromConfig,
   buildSummarizeOptionsFromConfig,
   formatCronScheduleTimes,
   getEffectiveConfig,
@@ -442,14 +443,7 @@ export async function processTelegramUpdate(
       return { handled: true };
     }
 
-    const extraSecrets = [
-      effective.githubToken,
-      effective.agentBridgeToken,
-      effective.webhookUrl,
-      effective.authPass,
-      publishToken,
-      effective.telegramBotToken ?? '',
-    ];
+    const extraSecrets = buildScrubSecretsFromConfig(effective);
 
     let newsLine = '• Tin tức: Lỗi';
     try {
@@ -1316,14 +1310,7 @@ export async function processTelegramUpdate(
         const snapshot = buildPublicNewsSnapshot(db, {
           tz: effective.tz,
           scheduleTimes: [],
-          extraSecrets: [
-            effective.githubToken,
-            effective.agentBridgeToken,
-            effective.webhookUrl,
-            effective.authPass,
-            effective.vercelPublishToken,
-            effective.telegramBotToken ?? '',
-          ],
+          extraSecrets: buildScrubSecretsFromConfig(effective),
         });
         const pubRes = await publishNewsSnapshotToVercel(
           snapshot,

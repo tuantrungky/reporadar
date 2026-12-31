@@ -30,11 +30,26 @@ export interface WriteStorageResult {
 }
 
 const ARCHIVE_TTL_SECONDS = 90 * 24 * 60 * 60; // 90 days for */archive/* keys
+const BLOB_MISS_TTL_MS = 15 * 60_000;
+const MAX_BLOB_MISS_ENTRIES = 500;
+const BLOB_ERROR_COOLDOWN_MS = 30 * 60_000;
 
 let cachedBlobBaseUrl: string | null = null;
+const blobMissCache = new Map<string, number>();
+let blobBlockedUntil = 0;
 
 export function resetStorageCacheForTests(): void {
   cachedBlobBaseUrl = null;
+  blobMissCache.clear();
+  blobBlockedUntil = 0;
+}
+
+function recordBlobMiss(pathname: string, now: number): void {
+  if (blobMissCache.size >= MAX_BLOB_MISS_ENTRIES) {
+    const oldest = blobMissCache.keys().next().value;
+    if (oldest !== undefined) blobMissCache.delete(oldest);
+  }
+  blobMissCache.set(pathname, now + BLOB_MISS_TTL_MS);
 }
 
 export function docRedisKey(pathname: string): string {
@@ -207,21 +222,35 @@ export async function readStorageText(
 
     // One-time read-through backfill from legacy Vercel Blob if token is still present
     const disableFallback = (env.DISABLE_BLOB_FALLBACK || '').toLowerCase() === 'true';
-    if (!disableFallback && (env.BLOB_READ_WRITE_TOKEN || env.BLOB_PUBLIC_BASE_URL)) {
+    const now = Date.now();
+    const cachedMissUntil = blobMissCache.get(pathname);
+    if (cachedMissUntil !== undefined && cachedMissUntil <= now) {
+      blobMissCache.delete(pathname);
+    }
+    const isMissCached = cachedMissUntil !== undefined && cachedMissUntil > now;
+    if (
+      !disableFallback &&
+      now >= blobBlockedUntil &&
+      !isMissCached &&
+      (env.BLOB_READ_WRITE_TOKEN || env.BLOB_PUBLIC_BASE_URL)
+    ) {
       try {
         const legacyText = await readFromBlobFallback(pathname, {
           fetchImpl: fetchFn,
           env,
         });
         if (typeof legacyText === 'string') {
+          blobMissCache.delete(pathname);
           const ttl = defaultTtlForPath(pathname);
           const cmd: Array<string | number> = ['SET', docRedisKey(pathname), legacyText];
           if (ttl) cmd.push('EX', ttl);
           await upstashCommand(upstash, cmd, fetchFn).catch(() => {});
           return legacyText;
         }
+        recordBlobMiss(pathname, now);
       } catch {
-        // Ignore legacy Blob read errors when Upstash is primary
+        // Circuit breaker: back off Blob calls on error (e.g. Hobby quota exceeded)
+        blobBlockedUntil = Date.now() + BLOB_ERROR_COOLDOWN_MS;
       }
     }
     return null;
@@ -258,6 +287,7 @@ export async function writeStorageText(
     const cmd: Array<string | number> = ['SET', docRedisKey(pathname), content];
     if (ttl) cmd.push('EX', ttl);
     await upstashCommand(upstash, cmd, fetchFn);
+    blobMissCache.delete(pathname);
     return {
       ok: true,
       url: opts.fallbackUrl || `https://upstash.local/${pathname}`,
@@ -277,6 +307,7 @@ export async function writeStorageText(
     if (!deps.putBlob && putRes?.url) {
       rememberBlobOrigin(putRes.url);
     }
+    blobMissCache.delete(pathname);
     return {
       ok: true,
       url: putRes.url,
