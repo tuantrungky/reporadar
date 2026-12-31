@@ -8,6 +8,7 @@ import {
   type PublicNovelty,
   type PublicUiPolicy,
 } from './schema.js';
+import { sanitizeCardContent } from './content-sanitizer.js';
 
 export interface BuildPublicDigestOptions {
   tz?: string;
@@ -232,6 +233,16 @@ export function buildPublicDigestSnapshot(
         ? 'carried_over'
         : novelty;
 
+    const article = hasAnalysis ? parsePublicArticle(structuredJson, markdownVi, extraSecrets) : undefined;
+    if (article?.editorial_v2) {
+      const cleaned = sanitizeCardContent(
+        article.editorial_v2.tieu_de || fullName,
+        article.editorial_v2.tom_tat || (row.tldr ? String(row.tldr) : ''),
+      );
+      article.editorial_v2.tieu_de = cleaned.title || fullName;
+      article.editorial_v2.tom_tat = cleaned.summary;
+    }
+
     const card: PublicDigestRepoCard = {
       full_name: fullName,
       owner: String(row.owner),
@@ -263,7 +274,7 @@ export function buildPublicDigestSnapshot(
       owner_avatar_url: getOwnerAvatarUrl(fullName),
       novelty: finalNovelty,
       streak_days: streakDays,
-      article: hasAnalysis ? parsePublicArticle(structuredJson, markdownVi, extraSecrets) : undefined,
+      article,
     };
 
     return card;

@@ -24,6 +24,14 @@
   }
 }
 
+/* Prevent native double-arrow on styled select elements across WebKit/iPadOS */
+select#edition-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+}
+
 /* Touch-friendly horizontal scroll strip with subtle edge fade */
 .swipe-strip {
   overflow-x: auto;

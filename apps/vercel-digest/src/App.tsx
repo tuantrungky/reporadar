@@ -169,6 +169,16 @@ export function App() {
   const [remoteWeekly, setRemoteWeekly] = useState<WeeklyInfographicSnapshot | null>(null);
   const [hotNewsRaw, setHotNewsRaw] = useState<TickerItem[]>([]);
   const [compactMode] = useCompactMode();
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setIsScrolled(window.scrollY > 48);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const { panelStyleY: editionSheetStyle, handleProps: editionSheetHandle } = useSwipeToDismiss({
     onDismiss: () => setEditionSheetOpen(false),
@@ -260,7 +270,16 @@ export function App() {
       setOpenScoreHelpKey(null);
       markRead(card.full_name);
       trackSafe('read_article', { repo: card.full_name, source: card.novelty });
-      setDrawerCard(card);
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const doc = document as Document & { startViewTransition?: (cb: () => void) => void };
+      if (!prefersReduced && typeof doc.startViewTransition === 'function') {
+        doc.startViewTransition(() => setDrawerCard(card));
+      } else {
+        setDrawerCard(card);
+      }
     },
     [markRead],
   );
@@ -605,6 +624,7 @@ export function App() {
       showRankContext: boolean;
       showRightThumb?: boolean;
       priorityThumb?: boolean;
+      storyNumber?: number;
     },
   ) => (
     <RepoStoryRow
@@ -676,13 +696,24 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Compact Sticky Top Header (single 56px row on mobile < md) */}
-      <header className="safe-top sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] md:static">
+      {/* Compact Sticky Top Header (frosted glass, border appears on scroll) */}
+      <header
+        data-scrolled={isScrolled ? 'true' : 'false'}
+        className="editorial-header safe-top sticky top-0 z-30 md:static"
+      >
         <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-2 px-3 md:h-[52px] md:px-4">
           <div className="flex min-w-0 shrink-0 items-center gap-2">
             <BrandLogo size={24} />
             <span className="whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] md:hidden">
-              T-Radar
+              {isScrolled
+                ? rootView === 'repo'
+                  ? 'Sáng nay'
+                  : rootView === 'news'
+                    ? 'Quốc tế'
+                    : rootView === 'vn'
+                      ? 'Việt Nam'
+                      : 'Quan tâm'
+                : 'T-Radar'}
             </span>
             <span className="hidden whitespace-nowrap text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] md:inline">
               Radar Công Nghệ
@@ -717,7 +748,7 @@ export function App() {
                 role="tab"
                 aria-selected={rootView === 'repo'}
                 onClick={() => setRootView('repo')}
-                className={`radar-transition-surface whitespace-nowrap rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                className={`radar-transition-surface inline-flex min-h-[44px] xl:min-h-[32px] items-center whitespace-nowrap rounded-[var(--r-chip)] px-3 xl:px-2.5 text-[13px] xl:text-[12px] font-medium ${
                   rootView === 'repo'
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -730,7 +761,7 @@ export function App() {
                 role="tab"
                 aria-selected={rootView === 'news'}
                 onClick={() => setRootView('news')}
-                className={`radar-transition-surface whitespace-nowrap rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                className={`radar-transition-surface inline-flex min-h-[44px] xl:min-h-[32px] items-center whitespace-nowrap rounded-[var(--r-chip)] px-3 xl:px-2.5 text-[13px] xl:text-[12px] font-medium ${
                   rootView === 'news'
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -743,7 +774,7 @@ export function App() {
                 role="tab"
                 aria-selected={rootView === 'vn'}
                 onClick={() => setRootView('vn')}
-                className={`radar-transition-surface whitespace-nowrap rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                className={`radar-transition-surface inline-flex min-h-[44px] xl:min-h-[32px] items-center whitespace-nowrap rounded-[var(--r-chip)] px-3 xl:px-2.5 text-[13px] xl:text-[12px] font-medium ${
                   rootView === 'vn'
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -756,7 +787,7 @@ export function App() {
                 role="tab"
                 aria-selected={rootView === 'interests'}
                 onClick={() => setRootView('interests')}
-                className={`radar-transition-surface whitespace-nowrap rounded-[4px] px-2.5 py-1 text-[12px] font-medium ${
+                className={`radar-transition-surface inline-flex min-h-[44px] xl:min-h-[32px] items-center whitespace-nowrap rounded-[var(--r-chip)] px-3 xl:px-2.5 text-[13px] xl:text-[12px] font-medium ${
                   rootView === 'interests'
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -798,7 +829,13 @@ export function App() {
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 aria-label="Chọn số báo"
-                className="num-tabular h-10 min-w-[132px] appearance-none whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-3 pr-8 text-[16px] font-medium text-[var(--text-primary)] lg:h-8 lg:text-[13px]"
+                style={{
+                  WebkitAppearance: 'none',
+                  MozAppearance: 'none',
+                  appearance: 'none',
+                  backgroundImage: 'none',
+                }}
+                className="tnum h-11 min-w-[136px] appearance-none whitespace-nowrap rounded-[var(--r-chip)] border border-[var(--border-hairline)] bg-[var(--bg-card)] pl-3.5 pr-9 text-[15px] font-medium text-[var(--text-primary)] xl:h-8 xl:text-[13px]"
               >
                 <option value="latest">Số mới nhất</option>
                 {editions.map((ed) => (
@@ -838,7 +875,7 @@ export function App() {
                     key={chip.key}
                     type="button"
                     onClick={() => setActiveTab(chip.key)}
-                    className={`radar-transition-surface inline-flex h-11 md:h-9 lg:h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                    className={`radar-transition-surface inline-flex h-11 xl:h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[var(--r-chip)] border px-2.5 text-[13px] font-medium ${
                       active
                         ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                         : 'border-transparent bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -859,7 +896,7 @@ export function App() {
                 onClick={() => setFilterOpen((o) => !o)}
                 aria-expanded={filterOpen}
                 aria-label="Mở bộ lọc và sắp xếp"
-                className={`radar-transition-surface inline-flex h-9 sm:h-8 items-center gap-1.5 rounded-[6px] border px-2.5 text-[13px] font-medium ${
+                className={`radar-transition-surface inline-flex h-11 min-w-[44px] xl:h-8 items-center justify-center gap-1.5 rounded-[var(--r-chip)] border px-3 xl:px-2.5 text-[13px] font-medium ${
                   hasActiveFilter || filterOpen
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -1139,12 +1176,13 @@ export function App() {
                 <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
                   <div className="lg:col-span-7">{renderLeadStory(morningFive[0])}</div>
                   {morningFive.length > 1 && (
-                    <div className="grid grid-cols-1 gap-x-5 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1 md:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
-                      {morningFive.slice(1).map((c) =>
+                    <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2 lg:col-span-5 lg:grid-cols-1">
+                      {morningFive.slice(1).map((c, idx) =>
                         renderStoryRow(c, {
                           scopeKey: 'morning5',
                           showRankContext: true,
                           showRightThumb: true,
+                          storyNumber: idx + 2,
                         }),
                       )}
                     </div>

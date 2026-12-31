@@ -2,6 +2,7 @@
 /* Critique: calm graphite neutral ramp, single cobalt accent, sentence case everywhere, zero decorative motion */
 @import "tailwindcss";
 @import "./styles/touch.css";
+@import "./styles/editorial-tokens.css";
 
 :root {
   color-scheme: dark;
@@ -72,9 +73,9 @@
   --swatch-dusk-bg: #2B2F36;
   --swatch-dusk-surface: #343942;
   --swatch-dusk-accent: #9CC2F5;
-  --swatch-night-bg: #16181C;
-  --swatch-night-surface: #1F2228;
-  --swatch-night-accent: #8FB4F0;
+  --swatch-night-bg: #0E1013;
+  --swatch-night-surface: #16181C;
+  --swatch-night-accent: #9CC2F5;
 
   --radius-sm: 4px;
   --radius-md: 8px;
@@ -89,10 +90,10 @@
 
   --bg: #F6F1E7;
   --surface: #FCF9F2;
-  --text: #2E2A24;
+  --text: #24201B;
   --muted: #655D50;
   --accent: #8A4B14;
-  --border: #E4DCCB;
+  --border: rgba(46, 42, 36, 0.11);
 
   --sem-positive: #166534;
   --sem-warning: #8C4A08;
@@ -132,16 +133,17 @@
 :root[data-theme="night"] {
   color-scheme: dark;
 
-  --bg: #16181C;
-  --surface: #1F2228;
-  --text: #CDD1D8;
-  --muted: #969EAB;
-  --accent: #8FB4F0;
-  --border: #2E333B;
+  --bg: #0E1013;
+  --surface: #16181C;
+  --bg-raised: #1E2126;
+  --text: #F1F3F5;
+  --muted: #848D99;
+  --accent: #9CC2F5;
+  --border: rgba(255, 255, 255, 0.08);
 
-  --sem-positive: #65D492;
-  --sem-warning: #ECB452;
-  --sem-danger: #F88181;
+  --sem-positive: #5FD390;
+  --sem-warning: #F2BE63;
+  --sem-danger: #FF8E8E;
 }
 
 :root[data-theme="dusk"] img,

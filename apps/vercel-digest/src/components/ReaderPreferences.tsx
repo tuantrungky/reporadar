@@ -120,7 +120,7 @@ export function ReaderPreferences() {
   }, [open]);
 
   const optCls = (active: boolean) =>
-    `radar-transition-surface inline-flex h-11 md:h-8 flex-1 items-center justify-center rounded-[6px] border px-2 text-[13px] md:text-[12px] font-medium whitespace-nowrap ${
+    `radar-transition-surface inline-flex h-11 xl:h-8 flex-1 items-center justify-center rounded-[var(--r-chip)] border px-2 text-[13px] xl:text-[12px] font-medium whitespace-nowrap ${
       active
         ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
         : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -133,7 +133,7 @@ export function ReaderPreferences() {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label="Cỡ chữ, giao diện và chế độ đọc gọn"
-        className="radar-transition-surface inline-flex h-11 w-11 md:h-8 md:w-auto items-center justify-center gap-1 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] md:px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        className="radar-transition-surface inline-flex h-11 w-11 xl:h-8 xl:w-auto items-center justify-center gap-1 whitespace-nowrap rounded-[var(--r-chip)] border border-[var(--border-hairline)] bg-[var(--bg-card)] xl:px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
       >
         <span className="font-semibold text-[var(--text-primary)]">Aa</span>
       </button>
@@ -212,7 +212,7 @@ export function ReaderPreferences() {
                         <button
                           type="button"
                           onClick={() => setFontSizePx(DEFAULT_FONT_PX)}
-                          className="inline-flex min-h-[32px] items-center gap-1 text-[var(--accent-text)] hover:underline"
+                          className="inline-flex min-h-[44px] items-center gap-1 px-2 text-[var(--accent-text)] hover:underline"
                         >
                           <RotateCcw size={11} strokeWidth={1.5} />
                           <span>Mặc định {DEFAULT_FONT_PX}px</span>
@@ -338,7 +338,7 @@ export function ReaderPreferences() {
                   aria-label="Giảm cỡ chữ"
                   disabled={fontSizePx <= MIN_FONT_PX}
                   onClick={() => setFontSizePx((v) => clampFontPx(v - 1))}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                  className="inline-flex h-11 w-11 xl:h-9 xl:w-9 shrink-0 items-center justify-center rounded-[var(--r-chip)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
                 >
                   <Minus size={14} strokeWidth={1.75} />
                 </button>
@@ -357,7 +357,7 @@ export function ReaderPreferences() {
                   aria-label="Tăng cỡ chữ"
                   disabled={fontSizePx >= MAX_FONT_PX}
                   onClick={() => setFontSizePx((v) => clampFontPx(v + 1))}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                  className="inline-flex h-11 w-11 xl:h-9 xl:w-9 shrink-0 items-center justify-center rounded-[var(--r-chip)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
                 >
                   <Plus size={14} strokeWidth={1.75} />
                 </button>
@@ -367,7 +367,7 @@ export function ReaderPreferences() {
                 <button
                   type="button"
                   onClick={() => setFontSizePx(DEFAULT_FONT_PX)}
-                  className="inline-flex min-h-[28px] items-center gap-1 text-[var(--accent-text)] hover:underline"
+                  className="inline-flex min-h-[44px] xl:min-h-[32px] items-center gap-1 px-2 text-[var(--accent-text)] hover:underline"
                 >
                   <RotateCcw size={11} strokeWidth={1.5} />
                   <span>Mặc định {DEFAULT_FONT_PX}px</span>
@@ -404,7 +404,7 @@ export function ReaderPreferences() {
                 role="switch"
                 aria-checked={compactMode}
                 onClick={() => setCompactMode(!compactMode)}
-                className="radar-transition-surface flex min-h-[38px] w-full items-center justify-between gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-left hover:bg-[var(--bg-hover)]"
+                className="radar-transition-surface flex min-h-[44px] xl:min-h-[38px] w-full items-center justify-between gap-3 rounded-[var(--r-chip)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-left hover:bg-[var(--bg-hover)]"
               >
                 <span className="min-w-0">
                   <span className="block text-[12.5px] font-medium text-[var(--text-primary)]">

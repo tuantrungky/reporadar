@@ -117,6 +117,7 @@ export interface RepoStoryRowProps {
     showRankContext: boolean;
     showRightThumb?: boolean;
     priorityThumb?: boolean;
+    storyNumber?: number;
   };
   readRepoIds: Set<string>;
   savedRepoIds: Set<string>;
@@ -157,7 +158,7 @@ export function RepoStoryRow({
     return (
       <article
         key={`${options.scopeKey}-${card.full_name}-${card.rank}`}
-        className="radar-transition-surface group border-b border-[var(--border-hairline)] first:pt-1 md:cursor-pointer md:py-4 md:hover:bg-[var(--bg-surface)]/60"
+        className="pressable radar-transition-surface group border-b border-[var(--border-hairline)] first:pt-1 md:cursor-pointer md:py-4 md:hover:bg-[var(--bg-surface)]/60"
         onClick={() => handleOpenCard(card)}
       >
         {/* Mobile (< md): Single accessible button wrapping the entire card */}
@@ -169,6 +170,14 @@ export function RepoStoryRow({
           }}
           className="flex min-h-[44px] w-full items-start justify-between gap-3 py-3 text-left md:hidden"
         >
+          {typeof options.storyNumber === 'number' && (
+            <span
+              aria-hidden="true"
+              className="tnum w-5 shrink-0 pt-0.5 text-[20px] font-bold leading-none text-[var(--text-muted)]"
+            >
+              {options.storyNumber}
+            </span>
+          )}
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
               {!isRead && (
@@ -179,33 +188,34 @@ export function RepoStoryRow({
               )}
               <span className="truncate font-medium">
                 {card.novelty === 'new'
-                  ? 'NEW'
+                  ? 'Mới'
                   : card.novelty === 'new_release'
-                    ? 'RELEASE'
+                    ? 'Bản phát hành'
                     : translateArtifactType(card.artifact_type)}
               </span>
             </div>
 
             <h3
-              className={`line-clamp-2 text-[16px] font-semibold leading-snug ${
+              className={`line-clamp-2 text-[17px] font-semibold leading-[1.35] tracking-[-0.01em] ${
                 isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
               }`}
             >
               {editorial.headline}
             </h3>
 
-            {!compactMode && (
+            {!compactMode && editorial.summary && (
               <p className="line-clamp-1 text-[14px] leading-snug text-[var(--text-secondary)]">
                 {editorial.summary.replace(/[`*_#]/g, '')}
               </p>
             )}
 
-            <div className="num-tabular truncate text-[12px] text-[var(--text-muted)]">
-              {metricBits.join(' · ')}
+            <div className="tnum flex items-center gap-1 truncate text-[12px] text-[var(--text-muted)]">
+              <Star size={12} strokeWidth={1.75} className="shrink-0 opacity-80" aria-hidden="true" />
+              <span className="truncate">{metricBits.join(' · ').replace(/^★\s*/, '')}</span>
             </div>
           </div>
 
-          {options.showRightThumb && Boolean(card.preview_image_url) && (
+          {options.showRightThumb && (
             <div className="shrink-0 pt-0.5">
               <RepoThumbnail
                 variant="compact"
@@ -222,9 +232,21 @@ export function RepoStoryRow({
 
         {/* Tablet/Desktop (md+): Full editorial row with secondary actions */}
         <div className="hidden items-start justify-between gap-3.5 md:flex">
+          {typeof options.storyNumber === 'number' && (
+            <span
+              aria-hidden="true"
+              className="tnum w-6 shrink-0 pt-1 text-[22px] font-bold leading-none text-[var(--text-muted)]"
+            >
+              {options.storyNumber}
+            </span>
+          )}
           <div className="min-w-0 flex-1 space-y-1.5">
             {/* Meta hierarchy: Loại · Mới hôm nay (+ optional contextual rank) */}
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
+              <span aria-hidden="true" className="tnum font-bold text-[var(--accent-text)]">
+                1
+              </span>
+              <span>·</span>
               {!isRead && (
                 <span
                   aria-label="Chưa đọc"
@@ -410,7 +432,7 @@ export function RepoLeadStoryCard({
       <article
         key={`lead-${card.full_name}`}
         onClick={() => handleOpenCard(card)}
-        className="radar-transition-surface group border-b border-[var(--border-hairline)] pb-4 md:cursor-pointer md:space-y-3 md:pb-5"
+        className="pressable radar-transition-surface group border-b border-[var(--border-hairline)] pb-4 md:cursor-pointer md:space-y-3 md:pb-5"
       >
         {/* Mobile (< md): Single accessible button lead card above the fold */}
         <button
@@ -428,9 +450,17 @@ export function RepoLeadStoryCard({
             fallbackAvatarUrl={card.owner_avatar_url}
             fullName={card.full_name}
             priority
+            viewTransitionName={`cover-${card.full_name.replace(/[^a-zA-Z0-9_-]/g, '-')}`}
           />
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+              <span
+                aria-hidden="true"
+                className="tnum font-bold text-[var(--accent-text)]"
+              >
+                1
+              </span>
+              <span>·</span>
               {!isRead && (
                 <span
                   aria-hidden="true"
@@ -439,26 +469,23 @@ export function RepoLeadStoryCard({
               )}
               <span className="truncate font-medium">
                 {card.novelty === 'new'
-                  ? 'NEW'
+                  ? 'Mới'
                   : card.novelty === 'new_release'
-                    ? 'RELEASE'
+                    ? 'Bản phát hành'
                     : translateArtifactType(card.artifact_type)}
               </span>
             </div>
-            <h3
-              className={`line-clamp-2 text-[18px] font-bold leading-snug ${
-                isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
-              }`}
-            >
+            <h3 className="hero-card-title line-clamp-2 text-[var(--text-primary)]">
               {editorial.headline}
             </h3>
-            {!compactMode && (
+            {!compactMode && editorial.summary && (
               <p className="line-clamp-1 text-[14px] leading-snug text-[var(--text-secondary)]">
                 {editorial.summary.replace(/[`*_#]/g, '')}
               </p>
             )}
-            <div className="num-tabular truncate text-[12px] text-[var(--text-muted)]">
-              {metricBits.join(' · ')}
+            <div className="tnum flex items-center gap-1 truncate text-[12px] text-[var(--text-muted)]">
+              <Star size={12} strokeWidth={1.75} className="shrink-0 opacity-80" aria-hidden="true" />
+              <span className="truncate">{metricBits.join(' · ').replace(/^★\s*/, '')}</span>
             </div>
           </div>
         </button>
@@ -472,10 +499,15 @@ export function RepoLeadStoryCard({
             fallbackAvatarUrl={card.owner_avatar_url}
             fullName={card.full_name}
             priority
+            viewTransitionName={`cover-${card.full_name.replace(/[^a-zA-Z0-9_-]/g, '-')}`}
           />
 
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
+              <span aria-hidden="true" className="tnum font-bold text-[var(--accent-text)]">
+                1
+              </span>
+              <span>·</span>
               {!isRead && (
                 <span
                   aria-label="Chưa đọc"
@@ -499,11 +531,9 @@ export function RepoLeadStoryCard({
                 e.stopPropagation();
                 handleOpenCard(card);
               }}
-              className={`block w-full text-left group-hover:text-[var(--accent-text)] ${
-                isRead ? 'text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'
-              }`}
+              className="block w-full text-left text-[var(--text-primary)] group-hover:text-[var(--accent-text)]"
             >
-              <h3 className="type-lead line-clamp-3 font-semibold text-inherit">
+              <h3 className="hero-card-title line-clamp-3 text-inherit">
                 {editorial.headline}
               </h3>
             </button>

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { sanitizeCardContent } from './lib/content-sanitizer';
 import type {
   PublicDigestRepoCard,
   PublicDigestSnapshot,
@@ -47,7 +48,7 @@ export function noveltyLabelVi(card: PublicDigestRepoCard): { label: string; isF
   const n: PublicNovelty = card.novelty;
   if (n === 'new_release') {
     return {
-      label: card.latest_release_tag ? `Release ${card.latest_release_tag}` : 'Release mới',
+      label: card.latest_release_tag ? `Bản phát hành ${card.latest_release_tag}` : 'Bản phát hành mới',
       isFresh: true,
     };
   }
@@ -425,11 +426,16 @@ export function resolveEditorialV2(card: PublicDigestRepoCard): EditorialViewMod
         ? cleanSecurityCopy(v2.nen_thu_neu || '')
         : cleanSecurityCopy(v2.bo_qua_neu || '');
 
+    const sanitized = sanitizeCardContent(
+      cleanSecurityCopy(v2.tieu_de || card.full_name),
+      cleanSecurityCopy(v2.tom_tat || card.tldr || card.description || ''),
+    );
+
     return {
       isV2: true,
-      headline: cleanSecurityCopy(v2.tieu_de || card.full_name),
+      headline: sanitized.title || cleanSecurityCopy(card.full_name),
       repoSlug: card.full_name,
-      summary: cleanSecurityCopy(v2.tom_tat || card.tldr || card.description || ''),
+      summary: sanitized.summary,
       recommendation,
       verdictLabel,
       verdictReason,
@@ -493,11 +499,16 @@ export function resolveEditorialV2(card: PublicDigestRepoCard): EditorialViewMod
     });
   }
 
+  const sanitizedFallback = sanitizeCardContent(
+    card.full_name,
+    cleanSecurityCopy(card.tldr || card.description || 'Chưa có tóm tắt.'),
+  );
+
   return {
     isV2: false,
-    headline: card.full_name,
+    headline: sanitizedFallback.title || card.full_name,
     repoSlug: card.full_name,
-    summary: cleanSecurityCopy(card.tldr || card.description || 'Chưa có tóm tắt.'),
+    summary: sanitizedFallback.summary,
     recommendation,
     verdictLabel,
     verdictReason: cleanSecurityCopy(wf?.rationale || ''),
@@ -540,6 +551,11 @@ export function pickMorningFiveStories(snapshot: PublicDigestSnapshot): PublicDi
     if (c.user_status === 'watchlist') score += 20;
     if (c.has_analysis) score += 12;
     if (c.is_hero_image) score += 8;
+    const rawTitle = c.article?.editorial_v2?.tieu_de || c.full_name;
+    const rawSummary = c.article?.editorial_v2?.tom_tat || c.tldr || c.description || '';
+    const check = sanitizeCardContent(rawTitle, rawSummary);
+    if (check.flags.includes('RAW_ENGLISH_TITLE')) score -= 35;
+    if (check.flags.includes('SUMMARY_REPEATS_TITLE')) score -= 20;
     return score;
   };
 

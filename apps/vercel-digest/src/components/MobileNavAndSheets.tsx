@@ -53,7 +53,13 @@ export function MobileBottomNav({
                 }`}
               >
                 <span className="relative inline-flex">
-                  <Icon size={20} strokeWidth={active ? 2.1 : 1.7} aria-hidden="true" />
+                  <Icon
+                    size={20}
+                    strokeWidth={active ? 2.1 : 1.7}
+                    fill={active ? 'currentColor' : 'none'}
+                    fillOpacity={active ? 0.2 : 0}
+                    aria-hidden="true"
+                  />
                   {badgeCount > 0 && (
                     <span className="num-tabular absolute -right-2.5 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[9.5px] font-bold text-[var(--bg-canvas)]">
                       {badgeCount > 99 ? '99+' : badgeCount}

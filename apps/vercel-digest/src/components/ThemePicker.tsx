@@ -40,9 +40,9 @@ export function readStoredThemePref(): ThemePref {
 export function resolveTheme(pref: ThemePref): ResolvedTheme {
   if (pref !== 'auto') return pref;
   if (typeof window !== 'undefined' && window.matchMedia) {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dusk' : 'paper';
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'paper';
   }
-  return 'dusk';
+  return 'paper';
 }
 
 export function applyThemeToDocument(resolved: ResolvedTheme): void {
@@ -91,7 +91,7 @@ export function useThemePref(): [ThemePref, ResolvedTheme, (pref: ThemePref) => 
 
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = (e: MediaQueryListEvent) => {
-      const autoTheme: ResolvedTheme = e.matches ? 'dusk' : 'paper';
+      const autoTheme: ResolvedTheme = e.matches ? 'night' : 'paper';
       setResolved(autoTheme);
       applyThemeToDocument(autoTheme);
     };
@@ -164,10 +164,10 @@ export function ThemePicker() {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={`Chọn giao diện đọc (đang dùng ${currentOpt.label})`}
-        className="radar-transition-surface inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:h-8 lg:w-auto lg:px-2.5"
+        className="radar-transition-surface inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--r-chip)] border border-[var(--border-hairline)] bg-[var(--bg-card)] text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] xl:h-8 xl:w-auto xl:px-2.5"
       >
         <ThemeIcon pref={pref} />
-        <span className="hidden whitespace-nowrap lg:inline">{currentOpt.label}</span>
+        <span className="hidden whitespace-nowrap xl:inline">{currentOpt.label}</span>
       </button>
 
       {open && (
@@ -191,7 +191,7 @@ export function ThemePicker() {
                   setPref(opt.key);
                   setOpen(false);
                 }}
-                className={`radar-transition-surface flex w-full items-center justify-between gap-2.5 rounded-[8px] border px-2.5 py-2 text-left text-[13px] ${
+                className={`radar-transition-surface flex min-h-[44px] xl:min-h-[36px] w-full items-center justify-between gap-2.5 rounded-[var(--r-chip)] border px-2.5 py-2 text-left text-[13px] ${
                   active
                     ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                     : 'border-transparent text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'

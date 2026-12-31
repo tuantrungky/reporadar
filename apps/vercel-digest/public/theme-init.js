@@ -3,7 +3,7 @@
     paper: '#F6F1E7',
     mist: '#EEF1F4',
     dusk: '#2B2F36',
-    night: '#16181C',
+    night: '#0E1013',
   };
   var pref = 'auto';
   try {
@@ -23,7 +23,7 @@
     var isDark =
       window.matchMedia &&
       window.matchMedia('(prefers-color-scheme: dark)').matches;
-    resolved = isDark ? 'dusk' : 'paper';
+    resolved = isDark ? 'night' : 'paper';
   }
   document.documentElement.dataset.theme = resolved;
   var meta = document.querySelector('meta[name="theme-color"]');

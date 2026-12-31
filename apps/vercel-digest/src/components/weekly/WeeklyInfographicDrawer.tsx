@@ -144,7 +144,7 @@ function StoryArcSection({
               key={arc.id}
               type="button"
               onClick={() => setActiveIdx(idx)}
-              className={`num-tabular cursor-pointer rounded-full border px-3 py-1 font-mono text-xs transition-colors ${
+              className={`num-tabular inline-flex min-h-[44px] xl:min-h-[32px] cursor-pointer items-center rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                 idx === activeIdx
                   ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] font-semibold'
                   : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -277,7 +277,7 @@ function RepoCompareSection({ items }: { items: WeeklyRepoCard[] }) {
               key={c}
               type="button"
               onClick={() => setCat(c)}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-xs ${
+              className={`inline-flex min-h-[44px] xl:min-h-[32px] cursor-pointer items-center rounded-full border px-3 py-1 text-xs ${
                 c === cat
                   ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium'
                   : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
@@ -299,7 +299,7 @@ function RepoCompareSection({ items }: { items: WeeklyRepoCard[] }) {
               key={m.k}
               type="button"
               onClick={() => setMetric(m.k as typeof metric)}
-              className={`flex-1 cursor-pointer whitespace-nowrap rounded-[7px] px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-[44px] xl:min-h-[32px] flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-[var(--r-chip)] px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 metric === m.k
                   ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -317,7 +317,7 @@ function RepoCompareSection({ items }: { items: WeeklyRepoCard[] }) {
                 <Scale size={14} className="text-[var(--accent-text)]" />
                 So sánh trực tiếp ({pinnedItems.length}/3)
               </span>
-              <button type="button" onClick={() => setPinned([])} className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+              <button type="button" onClick={() => setPinned([])} className="inline-flex min-h-[44px] xl:min-h-[32px] cursor-pointer items-center px-2 text-[var(--text-muted)] hover:text-[var(--text-primary)]">
                 Xóa chọn
               </button>
             </div>
@@ -361,7 +361,7 @@ function RepoCompareSection({ items }: { items: WeeklyRepoCard[] }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="num-tabular font-mono text-xs font-semibold text-[var(--accent-text)]">#{idx + 1}</span>
-                    <a href={r.url} target="_blank" rel="noopener noreferrer" className="truncate text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-text)]">
+                    <a href={r.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] xl:min-h-[32px] items-center truncate text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-text)]">
                       {r.name}
                     </a>
                     {r.release_tag && (
@@ -387,7 +387,7 @@ function RepoCompareSection({ items }: { items: WeeklyRepoCard[] }) {
                   type="button"
                   onClick={() => togglePin(r.id)}
                   disabled={!isPinned && pinned.length >= 3}
-                  className={`inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[8px] border px-2.5 text-xs font-medium disabled:opacity-40 ${
+                  className={`inline-flex min-h-[44px] xl:min-h-[32px] shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[var(--r-chip)] border px-3 text-xs font-medium disabled:opacity-40 ${
                     isPinned
                       ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                       : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
@@ -434,7 +434,7 @@ function NewsArticlesLens({ articles }: { articles: WeeklyNewsCard[] }) {
               key={c}
               type="button"
               onClick={() => setCat(c)}
-              className={`cursor-pointer rounded-full border px-3 py-1 text-xs ${
+              className={`inline-flex min-h-[44px] xl:min-h-[32px] cursor-pointer items-center rounded-full border px-3 py-1 text-xs ${
                 c === cat
                   ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium'
                   : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
@@ -453,7 +453,7 @@ function NewsArticlesLens({ articles }: { articles: WeeklyNewsCard[] }) {
               <Scale size={14} className="text-[var(--accent-text)]" />
               Đối chiếu 2 góc nhìn ({pinnedItems.length}/2)
             </span>
-            <button type="button" onClick={() => setPinned([])} className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+            <button type="button" onClick={() => setPinned([])} className="inline-flex min-h-[44px] xl:min-h-[32px] cursor-pointer items-center px-2 text-[var(--text-muted)] hover:text-[var(--text-primary)]">
               Bỏ ghim
             </button>
           </div>
@@ -496,7 +496,7 @@ function NewsArticlesLens({ articles }: { articles: WeeklyNewsCard[] }) {
                 )}
                 {a.key_points.length > 0 && (
                   <div className="mt-3">
-                    <button type="button" onClick={() => toggleExpand(a.id)} className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--accent-text)]">
+                    <button type="button" onClick={() => toggleExpand(a.id)} className="inline-flex min-h-[44px] xl:min-h-[32px] cursor-pointer items-center gap-1 px-1.5 text-xs font-medium text-[var(--accent-text)]">
                       {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                       {isOpen ? 'Thu gọn ý chính' : 'Xem ý chính'}
                     </button>
@@ -514,7 +514,7 @@ function NewsArticlesLens({ articles }: { articles: WeeklyNewsCard[] }) {
                 )}
                 <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3 mt-4">
                   {a.url ? (
-                    <a href={a.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline">
+                    <a href={a.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] xl:min-h-[32px] items-center gap-1 px-1.5 text-xs font-medium text-[var(--accent-text)] hover:underline">
                       <ExternalLink size={12} />
                       Đọc bài gốc
                     </a>
@@ -524,7 +524,7 @@ function NewsArticlesLens({ articles }: { articles: WeeklyNewsCard[] }) {
                   <button
                     type="button"
                     onClick={() => togglePin(a.id)}
-                    className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] ${
+                    className={`inline-flex min-h-[44px] xl:min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-xs ${
                       isPinned
                         ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]'
                         : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
@@ -844,7 +844,7 @@ export function WeeklyInfographicDrawer({
                           </span>
                         </div>
                         <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">{r.summary}</p>
-                        <a href={r.url} target="_blank" rel="noopener noreferrer" className="mt-auto pt-3 inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline">
+                        <a href={r.url} target="_blank" rel="noopener noreferrer" className="mt-auto inline-flex min-h-[44px] xl:min-h-[32px] items-center gap-1 pt-2 text-xs font-medium text-[var(--accent-text)] hover:underline">
                           Mở GitHub <ExternalLink size={11} />
                         </a>
                       </div>
@@ -873,7 +873,7 @@ export function WeeklyInfographicDrawer({
                         <p className="mt-1 line-clamp-2 text-xs text-[var(--text-secondary)]">{n.summary}</p>
                       </div>
                       {n.url && (
-                        <a href={n.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--accent-text)] hover:underline">
+                        <a href={n.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] min-w-[44px] xl:min-h-[32px] xl:min-w-0 shrink-0 items-center justify-center gap-1 px-2 text-xs font-medium text-[var(--accent-text)] hover:underline">
                           Mở <ExternalLink size={12} />
                         </a>
                       )}

@@ -69,6 +69,8 @@
     { "source": "/r/:owner/:repo", "destination": "/api/share?repo=:owner/:repo" },
     { "source": "/tin/:id", "destination": "/api/news-share?id=:id" },
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/((?!api/|r/|tin/|robots\\.txt$|sitemap\\.xml$|llms\\.txt$|llms-full\\.txt$|feed\\.xml$|feed\\.json$|news-feed\\.xml$|news-feed\\.json$|manifest\\.webmanifest$|theme-init\\.js$|og-default\\.png$|icon\\.svg$|icon-.*\\.png$|apple-touch-icon\\.png$|assets/).*)", "destination": "/index.html" }
+    { "source": "/e/:date", "destination": "/index.html" },
+    { "source": "/topic/:slug", "destination": "/index.html" },
+    { "source": "/about", "destination": "/index.html" }
   ]
 }
