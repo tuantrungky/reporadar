@@ -1,7 +1,8 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sanitizeCardContent } from '../apps/vercel-digest/src/lib/content-sanitizer.js';
 import { sanitizeCardContent as sanitizeWorkerContent } from '../worker/publish/content-sanitizer.js';
-import middleware from '../apps/vercel-digest/middleware.js';
 
 describe('Playbook v4: [DATA-1] content-sanitizer', () => {
   it('xóa tiền tố lặp X: X:', () => {
@@ -43,28 +44,28 @@ describe('Playbook v4: [DATA-1] content-sanitizer', () => {
   });
 });
 
-describe('Playbook v4: [SEC-1] Edge middleware real HTTP 404', () => {
-  it('trả HTTP 404 + X-Robots-Tag noindex cho đường dẫn không tồn tại', () => {
-    const res = middleware(new Request('https://rradarr.vercel.app/non-existent-test-404'));
-    expect(res).toBeDefined();
-    expect(res?.status).toBe(404);
-    expect(res?.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+describe('Playbook v4: [SEC-1] Static HTTP 404 & Hobby 12-function budget', () => {
+  const vercelDir = path.resolve(process.cwd(), 'apps/vercel-digest');
+
+  it('giữ tổng số Vercel function <= 12 (không có middleware.ts vượt quota Hobby)', () => {
+    const apiFiles = fs
+      .readdirSync(path.join(vercelDir, 'api'), { withFileTypes: true })
+      .filter((e) => e.isFile() && /\.(ts|js)$/.test(e.name));
+    const hasMiddleware = fs.existsSync(path.join(vercelDir, 'middleware.ts'));
+    expect(hasMiddleware).toBe(false);
+    expect(apiFiles.length).toBeLessThanOrEqual(12);
   });
 
-  it('cho qua các route hợp lệ và static/API routes', () => {
-    for (const p of [
-      '/',
-      '/feed.xml',
-      '/news-feed.xml',
-      '/llms.txt',
-      '/api/edition',
-      '/assets/index-abc.js',
-      '/r/acme/tool',
-      '/tin/clu-123',
-      '/e/2026-12-31',
-    ]) {
-      const res = middleware(new Request(`https://rradarr.vercel.app${p}`));
-      expect(res, `Expected passthrough for ${p}`).toBeUndefined();
-    }
+  it('có static public/404.html với noindex và không có catch-all rewrite về index.html', () => {
+    const notFoundHtml = fs.readFileSync(path.join(vercelDir, 'public/404.html'), 'utf8');
+    expect(notFoundHtml).toContain('noindex, nofollow');
+
+    const vercelJson = JSON.parse(fs.readFileSync(path.join(vercelDir, 'vercel.json'), 'utf8')) as {
+      rewrites?: Array<{ source: string; destination: string }>;
+    };
+    const hasCatchAllIndex = (vercelJson.rewrites ?? []).some(
+      (r) => r.destination === '/index.html' && r.source.includes('(?!'),
+    );
+    expect(hasCatchAllIndex).toBe(false);
   });
 });
